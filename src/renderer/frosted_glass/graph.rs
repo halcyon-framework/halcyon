@@ -206,7 +206,7 @@ impl FrostedSurfacePlan {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, c)| {
-                    if !scope.contains_z(c.z_index()) {
+                    if !scope.contains_command(c) {
                         return None;
                     }
                     let frost = match c {

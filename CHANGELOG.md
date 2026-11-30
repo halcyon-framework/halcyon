@@ -6,6 +6,8 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **App modal composition** — Preserve complete modal-subtree ordering above the base screen across rendering pipelines, with owner-qualified window popups and compile-owned continuation ranges. Existing local Z values and input ownership remain unchanged.
+- **Low-level composition compatibility** — RetainedFragmentNode, DrawBatchKey and PathDraw carry internal modal-order metadata and can no longer be constructed by external struct literals. Use the existing scene builder and batch/path construction APIs.
 - **ListView header and selection** — Keep column settings visible on header hover or while open, reserve their existing header paint and input region, and expose the reducer-owned selected-row count without changing selection semantics.
 - **DateTimePicker availability** — Admit construction-time enabled state and deferred mounted availability, preserving the committed and working selections while retiring stale popup and input authority.
 - **Resident ListView date editors** — Add typed date/time cells using DateTimeSelection, real resident DateTimePicker controls, capability-qualified read-only captions, and typed provider commits. Preserve working picker state across unchanged synchronization and withdraw stale input when a cell loses admission.

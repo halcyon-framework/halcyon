@@ -363,9 +363,17 @@ pub struct ControlSubtreeMember {
     pub(crate) member_index: usize,
 }
 
-/// Complete per-surface order. The original primitive Z still selects its pass.
+/// Closed AppRoot composition prefix. It never changes a producer's local Z.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum ModalPaintBand {
+    Modal(usize),
+    WindowForeground,
+}
+
+/// Complete per-surface order, including the admitted AppRoot modal prefix.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EffectivePaintOrder {
+    modal_band: Option<ModalPaintBand>,
     members: Option<Arc<[ControlSubtreeMember]>>,
     z_index: ZIndex,
 }
@@ -373,10 +381,19 @@ pub struct EffectivePaintOrder {
 impl EffectivePaintOrder {
     pub(crate) fn new(z_index: ZIndex, members: Option<Arc<[ControlSubtreeMember]>>) -> Self {
         Self {
+            modal_band: None,
             members: members.filter(|members| !members.is_empty()),
             z_index,
         }
     }
+
+    pub(crate) fn with_modal_band(mut self, band: Option<ModalPaintBand>) -> Self {
+        self.modal_band = band;
+        self
+    }
+
+    pub(crate) fn modal_band(&self) -> Option<ModalPaintBand> { self.modal_band }
+    pub(crate) fn in_main_underlay(&self) -> bool { self.modal_band.is_none() && self.z_index < LAYER_OVERLAY }
 
     #[cfg(test)]
     pub(crate) fn scalar(z_index: ZIndex) -> Self {
@@ -391,6 +408,8 @@ impl EffectivePaintOrder {
 
 impl Ord for EffectivePaintOrder {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let band = self.modal_band.cmp(&other.modal_band);
+        if band != std::cmp::Ordering::Equal { return band; }
         let a = self.members.as_deref().unwrap_or(&[]);
         let b = other.members.as_deref().unwrap_or(&[]);
         for depth in 0..=a.len().max(b.len()) {

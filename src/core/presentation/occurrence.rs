@@ -359,6 +359,7 @@ fn project_nodes(
                         ordinal,
                     )?,
                     control_subtree_member: None,
+                    modal_band: fragment.modal_band,
                 })
             }
             SceneNode::Clip(clip) => {
@@ -439,6 +440,7 @@ pub(crate) fn apply_presentation_mask(source: Arc<[SceneNode]>, mask: RectF) -> 
         children: vec![SceneNode::RetainedFragment(RetainedFragmentNode {
             children: source,
             control_subtree_member: None,
+            modal_band: None,
         })],
         z_index: 0,
         key: None,
@@ -449,7 +451,7 @@ pub(crate) fn paint_values_equal(a: &[SceneNode], b: &[SceneNode]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(a, b)| match (a, b) {
             (SceneNode::RetainedFragment(a), SceneNode::RetainedFragment(b)) => {
-                paint_values_equal(&a.children, &b.children)
+                a.modal_band == b.modal_band && paint_values_equal(&a.children, &b.children)
             }
             (SceneNode::Clip(a), SceneNode::Clip(b)) => {
                 a.rect == b.rect

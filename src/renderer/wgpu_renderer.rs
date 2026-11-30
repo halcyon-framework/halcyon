@@ -7964,6 +7964,7 @@ impl WgpuRenderer {
                         text_quads,
                         text_quad_offset,
                         path_draw_offset,
+                        draw_ranges: Default::default(),
                         draw_commands: text_draw_commands,
                         clear_color,
                         rounded_clip_offsets,
@@ -7999,6 +8000,7 @@ impl WgpuRenderer {
                         text_quad_offset: global_text_quad_offset,
                         path_draw_offset: global_path_draw_offset,
                         draw_commands: Vec::new(),
+                        draw_ranges: Default::default(),
                         clear_color: wgpu::Color::BLACK,
                         rounded_clip_offsets: HashMap::new(),
                         shadow_params_offsets: HashMap::new(),
@@ -8114,6 +8116,7 @@ impl WgpuRenderer {
             let text_commands = std::mem::take(&mut surface_compiled.draw_commands);
             surface_compiled.draw_commands =
                 build_surface_draw_commands(&surface_compiled.frame_batches, text_commands);
+            surface_compiled.draw_ranges = crate::renderer::compiled_draw_plan::SurfaceDrawRanges::compile(&surface_compiled.draw_commands);
         }
 
         // Close every optical topology and the combined plan budget before
@@ -8697,6 +8700,7 @@ impl WgpuRenderer {
             text_quad_offset: surface_compiled.text_quad_offset,
             path_draw_offset: surface_compiled.path_draw_offset,
             draw_commands: &surface_compiled.draw_commands,
+            draw_ranges: &surface_compiled.draw_ranges,
         };
         let presence_programs = self.loading_presence_terminal_pipelines();
         let presence_terminal_pipelines = presence_programs

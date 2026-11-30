@@ -2,7 +2,7 @@
 //!
 //! Renders overlay-scope commands in immutable cross-pipeline Z order.
 
-use crate::renderer::render_graph::executor::{PassContext, PassDrawScope};
+use crate::renderer::render_graph::executor::{PassContext, PassDrawScope, FrameConstants, FrameDrawData, RenderResources, PipelineBuffers};
 use crate::renderer::render_graph::pass::{PassExecutionError, PassExecutor};
 use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_for_scope;
 use crate::renderer::render_graph::resources::AttachmentHandle;
@@ -20,17 +20,10 @@ impl OverlayPassExecutor {
     }
 }
 
-impl PassExecutor for OverlayPassExecutor {
-    fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
-        if !ctx
-            .draw_data
-            .draw_commands
-            .iter()
-            .any(|command| PassDrawScope::Overlay.contains_z(command.z_index()))
-        {
-            return Ok(());
-        }
-
+impl OverlayPassExecutor {
+    pub(crate) fn encode_with<'a>(&self, ctx: &'a mut PassContext<'_>,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'a>, FrameConstants, FrameDrawData<'a>, RenderResources<'a>, PipelineBuffers<'a>),
+    ) -> Result<(), PassExecutionError> {
         let output_view = ctx
             .resources
             .get_attachment(self.output_attachment)
@@ -67,16 +60,24 @@ impl PassExecutor for OverlayPassExecutor {
                 constants.physical_width,
                 constants.physical_height,
             );
-            encode_draw_commands_for_scope(
+            draw(
                 &mut overlay_pass,
                 constants,
                 draw_data,
                 render_resources,
                 buffers,
-                PassDrawScope::Overlay,
             );
         }
 
         Ok(())
+    }
+}
+
+impl PassExecutor for OverlayPassExecutor {
+    fn execute(&self, ctx: &mut PassContext) -> Result<(), PassExecutionError> {
+        if !ctx.draw_data.draw_commands.iter().any(|command| PassDrawScope::Overlay.contains_command(command)) { return Ok(()); }
+        self.encode_with(ctx, |pass, constants, data, resources, buffers| {
+            encode_draw_commands_for_scope(pass, constants, data, resources, buffers, PassDrawScope::Overlay);
+        })
     }
 }

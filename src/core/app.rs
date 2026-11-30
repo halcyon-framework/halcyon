@@ -1886,6 +1886,10 @@ enum TooltipSceneInput<'a> {
 }
 
 impl TooltipSceneInput<'_> {
+    fn owner(self) -> Option<TreeWidgetId> {
+        match self { Self::Managed { visible_target, .. } => visible_target.map(|target| target.widget_id), Self::Explicit(_) => None }
+    }
+
     fn resolve(
         self,
         triggers: &[crate::model::tooltip::TooltipTrigger],
@@ -5521,7 +5525,8 @@ fn paint_tree_fresh(
     let mut overlay_hit_regions = Vec::new();
 
     let retained_composition =
-        tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root);
+        tree.has_control_subtree_main_affordances() || subtree_has_date_time_popup(tree, root) || tree.has_modal_composition();
+    tree.assert_modal_composition_current();
     if retained_composition {
         tree.assert_control_subtree_orders_current();
         let mut cache = RetainedSceneCache::default();
@@ -5587,33 +5592,15 @@ fn paint_tree_fresh(
             );
         }
 
-        // SPEC-HAL-241: Paint drag proxy ghost after all widgets
-        if let Some(drag) = active_drag {
-            if drag.ghost_alpha > 0.001 {
-                if let Some(node_id) = cx.tree.find_node_by_widget_id(drag.source_widget) {
-                    let ghost_rect = RectF::new(
-                        drag.display_pos.x + 8.0,
-                        drag.display_pos.y + 8.0,
-                        drag.source_size.width,
-                        drag.source_size.height,
-                    );
-                    if let Some(node) = cx.tree.node(node_id) {
-                        node.widget
-                            .paint_drag_proxy(&mut cx, ghost_rect, drag.ghost_alpha);
-                    }
-                }
-            }
-        }
-
-        // SPEC-HAL-226A: Paint tooltip overlay from manager state.
-        if let Some(tooltip) = tooltip_render {
-            crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
-                &mut cx,
-                tooltip.anchor,
-                &tooltip.content,
-            );
-        }
     }
+    let mut transient_hits = Vec::new();
+    for transient in active_drag.map(RetainedDragState::capture).as_ref().map(RootTransient::Drag)
+        .into_iter().chain(tooltip_render.map(|tooltip| RootTransient::Tooltip(tooltip, None))) {
+        append_root_transient(&mut scene_builder, tree, theme, text_engine, icon_registry,
+            frame_time_ms, timeline, interpolated_rects, scale_factor, focused_widget, keyboard_mode,
+            &mut transient_hits, tooltip_triggers, transient);
+    }
+    overlay_hit_regions.extend(transient_hits.into_iter().map(|entry| entry.region));
 
     (scene_builder.build(), overlay_hit_regions)
 }
@@ -5674,7 +5661,7 @@ fn append_date_time_window_popups(
             .and_then(|id| tree.node(id))
             .is_some_and(|node| date_time_window_popup_open(node.widget.as_ref()))
         {
-            builder.push_retained_fragment(popup.nodes.clone());
+            builder.push_modal_fragment(popup.nodes.clone(), tree.modal_band(popup.owner));
         }
     }
 }
@@ -5718,7 +5705,7 @@ impl MainAffordanceEligibility {
         for node in nodes {
             let z = match node {
                 SceneNode::RetainedFragment(n) => {
-                    if n.control_subtree_member.is_some() {
+                    if n.control_subtree_member.is_some() || n.modal_band.is_some() {
                         return Some("source composition scope");
                     }
                     if let Some(reason) = Self::scene_violation(&n.children) {
@@ -6762,6 +6749,7 @@ fn publish_framework_appearance(
 struct RetainedTransientState {
     drag: Option<RetainedDragState>,
     tooltip: Option<TooltipRenderState>,
+    tooltip_owner: Option<TreeWidgetId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -6772,6 +6760,47 @@ struct RetainedDragState {
     width_bits: u32,
     height_bits: u32,
     alpha_bits: u32,
+}
+
+enum RootTransient<'a> {
+    Drag(&'a RetainedDragState),
+    Tooltip(&'a TooltipRenderState, Option<TreeWidgetId>),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_root_transient(
+    builder: &mut SceneBuilder, tree: &WidgetTree, theme: &Theme,
+    text_engine: &mut dyn TextEngine, icon_registry: &crate::core::icon::IconRegistry,
+    frame_time_ms: u64, timeline: &crate::core::animation::Timeline,
+    interpolated_rects: &InterpolatedVisualRects, scale_factor: f32,
+    focused_widget: Option<TreeWidgetId>, keyboard_mode: KeyboardAuthorityMode,
+    hits: &mut Vec<OverlayHitEntry>, triggers: &mut Vec<crate::model::tooltip::TooltipTrigger>,
+    transient: RootTransient<'_>,
+) {
+    let owner = match transient { RootTransient::Drag(drag) => Some(drag.source_widget), RootTransient::Tooltip(_, owner) => owner };
+    if owner.is_some_and(|owner| tree.find_by_id(owner).is_none())
+        || tree.has_modal_composition() && owner.is_none() { return; }
+    let mut local = SceneBuilder::with_scale_factor(scale_factor);
+    {
+        let mut cx = PaintContext::new_with_overlay_output(tree, &mut local, theme, text_engine,
+            icon_registry, frame_time_ms, timeline, interpolated_rects,
+            OverlayHitOutput::Retained(hits), triggers, scale_factor, focused_widget, keyboard_mode);
+        match transient {
+            RootTransient::Drag(drag) => {
+                let alpha = f32::from_bits(drag.alpha_bits);
+                if alpha > 0.001 {
+                    if let Some(node) = tree.find_by_id(drag.source_widget).and_then(|id| tree.node(id)) {
+                        node.widget.paint_drag_proxy(&mut cx, RectF::new(
+                            f32::from_bits(drag.display_x_bits) + 8.0, f32::from_bits(drag.display_y_bits) + 8.0,
+                            f32::from_bits(drag.width_bits), f32::from_bits(drag.height_bits)), alpha);
+                    }
+                }
+            }
+            RootTransient::Tooltip(tooltip, _) => crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
+                &mut cx, tooltip.anchor, &tooltip.content),
+        }
+    }
+    builder.push_modal_fragment(Arc::from(local.build().root), owner.and_then(|owner| tree.modal_band(owner)));
 }
 
 impl RetainedDragState {
@@ -6916,7 +6945,15 @@ impl RetainedPaintEnvironment<'_> {
                 }
             }
             if let Some(child) = self.build_fragment(child_id, depth + 1) {
-                builder.push_control_subtree_fragment(child.composed.clone(), member);
+                let band = self.tree.node(child_id).and_then(|node| self.tree.modal_root_band(node.id));
+                if band.is_some() {
+                    let fragment = SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
+                        children: child.composed.clone(), control_subtree_member: member, modal_band: band,
+                    });
+                    builder.push_retained_fragment(Arc::from([fragment]));
+                } else {
+                    builder.push_control_subtree_fragment(child.composed.clone(), member);
+                }
                 for export in child.main_affordances {
                     if export.member.scope == widget_id {
                         builder.push_control_subtree_fragment(export.nodes, Some(export.member));
@@ -7231,6 +7268,7 @@ fn paint_tree_reusing(
     debug_outlines: bool,
 ) -> RetainedPaintOutcome {
     tree.assert_control_subtree_orders_current();
+    tree.assert_modal_composition_current();
     let structure_generation = tree.structure_generation();
     if retained_cache.structure_generation != structure_generation {
         retained_cache.entries.clear();
@@ -7287,7 +7325,9 @@ fn paint_tree_reusing(
         {
             let transient_state = RetainedTransientState {
                 drag: drag_state,
-                tooltip: tooltip_render.resolve(&root_scene.tooltip_triggers, theme, text_engine),
+                tooltip: tooltip_render.resolve(&root_scene.tooltip_triggers, theme, text_engine)
+                    .filter(|_| !tree.has_modal_composition() || tooltip_render.owner().is_some()),
+                tooltip_owner: tooltip_render.owner(),
             };
             if retained_cache.transient_state.as_ref() == Some(&transient_state) {
                 tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
@@ -7353,10 +7393,13 @@ fn paint_tree_reusing(
         None => root_scene,
     };
     tooltip_triggers.extend(root_scene.tooltip_triggers.iter().cloned());
-    let tooltip_render = tooltip_render.resolve(tooltip_triggers, theme, text_engine);
+    let tooltip_owner = tooltip_render.owner();
+    let tooltip_render = tooltip_render.resolve(tooltip_triggers, theme, text_engine)
+        .filter(|_| !tree.has_modal_composition() || tooltip_owner.is_some());
     let transient_state = RetainedTransientState {
         drag: drag_state,
         tooltip: tooltip_render.clone(),
+        tooltip_owner,
     };
     let transient_changed = retained_cache.transient_state.as_ref() != Some(&transient_state);
     retained_cache.transient_state = Some(transient_state);
@@ -7371,48 +7414,11 @@ fn paint_tree_reusing(
     #[cfg(debug_assertions)]
     scene_builder.extend_retained_key_widget_map(&root_scene.key_widget_map);
 
-    {
-        let mut cx = PaintContext::new_with_overlay_output(
-            tree,
-            &mut scene_builder,
-            theme,
-            text_engine,
-            icon_registry,
-            frame_time_ms,
-            timeline,
-            interpolated_rects,
-            OverlayHitOutput::Retained(&mut overlay_hit_regions),
-            tooltip_triggers,
-            scale_factor,
-            focused_widget,
-            keyboard_mode,
-        );
-
-        if let Some(drag) = active_drag {
-            let ghost_alpha = f32::from_bits(drag.alpha_bits);
-            if ghost_alpha > 0.001 {
-                if let Some(node_id) = cx.tree.find_node_by_widget_id(drag.source_widget) {
-                    let ghost_rect = RectF::new(
-                        f32::from_bits(drag.display_x_bits) + 8.0,
-                        f32::from_bits(drag.display_y_bits) + 8.0,
-                        f32::from_bits(drag.width_bits),
-                        f32::from_bits(drag.height_bits),
-                    );
-                    if let Some(node) = cx.tree.node(node_id) {
-                        node.widget
-                            .paint_drag_proxy(&mut cx, ghost_rect, ghost_alpha);
-                    }
-                }
-            }
-        }
-
-        if let Some(tooltip) = tooltip_render.as_ref() {
-            crate::widgets::tooltip_surface::TooltipSurface::paint_standalone(
-                &mut cx,
-                tooltip.anchor,
-                &tooltip.content,
-            );
-        }
+    for transient in active_drag.map(RootTransient::Drag).into_iter()
+        .chain(tooltip_render.as_ref().map(|tooltip| RootTransient::Tooltip(tooltip, tooltip_owner))) {
+        append_root_transient(&mut scene_builder, tree, theme, text_engine, icon_registry,
+            frame_time_ms, timeline, interpolated_rects, scale_factor, focused_widget, keyboard_mode,
+            &mut overlay_hit_regions, tooltip_triggers, transient);
     }
 
     RetainedPaintOutcome {
@@ -9479,6 +9485,8 @@ pub struct AppRoot {
 }
 
 mod app_root;
+mod modal_composition;
+pub(crate) use modal_composition::ModalCompositionDeclaration;
 
 #[cfg(test)]
 #[path = "../tests/app/app_root_toast_tests.rs"]

@@ -294,6 +294,7 @@ pub enum PipelineId {
 /// This ensures batches are strictly grouped by Z-layer first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DrawBatchKey {
+    pub(crate) modal_band: Option<crate::core::paint::ModalPaintBand>,
     pub control_subtree_order: Option<Arc<[ControlSubtreeMember]>>,
     /// Z-layer for ordering (batches cannot cross Z boundaries)
     /// SPEC-R-002: Primary sort key - z_layer is always compared first
@@ -318,6 +319,7 @@ impl std::hash::Hash for DrawBatchKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.z_layer.hash(state);
         self.control_subtree_order.hash(state);
+        self.modal_band.hash(state);
         self.clip_hash.hash(state);
         self.pipeline.hash(state);
         self.texture_id.hash(state);
@@ -356,7 +358,7 @@ impl PartialOrd for DrawBatchKey {
 
 impl DrawBatchKey {
     pub(crate) fn effective_order(&self) -> EffectivePaintOrder {
-        EffectivePaintOrder::new(self.z_layer, self.control_subtree_order.clone())
+        EffectivePaintOrder::new(self.z_layer, self.control_subtree_order.clone()).with_modal_band(self.modal_band)
     }
 
     pub fn new(
@@ -368,6 +370,7 @@ impl DrawBatchKey {
         Self {
             z_layer,
             control_subtree_order: None,
+            modal_band: None,
             clip_hash,
             pipeline,
             texture_id,
@@ -443,6 +446,7 @@ impl DrawBatchKey {
         Self {
             z_layer,
             control_subtree_order: None,
+            modal_band: None,
             clip_hash,
             pipeline: PipelineId::Shape,
             texture_id: None,
@@ -869,6 +873,7 @@ pub(super) enum AnalyticSurfaceRefusal {
 /// SPEC-HAL-086 Stage 7: The batcher also maintains a scroll offset stack that applies
 /// translation to all primitives within scroll containers.
 pub struct Batcher {
+    modal_band: Option<crate::core::paint::ModalPaintBand>,
     has_bloom: bool,
     bloom_refusal: Option<(Option<crate::core::scene_identity::SceneNodeKey>, crate::renderer::BloomBuildRefusal)>,
     frosted_glass_refusal: Option<(Option<crate::core::scene_identity::SceneNodeKey>,crate::renderer::draw_plan_builder::FrostedGlassBuildRefusal)>,
@@ -928,6 +933,7 @@ impl Batcher {
     /// Only `DrawPlanBuilder` within the renderer crate should create batchers.
     pub(crate) fn new() -> Self {
         Self {
+            modal_band: None,
             has_bloom: false,
             bloom_refusal: None,
             frosted_glass_refusal: None,
@@ -993,6 +999,7 @@ impl Batcher {
         self.analytic_surface_count = 0;
         self.local_ambient_glow_refusal = None;
         self.control_subtree_order = None;
+        self.modal_band = None;
         self.primitives.clear();
         self.clip_stack.clear();
         self.current_clip_state = ClipState::none();
@@ -2355,6 +2362,8 @@ impl Batcher {
         match node {
             SceneNode::RetainedFragment(fragment) => {
                 let enclosing = self.control_subtree_order.clone();
+                let enclosing_band = self.modal_band;
+                if let Some(band) = fragment.modal_band { self.modal_band = Some(band); }
                 if let Some(member) = fragment.control_subtree_member {
                     let mut members = enclosing.as_deref().unwrap_or(&[]).to_vec();
                     members.push(member);
@@ -2364,6 +2373,7 @@ impl Batcher {
                     self.flatten_node(child, mesh_cache, scale_factor, current_frame, target);
                 }
                 self.control_subtree_order = enclosing;
+                self.modal_band = enclosing_band;
             }
             SceneNode::Rect(rect_node) => {
                 self.add_rect(rect_node.rect, rect_node.color, rect_node.z_index);
@@ -2457,6 +2467,7 @@ impl Batcher {
                             primitive.key.z_layer,
                             &self.control_subtree_order,
                         );
+                        primitive.key.modal_band = self.modal_band;
                         resolved.record_inserted(scale_factor, primitive);
                     }
                     // The receipt uses the same final order as the other leaf primitives.
@@ -2619,10 +2630,12 @@ impl Batcher {
         }
         if !is_container {
             for primitive in &mut self.primitives[first_primitive..] {
+                primitive.key.modal_band = self.modal_band;
                 primitive.key.control_subtree_order =
                     Self::subtree_order_at_z(primitive.key.z_layer, &self.control_subtree_order);
             }
             for path in &mut self.path_draws[first_path..] {
+                path.modal_band = self.modal_band;
                 path.control_subtree_order =
                     Self::subtree_order_at_z(path.z_index, &self.control_subtree_order);
             }

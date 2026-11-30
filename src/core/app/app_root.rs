@@ -375,6 +375,7 @@ impl AppRoot {
 
         // Early return: if no screens and no modals, nothing to rebuild.
         if self.screens.is_empty() && self.modals.is_empty() {
+            self.publish_modal_composition(tree);
             return;
         }
 
@@ -501,6 +502,8 @@ impl AppRoot {
                         "INV-REBUILD-MODAL: modal Screen::build must mount exactly one root widget"
                     );
                     entry.mounted_node = mounted_children.first().copied();
+                    self.overlay_root.iter_mut().nth(idx)
+                        .expect("INV-359-MODAL-OVERLAY-PARITY").mounted_node = entry.mounted_node;
 
                     // Modal subtrees must be hit-tested BEFORE the base screen.
                     // hit_test_node sorts children by z_order descending, so a higher
@@ -533,6 +536,7 @@ impl AppRoot {
         }
 
         self.sync_toast_widget(tree);
+        self.publish_modal_composition(tree);
     }
 
     pub(super) fn sync_toast_widget(&mut self, tree: &mut WidgetTree) {

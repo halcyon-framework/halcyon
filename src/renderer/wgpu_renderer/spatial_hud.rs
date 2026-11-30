@@ -40,7 +40,7 @@ use crate::renderer::custom_render_prepare::{FrozenPresentationBindings, Recorde
 use crate::renderer::draw_plan::{DrawPlan, SurfaceSceneData};
 use crate::renderer::glyph_atlas::GlyphKey;
 use crate::renderer::image_binding::ImageBindingIdentity;
-use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_for_scope;
+use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_range_for_scope;
 use crate::renderer::render_graph::{
     AttachmentDesc, AttachmentHandle, AttachmentSize, MainPassExecutor, OverlayPassExecutor,
     PassContext, PassDrawScope, PassExecutionError, PassExecutor, RenderGraphBuilder,
@@ -91,7 +91,7 @@ enum MainDraw {
 
 struct HudMainPass {
     main: MainPassExecutor,
-    draws: Vec<MainDraw>,
+    draws: Arc<Vec<MainDraw>>,
     _charges: Vec<HudCompileCharge>,
 }
 
@@ -99,20 +99,18 @@ impl PassExecutor for HudMainPass {
     fn execute(&self, ctx: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
         self.main
             .encode_with(ctx, |pass, constants, data, resources, buffers| {
-                for draw in &self.draws {
+                for draw in self.draws.iter() {
                     match draw {
-                        MainDraw::Ordinary(range) => encode_draw_commands_for_scope(
+                        MainDraw::Ordinary(range) => encode_draw_commands_range_for_scope(
                             pass,
                             constants,
-                            crate::renderer::render_graph::FrameDrawData {
-                                draw_commands: &data.draw_commands[range.clone()],
-                                ..data
-                            },
+                            data,
                             resources,
                             buffers,
                             PassDrawScope::MainUnderlay,
+                            range.clone(),
                         ),
-                        MainDraw::Hud(draw) => draw.work.encode_draw(
+                        MainDraw::Hud(draw) if draw.order.in_main_underlay() => draw.work.encode_draw(
                             pass,
                             constants,
                             resources,
@@ -120,9 +118,25 @@ impl PassExecutor for HudMainPass {
                             data.target.path_clips_offset,
                             draw.leader,
                         ),
+                        MainDraw::Hud(_) => {},
                     }
                 }
             })
+    }
+}
+
+struct HudOverlayPass { overlay: OverlayPassExecutor, draws: Arc<Vec<MainDraw>> }
+impl PassExecutor for HudOverlayPass {
+    fn execute(&self, ctx: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
+        self.overlay.encode_with(ctx, |pass, constants, data, resources, buffers| {
+            for draw in self.draws.iter() {
+                match draw {
+                    MainDraw::Ordinary(range) => encode_draw_commands_range_for_scope(pass, constants, data, resources, buffers, PassDrawScope::Overlay, range.clone()),
+                    MainDraw::Hud(draw) if !draw.order.in_main_underlay() => draw.work.encode_draw(pass, constants, resources, data.target.globals_offset, data.target.path_clips_offset, draw.leader),
+                    MainDraw::Hud(_) => {},
+                }
+            }
+        })
     }
 }
 
@@ -452,6 +466,7 @@ impl WgpuRenderer {
         let cpu_bytes = 4
             * (std::mem::size_of::<CompiledHudTarget>()
                 + std::mem::size_of::<HudMainPass>()
+                + std::mem::size_of::<HudOverlayPass>()
                 + std::mem::size_of::<HudVisibilityPass>()
                 + 5 * std::mem::size_of::<MainDraw>()
                 + 3 * std::mem::size_of::<RenderPassNode>());
@@ -500,6 +515,7 @@ impl WgpuRenderer {
             })
             .collect();
 
+        let schedule = Arc::new(schedule);
         let work = Arc::new(work);
         let mut graph = RenderGraphBuilder::new();
         let output = graph.declare_attachment(AttachmentDesc {
@@ -522,7 +538,7 @@ impl WgpuRenderer {
                 "main_pass",
                 Box::new(HudMainPass {
                     main: MainPassExecutor::new(output),
-                    draws: schedule,
+                    draws: schedule.clone(),
                     _charges: charges,
                 }),
             )
@@ -530,7 +546,7 @@ impl WgpuRenderer {
             .depends_on(visibility),
         );
         graph.add_pass(
-            RenderPassNode::new("overlay_pass", Box::new(OverlayPassExecutor::new(output)))
+            RenderPassNode::new("overlay_pass", Box::new(HudOverlayPass { overlay: OverlayPassExecutor::new(output), draws: schedule }))
                 .read(ResourceRef::Attachment(output))
                 .write(ResourceRef::Attachment(output))
                 .depends_on(main),

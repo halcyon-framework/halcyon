@@ -592,6 +592,7 @@ impl SceneNode {
 #[derive(Debug, Clone)]
 pub struct RetainedFragmentNode {
     pub children: Arc<[SceneNode]>,
+    pub(crate) modal_band: Option<paint::ModalPaintBand>,
     /// Optional engine composition wrapper; child primitives and keys are unchanged.
     pub control_subtree_member: Option<paint::ControlSubtreeMember>,
 }
@@ -1506,8 +1507,19 @@ impl SceneBuilder {
             self.nodes
                 .push(SceneNode::RetainedFragment(RetainedFragmentNode {
                     children,
+                    modal_band: None,
                     control_subtree_member,
                 }));
+        }
+    }
+
+    pub(crate) fn push_modal_fragment(
+        &mut self, children: Arc<[SceneNode]>, band: Option<paint::ModalPaintBand>,
+    ) {
+        if !children.is_empty() {
+            self.nodes.push(SceneNode::RetainedFragment(RetainedFragmentNode {
+                children, modal_band: band, control_subtree_member: None,
+            }));
         }
     }
 

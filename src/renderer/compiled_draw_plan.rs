@@ -67,6 +67,9 @@ pub(crate) enum SurfaceDrawCommand {
 }
 
 impl SurfaceDrawCommand {
+    pub(crate) fn in_main_underlay(&self) -> bool {
+        self.order().in_main_underlay()
+    }
     pub(crate) const fn z_index(&self) -> u32 {
         match self {
             Self::Batch { z_index, .. }
@@ -92,6 +95,42 @@ impl SurfaceDrawCommand {
                 order
             }
         }
+    }
+}
+
+/// Compile-owned closed ranges of the one per-surface command schedule.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SurfaceDrawRanges {
+    pub main: std::ops::Range<usize>,
+    pub continuation: Vec<std::ops::Range<usize>>,
+}
+
+impl SurfaceDrawRanges {
+    pub(crate) fn compile(commands: &[SurfaceDrawCommand]) -> Self {
+        let main_end = commands.partition_point(SurfaceDrawCommand::in_main_underlay);
+        assert!(commands[main_end..].iter().all(|c| !c.in_main_underlay()), "INV-359-MODAL-COMPILED-PREFIX");
+        let mut continuation = Vec::new();
+        let mut start = main_end;
+        while start < commands.len() {
+            let first = &commands[start];
+            let class = (first.order().modal_band(), first.z_index() >= crate::core::paint::LAYER_OVERLAY);
+            let mut end = start + 1;
+            while end < commands.len() {
+                let c = &commands[end];
+                if (c.order().modal_band(), c.z_index() >= crate::core::paint::LAYER_OVERLAY) != class { break; }
+                end += 1;
+            }
+            continuation.push(start..end);
+            start = end;
+        }
+        Self { main: 0..main_end, continuation }
+    }
+
+    pub(crate) fn for_scope(&self, scope: crate::renderer::render_graph::executor::PassDrawScope)
+        -> impl Iterator<Item = &std::ops::Range<usize>> {
+        use crate::renderer::render_graph::executor::PassDrawScope;
+        std::iter::once(&self.main).filter(move |_| scope == PassDrawScope::MainUnderlay)
+            .chain(self.continuation.iter().filter(move |_| scope == PassDrawScope::Overlay))
     }
 }
 
@@ -232,6 +271,7 @@ pub struct SurfaceCompiledData {
     pub(crate) path_draw_offset: usize,
     /// SPEC-HAL-359: Immutable cross-pipeline execution order for this surface.
     pub(crate) draw_commands: Vec<SurfaceDrawCommand>,
+    pub(crate) draw_ranges: SurfaceDrawRanges,
     /// Clear color for this surface.
     pub(crate) clear_color: wgpu::Color,
     /// Rounded clip offsets for this surface.

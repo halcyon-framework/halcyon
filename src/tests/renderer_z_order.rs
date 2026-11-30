@@ -2,6 +2,7 @@
 
 mod textfield_motion_metal;
 mod compound_fill;
+mod modal_composition;
 mod compact_readout;
 mod cell_seams;
 

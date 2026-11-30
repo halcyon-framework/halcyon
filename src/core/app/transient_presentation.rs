@@ -290,6 +290,7 @@ impl PresentationRuntime {
                         SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
                             children: occurrence.materialize()?,
                             control_subtree_member: None,
+                            modal_band: None,
                         }),
                     );
                 }
@@ -376,6 +377,7 @@ fn substitute_fragment(
                     SceneNode::RetainedFragment(crate::core::scene::RetainedFragmentNode {
                         children: substitute_fragment(&value.children, cuts, affected),
                         control_subtree_member: None,
+                        modal_band: value.modal_band,
                     })
                 }
                 SceneNode::Clip(value) => {

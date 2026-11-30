@@ -90,6 +90,9 @@ pub enum PassDrawScope {
 }
 
 impl PassDrawScope {
+    pub(crate) fn contains_command(self, command: &SurfaceDrawCommand) -> bool {
+        match self { Self::MainUnderlay => command.in_main_underlay(), Self::Overlay => !command.in_main_underlay() }
+    }
     /// Whether a command's Z index belongs to this pass scope.
     pub const fn contains_z(self, z_index: u32) -> bool {
         match self {
@@ -159,6 +162,7 @@ pub struct FrameDrawData<'a> {
     pub path_draw_offset: usize,
     /// SPEC-HAL-359: Cross-pipeline commands for this target in admitted Z order.
     pub(crate) draw_commands: &'a [SurfaceDrawCommand],
+    pub(crate) draw_ranges: &'a crate::renderer::compiled_draw_plan::SurfaceDrawRanges,
 }
 
 /// Renderer-owned resources passed to executors.

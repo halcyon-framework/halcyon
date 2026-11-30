@@ -594,6 +594,7 @@ struct PendingTextHandoff {
 /// }
 /// ```
 pub struct WidgetTree {
+    modal_composition: Option<crate::core::app::ModalCompositionDeclaration>,
     tree_lifetime: WidgetTreeLifetimeToken,
     next_concrete_mount_generation: u64,
     pending_widget_availability: Option<Vec<PendingWidgetAvailability>>,
@@ -1493,6 +1494,7 @@ impl WidgetTree {
 
     pub fn new() -> Self {
         Self {
+            modal_composition: None,
             tree_lifetime: WidgetTreeLifetimeToken(Arc::new(())),
             next_concrete_mount_generation: 0,
             pending_widget_availability: None,
@@ -3480,6 +3482,32 @@ impl WidgetTree {
     /// The widget's local fragment is dirty and ancestor compositions are dirty
     /// so retained traversal can reach it. Layout and sibling fragments remain
     /// valid.
+    pub(crate) fn set_modal_composition(&mut self, declaration: Option<crate::core::app::ModalCompositionDeclaration>, host: NodeId) {
+        if self.modal_composition != declaration {
+            self.modal_composition = declaration;
+            let mut current = Some(host);
+            while let Some(id) = current {
+                let Some(node) = self.node_mut(id) else { break; };
+                node.dirty_composition = true;
+                current = node.parent;
+            }
+        }
+    }
+
+    pub(crate) fn has_modal_composition(&self) -> bool { self.modal_composition.is_some() }
+
+    pub(crate) fn assert_modal_composition_current(&self) {
+        if let Some(declaration) = &self.modal_composition { declaration.assert_current(self); }
+    }
+
+    pub(crate) fn modal_band(&self, owner: TreeWidgetId) -> Option<crate::core::paint::ModalPaintBand> {
+        self.modal_composition.as_ref().and_then(|declaration| declaration.band(self, owner))
+    }
+
+    pub(crate) fn modal_root_band(&self, owner: TreeWidgetId) -> Option<crate::core::paint::ModalPaintBand> {
+        self.modal_composition.as_ref().and_then(|declaration| declaration.direct_band(owner))
+    }
+
     pub fn mark_paint_dirty(&mut self, node_id: NodeId) {
         let parent_id = match self.nodes.get_mut(node_id.0).and_then(|n| n.as_mut()) {
             None => return,

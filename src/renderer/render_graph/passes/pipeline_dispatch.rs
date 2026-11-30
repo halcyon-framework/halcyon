@@ -363,15 +363,15 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
     draw_data:FrameDrawData<'a>, render_resources:RenderResources<'a>,
     buffers:PipelineBuffers<'a>, scope:PassDrawScope, range:std::ops::Range<usize>,
 ) {
+    for admitted in draw_data.draw_ranges.for_scope(scope) {
+    let start = range.start.max(admitted.start);
+    let end = range.end.min(admitted.end);
+    if start >= end { continue; }
     let mut state = PipelineDispatchState::default();
-    let mut command_index = range.start;
-    let end=range.end.min(draw_data.draw_commands.len());
+    let mut command_index = start;
     while command_index < end {
         let command = &draw_data.draw_commands[command_index];
-        if !scope.contains_z(command.z_index()) {
-            command_index += 1;
-            continue;
-        }
+        debug_assert!(scope.contains_command(command));
 
         match command {
             SurfaceDrawCommand::FrostedGlass {..} => {
@@ -407,12 +407,11 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                 let mut range_end = path_index + 1;
                 command_index += 1;
                 while let Some(SurfaceDrawCommand::Path {
-                    z_index,
                     path_index,
                     ..
                 }) = draw_data.draw_commands.get(command_index).filter(|_|command_index<end)
                 {
-                    if !scope.contains_z(*z_index) || *path_index != range_end {
+                    if *path_index != range_end {
                         break;
                     }
                     range_end += 1;
@@ -441,13 +440,12 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                 let mut range_end = quad_start + quad_count;
                 command_index += 1;
                 while let Some(SurfaceDrawCommand::Text {
-                    z_index,
                     quad_start,
                     quad_count,
                     ..
                 }) = draw_data.draw_commands.get(command_index).filter(|_|command_index<end)
                 {
-                    if !scope.contains_z(*z_index) || *quad_start != range_end {
+                    if *quad_start != range_end {
                         break;
                     }
                     range_end += quad_count;
@@ -465,6 +463,7 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
                 );
             }
         }
+    }
     }
 }
 
