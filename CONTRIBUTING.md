@@ -1,12 +1,20 @@
 # Contributing to Halcyon
 
-Halcyon is currently developed and maintained exclusively by its original creator.
+Halcyon is an open-source framework developed and maintained by its original
+creator. Feedback from developers helps shape its development.
 
 ## Feedback
 
-Bug reports, feature requests, and technical discussions are welcome.
+Ideas, feature requests, suggestions, bug reports, reproducible examples,
+technical questions, and constructive criticism are very welcome through
+[GitHub Issues](https://github.com/halcyon-framework/halcyon/issues).
 
-Submissions do not guarantee acceptance, implementation, or a response.
+Real-world use cases, missing functionality, and ideas for improving the
+framework are especially useful. You do not need to submit an implementation
+to contribute to its development.
+
+Feedback informs development, but submissions do not guarantee acceptance,
+implementation, a response, or a delivery date.
 For security-sensitive reports, follow [SECURITY.md](SECURITY.md) rather
 than disclosing vulnerability details through public Issues.
 
@@ -33,8 +41,9 @@ technical direction remain under the sole authority of its maintainer.
 Any accepted changes must comply with Halcyon's existing Constitution,
 specifications, and engineering rules.
 
-Pull requests are not accepted at this time. There is no scheduled date
-for changing this policy.
+External pull requests are not accepted at this time. This restriction
+applies to submitted implementations, not to feedback, ideas, or technical
+discussion. There is no scheduled date for changing this policy.
 
 ## Forks
 

@@ -165,6 +165,24 @@ AI tools are a substantial part of Halcyon’s engineering workflow, including i
 
 Architectural decisions, scope, acceptance criteria, and responsibility remain with me. I decide which changes become part of the official implementation and which claims the available evidence supports.
 
+### How can I help?
+
+Ideas, feature requests, suggestions, bug reports, reproducible examples,
+technical questions, and constructive criticism are very welcome through
+[GitHub Issues](https://github.com/halcyon-framework/halcyon/issues).
+
+I am particularly interested in real-world use cases: what works well, what
+is missing, and what could be improved. Feedback helps shape Halcyon's
+development. Contributing ideas and experience does not require contributing
+an implementation.
+
+For a bug report, describe the observed behavior, the expected behavior,
+the environment, and the steps needed to reproduce it. For a proposal,
+explain the use case, the desired behavior, and the relevant constraints.
+
+Not every suggestion can be accepted or implemented. Reports and proposals
+do not establish a delivery commitment or a response deadline.
+
 ### How does sponsorship work?
 
 [GitHub Sponsors](https://github.com/sponsors/agubarev) provides a way to
@@ -189,6 +207,8 @@ Accepting an external implementation requires reviewing its assumptions, checkin
 
 With one maintainer, I have chosen to concentrate that capacity on developing and maintaining the official implementation. External pull requests are therefore not accepted.
 
+This policy concerns submitted implementations. Ideas, feature requests, and technical discussions remain welcome through Issues.
+
 There is no scheduled date for changing this policy. Any change to the participation model will be documented explicitly.
 
 ### Will the current participation and project management practices change?
@@ -201,14 +221,6 @@ A public project board may also be introduced when it becomes useful for
 communicating development priorities and tracking progress.
 
 Any such changes will be documented explicitly.
-
-### How can I help?
-
-Bug reports, reproducible examples, technical questions, criticism, and proposals are welcome through Issues.
-
-For a bug report, describe the observed behavior, the expected behavior, the environment, and the steps needed to reproduce it. For a proposal, explain the use case, the desired behavior, and the relevant constraints.
-
-Reports and proposals inform development. They do not establish a delivery commitment or a response deadline.
 
 ### What is the scope of project discussions?
 
@@ -355,7 +367,7 @@ and implementation are classified separately under
 
 | Claims | Authority | Implementation | Source |
 |---|---|---|---|
-| Founder, AI use, participation, and decision ownership | binding maintainer decision | not-applicable | Maintainer's explicit statements and public-documentation instructions, 2026-11-22 |
+| Founder, AI use, participation, and decision ownership | binding maintainer decision | not-applicable | Maintainer's explicit statements and public-documentation instructions, 2026-11-22; clarification of feedback and feature-request participation, 2026-11-30 |
 | Evolution of participation and project management practices | maintainer statement | not-applicable | Maintainer's public-documentation instructions, 2026-11-24 |
 | Sponsorship and project governance | binding maintainer decision | not-applicable | Maintainer's sponsorship-policy instructions, 2026-11-23 and 2026-11-24; these additions do not advance the source verification pin |
 | Discussion scope and moderation | binding maintainer decision | not-applicable | [Participation rules](../../CONTRIBUTING.md#discussion-scope); maintainer's public-discussion instructions, 2026-11-24 |

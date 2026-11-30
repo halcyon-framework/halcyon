@@ -66,13 +66,15 @@ The imported commit IDs differ from the original IDs starting with the first com
 
 ## Participation
 
-Halcyon is developed and maintained by its founder, [Andrey Gubarev](https://github.com/agubarev), with extensive AI assistance. It has one human maintainer. Architectural decisions and responsibility for the official implementation remain with the founder.
+Ideas, feature requests, suggestions, bug reports, technical questions, and constructive criticism are very welcome.
 
-Bug reports, reproducible examples, technical questions, criticism, and proposals are welcome through Issues. External pull requests are not accepted, and there is no scheduled date for changing this policy.
+I am particularly interested in real-world use cases, what developers find useful, what is missing, and what could be improved. Feedback helps shape Halcyon's development, although not every suggestion can be implemented, and no particular delivery timeline is guaranteed.
 
-Read the [FAQ](docs/guide/faq.md) for the development model, participation rules, licensing status, and verified project boundaries.
+Feel free to share your thoughts through [GitHub Issues](https://github.com/halcyon-framework/halcyon/issues).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for participation rules and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community conduct. For vulnerability reporting, see [SECURITY.md](SECURITY.md).
+Halcyon is developed and maintained by its founder, [Andrey Gubarev](https://github.com/agubarev), with extensive AI assistance. It has one human maintainer. External pull requests are not accepted at this time.
+
+See the [FAQ](docs/guide/faq.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for further information about the development and participation model. For community conduct and vulnerability reporting, see [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 
