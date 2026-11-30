@@ -152,6 +152,39 @@ impl PlannerMenu {
         let split = fields.len();
         let directions = items.split_off(split + 1);
         items.truncate(split);
+        let combined = SortField::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(field_index, choice)| {
+                let leaves = [
+                    ("Ascending", SortDirection::Ascending),
+                    ("Descending", SortDirection::Descending),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(direction_index, (label, order))| {
+                    let id = 240 + (field_index * 2 + direction_index) as MenuItemId;
+                    self.commands.push((id, MenuCommand::Sort(choice, order)));
+                    MenuItem::ActionRow {
+                        id,
+                        label: label.into(),
+                        icon: (choice == field && order == direction).then_some(IconId::CHECK),
+                        shortcut: None,
+                        disabled: false,
+                        submenu: None,
+                    }
+                })
+                .collect();
+                MenuItem::ActionRow {
+                    id: 230 + field_index as MenuItemId,
+                    label: choice.name().into(),
+                    icon: None,
+                    shortcut: None,
+                    disabled: false,
+                    submenu: Some(leaves),
+                }
+            })
+            .collect();
         Some(vec![
             MenuItem::ActionRow {
                 id: 220,
@@ -168,6 +201,14 @@ impl PlannerMenu {
                 shortcut: None,
                 disabled: false,
                 submenu: Some(directions),
+            },
+            MenuItem::ActionRow {
+                id: 222,
+                label: "Field and direction".into(),
+                icon: None,
+                shortcut: None,
+                disabled: false,
+                submenu: Some(combined),
             },
         ])
     }
@@ -473,7 +514,7 @@ mod tests {
         let items = sort_menu
             .prepare_sort(SortField::Due, SortDirection::Ascending)
             .unwrap();
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
         let current = items
             .iter()
             .flat_map(|item| match item {
@@ -519,5 +560,66 @@ mod tests {
         assert!(task_menu.result().is_none());
         task_menu.dismiss();
         assert!(sort_menu.result().is_none());
+    }
+
+    #[test]
+    fn dropdown_sort_third_level_keeps_ids_marks_confirmed_pair_and_emits_once() {
+        use super::super::super::views::tasks::{TaskSource, mount_task_list, sort_key};
+        use halcyon::core::widget_tree::WidgetTree;
+        use halcyon::widgets::list_view::ListView;
+        use halcyon::widgets::tabular_view::data_adapter::SortOperation;
+        fn collect(items: &[MenuItem], ids: &mut Vec<MenuItemId>, checked: &mut Vec<MenuItemId>) {
+            for item in items {
+                if let MenuItem::ActionRow { id, icon, submenu, .. } = item {
+                    ids.push(*id);
+                    if *icon == Some(IconId::CHECK) { checked.push(*id); }
+                    if let Some(children) = submenu { collect(children, ids, checked); }
+                }
+            }
+        }
+        for (field_index, field) in SortField::ALL.into_iter().enumerate() {
+            for (direction_index, direction) in [SortDirection::Ascending, SortDirection::Descending].into_iter().enumerate() {
+                let mut menu = PlannerMenu::new();
+                let items = menu.prepare_sort(SortField::Due, SortDirection::Ascending).unwrap();
+                let mut ids = Vec::new();
+                let mut checked = Vec::new();
+                collect(&items, &mut ids, &mut checked);
+                let count = ids.len();
+                ids.sort_unstable(); ids.dedup();
+                assert_eq!(ids.len(), count, "stable branch/leaf identities are disjoint");
+                assert_eq!(checked, [202, 210, 244]);
+                menu.handle.borrow_mut().show(RectF::new(10.0, 10.0, 64.0, 28.0), items);
+                menu.handle.borrow_mut().surface_mut().activate_index(2);
+                assert!(menu.result().is_none());
+                for _ in 0..field_index {
+                    menu.handle.borrow_mut().surface_mut().navigate_highlight(true);
+                }
+                menu.handle.borrow_mut().surface_mut().select_highlighted();
+                assert!(menu.result().is_none());
+                for _ in 0..direction_index {
+                    menu.handle.borrow_mut().surface_mut().navigate_highlight(true);
+                }
+                menu.handle.borrow_mut().surface_mut().select_highlighted();
+                let Some(MenuCommand::Sort(actual_field, actual_direction)) = menu.result() else {
+                    panic!("third-level leaf must emit its typed sort command");
+                };
+                assert_eq!((actual_field, actual_direction), (field, direction));
+                let model = Rc::new(RefCell::new(Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(Flex::column()), None, 0);
+                let (list, _) = mount_task_list(&mut tree, root, model, |_| {}, |_, _| {});
+                let list = mounted_mut::<ListView<TaskSource>>(&mut tree, list);
+                let _ = list.request_sort(SortOperation::SetDirection {
+                    key: sort_key(actual_field), direction: actual_direction, additive: false,
+                });
+                let confirmed = list.applied_sort().expect("actual task provider confirms the command");
+                assert_eq!(confirmed.spec.terms.len(), 1);
+                assert_eq!(confirmed.spec.terms[0].key, sort_key(field));
+                assert_eq!(confirmed.spec.terms[0].direction, direction);
+                assert!(menu.result().is_none());
+                assert!(!menu.handle.borrow().is_open());
+                assert!(ids.contains(&(240 + (field_index * 2 + direction_index) as MenuItemId)));
+            }
+        }
     }
 }

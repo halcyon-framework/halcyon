@@ -58,6 +58,77 @@ const WIDTH: u32 = 96;
 const HEIGHT: u32 = 64;
 const IMAGE_ID: u64 = 359_001;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn menu_surface_icon_column_third_level_real_metal() {
+    use crate::core::layout::Alignment;
+    use crate::model::dropdown_menu::dropdown_menu_handle;
+    use crate::model::menu_item::MenuItem;
+    use crate::widgets::{dropdown_menu::DropdownMenu, fixed_spacer::FixedSpacer};
+    fn labels(nodes: &[SceneNode], out: &mut Vec<TextNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => out.push(text.clone()),
+                SceneNode::RetainedFragment(node) => labels(&node.children, out),
+                SceneNode::Clip(node) => labels(&node.children, out),
+                SceneNode::Scroll(node) => labels(&node.children, out),
+                SceneNode::Layer(node) => labels(&node.children, out),
+                _ => {}
+            }
+        }
+    }
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("target/evidence/hal223/icon-column/{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    let row = |id, label: &str, icon, submenu| MenuItem::ActionRow {
+        id, label: label.into(), icon, shortcut: None, disabled: false, submenu,
+    };
+    for dark in [false, true] {
+        for width in [320_u32, 640] {
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, 180, 1.0)
+                .expect("actual native Metal required");
+            assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let (controller, sink) = dropdown_menu_handle();
+            let items = vec![row(700, "Field and direction", None, Some(vec![row(710, "Task", None,
+                Some(vec![row(720, "Ascending", Some(IconId::CHECK), None), row(721, "Descending", None, None)]))]))];
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::row().with_align_items(Alignment::Start)), None, 0);
+            let spacer = tree.add_child(root, Box::new(FixedSpacer::new(98.0, 1.0)), None, 0);
+            tree.set_flex(spacer, FlexParams::fixed(98.0));
+            let menu = tree.add_child(root, Box::new(DropdownMenu::new(controller.clone(), "Sort")), None, 1);
+            tree.set_flex(menu, FlexParams::fixed(90.0));
+            let mut frames = RetainedSceneTestHarness::new();
+            frames.frame(&mut tree, root, Constraints::tight(Size::new(width as f32, 180.0)),
+                &theme, renderer.text_engine_mut(), &builtin_registry());
+            let trigger = tree.get_absolute_paint_rect(menu).unwrap();
+            controller.borrow_mut().show(trigger, items);
+            controller.borrow_mut().surface_mut().hover_at_level(0, Some(0));
+            controller.borrow_mut().surface_mut().hover_at_level(1, Some(0));
+            let ready = frames.frame(&mut tree, root, Constraints::tight(Size::new(width as f32, 180.0)),
+                &theme, renderer.text_engine_mut(), &builtin_registry());
+            let mut texts = Vec::new();
+            labels(&ready.scene_root, &mut texts);
+            let asc = texts.iter().find(|text| text.text == "Ascending").unwrap();
+            let desc = texts.iter().find(|text| text.text == "Descending").unwrap();
+            assert_eq!(asc.position.x, desc.position.x);
+            assert!((desc.position.y - asc.position.y - 24.0).abs() < 0.001);
+            assert_eq!(sink.get(), None, "rendering navigation never emits");
+            let mut builder = SceneBuilder::new();
+            builder.set_clear_color(theme.colors.surfaces.base0.into());
+            builder.push_retained_fragment(ready.scene_root.into());
+            let plan = DrawPlanBuilder::new().build_multi(&HashMap::from([(surface, builder.build())]),
+                compositor.snapshot_multi(), &mut MeshCache::new(), |_| 1.0, 0).unwrap();
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("real menu text and icons");
+            assert!(compiled.text_realization(surface).unwrap().outcome().is_complete());
+            assert!(compiled.surface_compiled_data(surface).unwrap().text_quads.len() >= 20);
+            let pixels = read_compiled_surface(&renderer, &compiled, surface).unwrap();
+            assert_eq!(pixels.len(), width as usize * 180 * 4);
+            std::fs::write(output.join(format!("{dark}-{width}.rgba")), pixels).unwrap();
+        }
+    }
+}
+
 // Include the actual example in this owner, resolving its ordinary imports to
 // this crate. No framework API or substitute scene producer is introduced.
 mod glass_material_lab_producer {

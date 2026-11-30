@@ -295,3 +295,48 @@ For actual DropdownMenu root only, preserve leading trigger-edge alignment and b
 For the shared framework MenuSurfaceOverlay only, remove the dedicated vertical selection_indicator stripe from highlighted/pressed rows; retain the existing full-row row_selected fill, text_selected foreground and all active-path/disabled distinctions, existing selected leaf CHECK icon, and independent actual trigger focus/open cue. Do not change ListView/TreeView, menu bar title, native OS menu projection, or other selection indicator policies. No extra decorative stripe or replacement selection control.
 
 Prove actual root anchoring and both-side branch icon/geometry agreement before/after opening, sibling/deeper chain transitions, one-sided/no-fit viewport and resize, normal flat menus/shortcut/icon labels, no clipped text or overlap of slots, native/WASM actual current TODO Sort. Use actual prepared projection and rendered evidence, not icon name alone. Preserve all prior interaction and layering proofs.
+
+
+## 6. Stable icon columns and third-level TODO witness — 2026-11-30
+
+**Status: Adopted / Binding scoped correction under the maintainer's explicit
+menu-alignment and additional nesting request.** Retain §§4–5 except for the
+specific geometry and TODO declaration changes below.
+
+For each admitted menu level, reserve the ordinary leading icon column for
+every action row if any action row at that level declares an icon. Its width
+is the existing icon extent (the menu font size) plus the existing 6 logical
+pixel gap. Otherwise reserve zero. This column is independent of both
+position-aware disclosure gutters and the trailing shortcut column. The
+same level-wide column width participates in measurement, prepared geometry,
+label origins and clipping, including prospective child measurement. A row
+without an icon consumes the same reserved extent; an icon, including an
+existing selected-leaf CHECK, occupies that leading column. CHECK is not a
+disclosure arrow and does not change sides when a submenu opens left. No
+additional public MenuItem state, hardcoded TODO padding or synthetic icon
+on unchecked rows. Unchanged icon-free levels retain their natural geometry.
+Existing side-aware disclosure, root placement, shortcuts, depth ordering
+and input ownership remain binding.
+
+For the canonical TODO example, retain the existing Sort by and Direction
+branches and every original leaf ID and command. Append a third root
+navigation branch, "Field and direction", whose children are the existing
+four SortField captions, each a navigation branch with Ascending and
+Descending leaves. The resulting third logical level invokes the existing
+Sort(field, direction) operation directly; it introduces no new sorting
+semantics or remembered menu state. Assign unique stable IDs disjoint from
+the existing IDs, and mark the combined leaf only when both field and
+direction match the captured confirmed sort facts. Navigation branches emit
+no action. This supersedes §4's exactly-two-root-branches restriction only
+for this requested TODO demonstration. Preserve the original one-step
+field-only and direction-only commands.
+
+Verify equal label origins for mixed icon/no-icon rows, adequate natural
+width including the shared column for the widest unchecked label, unchanged
+icon-free flat layout, independent shortcut/disclosure slots, correct
+left/right placement, the actual third-level path with one leaf emission,
+and actual native and WASM Sort open/selection/dismissal. Reproduce the
+reported WASM Sort refusal through the real current capture, projection
+and overlay route and correct the evidenced owner-local defect; do not
+replace the input route or infer a platform-specific failure from the
+report alone.

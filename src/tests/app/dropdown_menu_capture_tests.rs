@@ -172,6 +172,77 @@ fn install_cascade(f: &mut BrowserInputOrderFixture, node: NodeId) {
         .unwrap()
         .set_actions(cascade());
 }
+
+#[test]
+fn dropdown_menu_app_third_level_icon_alignment_and_leaf_once() {
+    use crate::core::icon::IconId;
+    fn labels(nodes: &[SceneNode], out: &mut Vec<crate::core::scene::TextNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => out.push(text.clone()),
+                SceneNode::RetainedFragment(node) => labels(&node.children, out),
+                SceneNode::Clip(node) => labels(&node.children, out),
+                SceneNode::Scroll(node) => labels(&node.children, out),
+                SceneNode::Layer(node) => labels(&node.children, out),
+                _ => {}
+            }
+        }
+    }
+    for width in [640.0, 320.0] {
+        let (mut f, nodes, handles, sinks, background) =
+            fixture(UiInteractionPolicy::NavigationAndCapture, false);
+        let mut ascending = command(720, "Ascending", None, false);
+        if let MenuItem::ActionRow { icon, .. } = &mut ascending { *icon = Some(IconId::CHECK); }
+        let items = vec![command(700, "Field and direction", Some(vec![command(710, "Task",
+            Some(vec![ascending, command(721, "Descending", None, false)]), false)]), false)];
+        f.tree.node_mut(nodes[1]).unwrap().widget.as_any_mut().downcast_mut::<DropdownMenu>()
+            .unwrap().set_actions(items);
+        frame_size(&mut f, width, 180.0);
+        let trigger = point(&f, nodes[1]);
+        pointer(&mut f, trigger, true);
+        pointer(&mut f, trigger, false);
+        let root = menu_rect(&frame_size(&mut f, width, 180.0), 0);
+        motion(&mut f, Point::new(root.x + 10.0, root.y + 12.0));
+        let child = menu_rect(&frame_size(&mut f, width, 180.0), 1);
+        assert_eq!(child.x < root.x, width == 320.0, "the actual prepared expansion side");
+        motion(&mut f, Point::new(child.x + 10.0, child.y + 12.0));
+        let ready = frame_size(&mut f, width, 180.0);
+        let leaf_panel = menu_rect(&ready, 2);
+        assert_eq!(handles[1].borrow().surface().level_count(), 3);
+        assert_eq!(sinks[1].get(), None, "both branches are navigation only");
+        let mut texts = Vec::new();
+        labels(&ready.scene_root, &mut texts);
+        let asc = texts.iter().find(|text| text.text == "Ascending").unwrap();
+        let desc = texts.iter().find(|text| text.text == "Descending").unwrap();
+        assert_eq!(asc.position.x, desc.position.x, "CHECK cannot displace one label");
+        assert!((desc.position.y - asc.position.y - 24.0).abs() < 0.001);
+        assert!(desc.position.x + f.text.measure("Descending", desc.font_size).0 <= leaf_panel.right() - 8.0);
+        let leaf = Point::new(leaf_panel.x + 10.0, leaf_panel.y + 36.0);
+        assert_eq!(f.tree.hit_test(leaf.x, leaf.y).unwrap().widget_id, f.tree.widget_id_for_node(nodes[1]).unwrap());
+        pointer(&mut f, leaf, true);
+        frame_size(&mut f, width, 180.0);
+        pointer(&mut f, leaf, false);
+        frame_size(&mut f, width, 180.0);
+        assert_eq!(sinks[1].take(), Some(721));
+        pointer(&mut f, leaf, false);
+        assert_eq!(sinks[1].take(), None, "no release replay");
+        assert!(!handles[1].borrow().is_open());
+        assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+        assert_eq!(background.get(), 0);
+        let owner = f.tree.widget_id_for_node(nodes[1]).unwrap();
+        f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        key(&mut f, KeyCode::Enter, PhysicalKeyCode::Enter);
+        key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown);
+        key(&mut f, KeyCode::Right, PhysicalKeyCode::ArrowRight);
+        key(&mut f, KeyCode::Right, PhysicalKeyCode::ArrowRight);
+        assert_eq!(handles[1].borrow().surface().level_count(), 3);
+        key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown);
+        key(&mut f, KeyCode::Enter, PhysicalKeyCode::Enter);
+        assert_eq!(sinks[1].take(), Some(721));
+        assert_eq!(sinks[1].take(), None);
+        assert!(!handles[1].borrow().is_open());
+    }
+}
 fn menu_rect(frame: &RetainedSceneTestFrame, depth: u32) -> RectF {
     fn find(nodes: &[SceneNode], z: u32) -> Option<RectF> {
         for node in nodes {

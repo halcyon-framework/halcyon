@@ -46,6 +46,7 @@ struct LevelProjection {
     z: u32,
     parent_index: Option<usize>,
     has_branches: bool,
+    leading_icon_width: f32,
     children: Vec<Option<ChildPlacement>>,
 }
 
@@ -95,12 +96,19 @@ impl MenuSurfaceOverlay {
         theme: &Theme,
         items: &[MenuItem],
         min_width: f32,
-    ) -> (f32, f32) {
+    ) -> (f32, f32, f32) {
         let font = theme.typography.font_size;
         let height = theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
         let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
         let mut width = min_width;
         let mut total = 0.0;
+        let leading_icon_width = if items.iter().any(|item| {
+            matches!(item, MenuItem::ActionRow { icon: Some(_), .. })
+        }) {
+            font + 6.0
+        } else {
+            0.0
+        };
         let gutters = if items.iter().any(|item| {
             matches!(
                 item,
@@ -118,23 +126,21 @@ impl MenuSurfaceOverlay {
             match item {
                 MenuItem::ActionRow {
                     label,
-                    icon,
                     shortcut,
                     ..
                 } => {
-                    let leading = if icon.is_some() { font + 6.0 } else { 0.0 };
                     let hint = shortcut
                         .as_ref()
                         .map_or(0.0, |s| text.measure(s, font).0 + 16.0);
                     width = width.max(
-                        text.measure(label, font).0 + leading + hint + gutters + padding * 2.0,
+                        text.measure(label, font).0 + leading_icon_width + hint + gutters + padding * 2.0,
                     );
                     total += height;
                 }
                 MenuItem::Separator => total += SEPARATOR_HEIGHT,
             }
         }
-        (width, total)
+        (width, total, leading_icon_width)
     }
 
     pub fn compute_popup_rect(
@@ -144,7 +150,7 @@ impl MenuSurfaceOverlay {
         anchor: (f32, f32),
         min_width: f32,
     ) -> RectF {
-        let (width, height) = Self::measure_items(text, theme, surface.items(), min_width);
+        let (width, height, _) = Self::measure_items(text, theme, surface.items(), min_width);
         RectF::new(anchor.0, anchor.1, width, height)
     }
 
@@ -269,7 +275,7 @@ impl MenuSurfaceOverlay {
                 break;
             };
             let items = surface.items_at_level(level);
-            let (width, height) = Self::measure_items(text, theme, items, min_width);
+            let (width, height, leading_icon_width) = Self::measure_items(text, theme, items, min_width);
             let (mut x, mut y) = anchor;
             if level > 0 {
                 let parent = &levels[level - 1];
@@ -328,7 +334,7 @@ impl MenuSurfaceOverlay {
                         disabled: false,
                         ..
                     } if !child.is_empty() => {
-                        let (width, height) = Self::measure_items(text, theme, child, min_width);
+                        let (width, height, _) = Self::measure_items(text, theme, child, min_width);
                         Some(Self::child_placement(rect, *row, width, height, viewport))
                     }
                     _ => None,
@@ -348,6 +354,7 @@ impl MenuSurfaceOverlay {
                         }
                     )
                 }),
+                leading_icon_width,
                 children,
             });
         }
@@ -478,18 +485,18 @@ impl MenuSurfaceOverlay {
                         } else {
                             0.0
                         };
-                        let mut x = row.x + p.key.padding_x + gutter;
+                        let icon_x = row.x + p.key.padding_x + gutter;
                         if let Some(def) = icon.and_then(|icon| cx.icon_registry.get(icon)) {
                             cx.scene.push_icon(
                                 def,
-                                x,
+                                icon_x,
                                 row.y + (row.height - p.key.font_size) * 0.5,
                                 p.key.font_size,
                                 color,
                                 z + 5,
                             );
-                            x += p.key.font_size + 6.0;
                         }
+                        let x = icon_x + geometry.leading_icon_width;
                         let hint = shortcut
                             .as_ref()
                             .map(|hint| cx.text_engine.shape(hint, p.key.font_size));
@@ -862,6 +869,43 @@ mod directional_tests {
     use super::*;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
     use std::rc::Rc;
+
+    #[test]
+    fn menu_surface_level_icon_column_measures_unchecked_labels_and_prospective_children() {
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let theme = Theme::light();
+        let leaf = |id, label: &str, icon| MenuItem::ActionRow {
+            id, label: label.into(), icon, shortcut: None, disabled: false, submenu: None,
+        };
+        let items = vec![leaf(1, "Task", Some(IconId::CHECK)),
+            leaf(2, "The widest unchecked command", None)];
+        let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
+        let expected = text.measure("The widest unchecked command", theme.typography.font_size).0
+            + theme.typography.font_size + 6.0 + padding * 2.0;
+        let (width, _, leading) = MenuSurfaceOverlay::measure_items(&mut text, &theme, &items, 0.0);
+        assert_eq!(leading, theme.typography.font_size + 6.0);
+        assert!((width - expected).abs() < 0.001);
+        let flat = vec![leaf(3, "Plain command", None)];
+        let (flat_width, _, leading) = MenuSurfaceOverlay::measure_items(&mut text, &theme, &flat, 0.0);
+        assert_eq!(leading, 0.0);
+        assert!((flat_width - text.measure("Plain command", theme.typography.font_size).0 - padding * 2.0).abs() < 0.001);
+        let overlay = MenuSurfaceOverlay::new();
+        let mut surface = MenuSurface::new(Rc::new(Cell::new(None)));
+        surface.show(vec![MenuItem::ActionRow { id: 4, label: "Sort by".into(), icon: None,
+            shortcut: Some("Ctrl+S".into()), disabled: false, submenu: Some(items) }]);
+        let owner = RectF::new(400.0, 10.0, 70.0, 28.0);
+        let viewport = RectF::new(0.0, 0.0, 800.0, 500.0);
+        overlay.prepare_dropdown(&mut text, &theme, &surface, 0.0, owner, viewport);
+        let prospective = overlay.projection.borrow().as_ref().unwrap().levels[0].children[0].unwrap();
+        assert!((prospective.rect.width - expected).abs() < 0.001);
+        surface.hover_at_level(0, Some(0));
+        overlay.prepare_dropdown(&mut text, &theme, &surface, 0.0, owner, viewport);
+        let projection = overlay.projection.borrow();
+        let child = &projection.as_ref().unwrap().levels[1];
+        assert_eq!(child.rect, prospective.rect);
+        assert_eq!(child.leading_icon_width, theme.typography.font_size + 6.0);
+        assert!(!child.has_branches, "ordinary icons do not reserve disclosure gutters");
+    }
 
     fn branch() -> MenuItem {
         MenuItem::ActionRow {
