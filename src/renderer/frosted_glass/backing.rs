@@ -1,4 +1,4 @@
-use super::graph::{Filter, PhysicalRole};
+use super::graph::{Filter, PhysicalRole, ScratchExtent};
 use super::{
     FrostedGlassCompileRefusal as Refusal, FrostedGlassParams, FrostedSurfacePlan,
     RendererCompileError,
@@ -320,8 +320,10 @@ struct Backing {
     state: Arc<AtomicU8>,
     accumulator: wgpu::Texture,
     accumulator_view: wgpu::TextureView,
-    occurrences: Vec<[wgpu::Texture; 3]>,
-    occurrence_views: Vec<[wgpu::TextureView; 3]>,
+    scratch_capacity: Vec<ScratchExtent>,
+    scratch: Vec<[wgpu::Texture; 3]>,
+    scratch_views: Vec<[wgpu::TextureView; 3]>,
+    occurrence_slots: Vec<usize>,
     occurrence_groups: Vec<[wgpu::BindGroup; 3]>,
     terminal_group: wgpu::BindGroup,
     uniforms: Vec<wgpu::Buffer>,
@@ -339,9 +341,70 @@ const SCOPE_OOM: u8 = 2;
 struct Key {
     size: (u32, u32),
     format: wgpu::TextureFormat,
-    rois: Vec<([u32; 2], [u32; 2])>,
-    bloom: Option<[(u32, u32); 3]>,
+    bloom: Option<([(u32, u32); 3], u64)>,
 }
+
+/// Find an injective assignment over the bounded Frosted group list. When a
+/// slot is occupied, move its group along an augmenting path if possible.
+fn match_scratch_slots(required: &[ScratchExtent], capacity: &[ScratchExtent]) -> Option<Vec<usize>> {
+    fn place(
+        group: usize,
+        required: &[ScratchExtent],
+        capacity: &[ScratchExtent],
+        owners: &mut [Option<usize>],
+        visited: &mut [bool],
+    ) -> bool {
+        for (slot, extent) in capacity.iter().enumerate() {
+            if visited[slot] || !extent.contains(required[group]) {
+                continue;
+            }
+            visited[slot] = true;
+            if owners[slot].is_none_or(|owner| place(owner, required, capacity, owners, visited)) {
+                owners[slot] = Some(group);
+                return true;
+            }
+        }
+        false
+    }
+
+    if required.len() > capacity.len() {
+        return None;
+    }
+    let mut owners = vec![None; capacity.len()];
+    let mut visited = vec![false; capacity.len()];
+    for group in 0..required.len() {
+        visited.fill(false);
+        if !place(group, required, capacity, &mut owners, &mut visited) {
+            return None;
+        }
+    }
+    let mut slots = vec![0; required.len()];
+    for (slot, owner) in owners.into_iter().enumerate() {
+        if let Some(group) = owner {
+            slots[group] = slot;
+        }
+    }
+    Some(slots)
+}
+
+fn allocation_capacity(
+    plan: &FrostedSurfacePlan,
+    dimension_limit: u32,
+    budget: u64,
+) -> (Vec<ScratchExtent>, u64) {
+    let rounded = plan.scratch.iter().map(|extent| extent.rounded(dimension_limit)).collect::<Vec<_>>();
+    if let Some(bytes) = plan.allocation_bytes(&rounded).filter(|&bytes| bytes <= budget) {
+        (rounded, bytes)
+    } else {
+        (plan.scratch.clone(), plan.minimum_bytes)
+    }
+}
+
+fn resident_charge<'a>(entries: impl Iterator<Item = &'a Backing>) -> u64 {
+    entries.map(|entry| entry.bytes).try_fold(0u64, u64::checked_add)
+        .expect("HAL385 resident entries were admitted within budget")
+}
+
 #[derive(Default)]
 pub(crate) struct FrostPool {
     entries: Vec<Backing>,
@@ -386,7 +449,7 @@ impl FrostPool {
         }
     }
     pub fn resident_bytes(&self) -> u64 {
-        self.entries.iter().map(|b| b.bytes).sum()
+        resident_charge(self.entries.iter())
     }
     #[cfg(test)]
     pub(crate) fn state_counts(&self) -> [usize; 8] {
@@ -399,6 +462,20 @@ impl FrostPool {
     #[cfg(test)]
     pub(crate) fn bloom_textures(&self, surface: SurfaceId) -> Option<[wgpu::Texture; 3]> {
         self.entries[*self.prepared.get(&surface)?].bloom.as_ref().map(|b| b.textures.clone())
+    }
+    #[cfg(test)]
+    pub(crate) fn bound_scratch_textures(
+        &self,
+        surface: SurfaceId,
+        plan: &FrostedSurfacePlan,
+    ) -> Option<Vec<[wgpu::Texture; 3]>> {
+        let frozen = self.entries[*self.prepared.get(&surface)?].frozen.as_ref()?;
+        Some((0..plan.occurrences.len()).map(|i| {
+            [PhysicalRole::Snapshot(i), PhysicalRole::Horizontal(i), PhysicalRole::Filtered(i)].map(|role| {
+                let handle = plan.roles.iter().find_map(|(handle, &kind)| (kind == role).then_some(handle)).unwrap();
+                frozen.textures[handle].clone()
+            })
+        }).collect())
     }
     pub fn retire_surface(&mut self, surface: SurfaceId) {
         if let Some(index) = self.prepared.remove(&surface) {
@@ -418,12 +495,16 @@ impl FrostPool {
         globals: &wgpu::BindGroupLayout,
         surface: SurfaceId,
         plan: &FrostedSurfacePlan,
+        max_charge: u64,
+        remaining_minimum: u64,
         preparation: Option<&super::RendererPreparationIdentity>,
-    ) -> Result<(), RendererCompileError> {
+    ) -> Result<u64, RendererCompileError> {
         #[cfg(not(target_arch = "wasm32"))]
         {
         let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let result = self.prepare_inner(device, queue, globals, surface, plan, preparation);
+        let result = self.prepare_inner(
+            device, queue, globals, surface, plan, max_charge, remaining_minimum, preparation,
+        );
         if pollster::block_on(allocation_scope.pop()).is_some() {
             self.pipelines = None;
             self.bloom_pipelines = None;
@@ -435,7 +516,9 @@ impl FrostPool {
         result
         }
         #[cfg(target_arch = "wasm32")]
-        self.prepare_inner(device, queue, globals, surface, plan, preparation)
+        self.prepare_inner(
+            device, queue, globals, surface, plan, max_charge, remaining_minimum, preparation,
+        )
     }
     fn prepare_inner(
         &mut self,
@@ -444,28 +527,28 @@ impl FrostPool {
         globals: &wgpu::BindGroupLayout,
         surface: SurfaceId,
         plan: &FrostedSurfacePlan,
+        max_charge: u64,
+        remaining_minimum: u64,
         _preparation: Option<&super::RendererPreparationIdentity>,
-    ) -> Result<(), RendererCompileError> {
+    ) -> Result<u64, RendererCompileError> {
         use crate::renderer::bloom::pipelines::{BloomBacking, BloomPipelines};
         use crate::renderer::BloomCompileRefusal;
         let key = Key {
             size: plan.size,
             format: plan.format,
-            rois: plan
-                .occurrences
-                .iter()
-                .map(|o| {
-                    (
-                        [o.params.snapshot[2], o.params.snapshot[3]],
-                        [o.params.filtered_domain[2], o.params.filtered_domain[3]],
-                    )
-                })
-                .collect(),
-            bloom: plan.bloom.as_ref().map(|b| b.regions().map(|[_, _, w, h]| (w, h))),
+            bloom: plan.bloom.as_ref().map(|b| {
+                (b.regions().map(|[_, _, w, h]| (w, h)), b.source_stride)
+            }),
         };
         let limit = device.limits();
-        if plan.size.0 > limit.max_texture_dimension_2d
-            || plan.size.1 > limit.max_texture_dimension_2d
+        let dimension_limit = limit.max_texture_dimension_2d;
+        let max_extent = ScratchExtent {
+            snapshot: (dimension_limit, dimension_limit),
+            filtered: (dimension_limit, dimension_limit),
+        };
+        if plan.size.0 > dimension_limit
+            || plan.size.1 > dimension_limit
+            || plan.scratch.iter().any(|extent| !max_extent.contains(*extent))
             || (limit.max_uniform_buffer_binding_size as usize) < std::mem::size_of::<super::FrostedGlassParams>()
         {
             return Err(if let Some(bloom) = &plan.bloom {
@@ -475,19 +558,34 @@ impl FrostPool {
             });
         }
         self.maintain();
+        let occupied = resident_charge(
+            self.entries.iter().filter(|b| b.state.load(Ordering::Acquire) != FREE),
+        );
+        // Earlier surfaces may spend optional capacity only after leaving the
+        // later surfaces' minimum charge available. Exact admission/refusal
+        // still follows the existing per-target order.
+        let capacity_limit = (super::RESIDENT_BUDGET - occupied)
+            .saturating_sub(remaining_minimum)
+            .max(plan.minimum_bytes)
+            .min(max_charge);
         let matching = self
             .entries
             .iter()
-            .position(|b| b.state.load(Ordering::Acquire) == FREE && b.key == key
-                && b.qualification.load(Ordering::Acquire) == SCOPE_READY);
-        let index = if let Some(i) = matching {
-            i
+            .enumerate()
+            .filter(|(_, b)| b.state.load(Ordering::Acquire) == FREE
+                && b.qualification.load(Ordering::Acquire) == SCOPE_READY
+                && b.key == key
+                && b.uniforms.len() > plan.occurrences.len()
+                && b.bytes <= capacity_limit)
+            .filter_map(|(i, b)| {
+                match_scratch_slots(&plan.scratch, &b.scratch_capacity).map(|slots| (i, slots))
+            })
+            .min_by_key(|(i, _)| (self.entries[*i].bytes, *i));
+        let (index, group_slots, allocation) = if let Some((index, slots)) = matching {
+            (index, slots, None)
         } else {
-            let required = self
-                .resident_bytes()
-                .checked_add(plan.bytes)
-                .unwrap_or(u64::MAX);
-            if required > super::RESIDENT_BUDGET {
+            let (capacity, bytes) = allocation_capacity(plan, dimension_limit, capacity_limit);
+            if self.resident_bytes().checked_add(bytes).is_none_or(|total| total > super::RESIDENT_BUDGET) {
                 // Only free backing is evictable. Never wait or reclaim encoded,
                 // submitted or unconfirmed work to make a budget appear smaller.
                 for i in (0..self.entries.len()).rev() {
@@ -501,12 +599,8 @@ impl FrostPool {
                     }
                 }
             }
-            if self
-                .resident_bytes()
-                .checked_add(plan.bytes)
-                .is_none_or(|v| v > super::RESIDENT_BUDGET)
-            {
-                let required_bytes = self.resident_bytes().saturating_add(plan.bytes);
+            let required_bytes = self.resident_bytes().checked_add(bytes).unwrap_or(u64::MAX);
+            if required_bytes > super::RESIDENT_BUDGET {
                 let limit_bytes = super::RESIDENT_BUDGET;
                 return Err(if let Some(bloom) = &plan.bloom {
                     RendererCompileError::Bloom {
@@ -517,8 +611,28 @@ impl FrostPool {
                     super::error(surface, None, Refusal::ResourceBudget { required_bytes, limit_bytes })
                 });
             }
-            #[cfg(target_arch = "wasm32")]
-            let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let slots = match_scratch_slots(&plan.scratch, &capacity)
+                .expect("new scratch capacity covers each required group");
+            (self.entries.len(), slots, Some((capacity, bytes)))
+        };
+        let capacity = allocation.as_ref().map_or_else(
+            || self.entries[index].scratch_capacity.as_slice(),
+            |(capacity, _)| capacity.as_slice(),
+        );
+        let occurrence_slots = plan.validate_scratch_slots(capacity, &group_slots).map_err(|reason| {
+            match (&plan.bloom, reason) {
+                (Some(bloom), Refusal::Graph(error)) => RendererCompileError::Bloom {
+                    surface_id: surface, node_key: bloom.node_key, reason: BloomCompileRefusal::Graph(error),
+                },
+                (_, reason) => super::error(surface, None, reason),
+            }
+        })?;
+        #[cfg(target_arch = "wasm32")]
+        let allocation_scope = (allocation.is_some()
+            || (!occurrence_slots.is_empty() && self.entries[index].occurrence_slots != occurrence_slots))
+            .then(|| device.push_error_scope(wgpu::ErrorFilter::OutOfMemory));
+
+        if let Some((scratch_capacity, bytes)) = allocation {
             if self.pipelines.is_none() {
                 self.pipelines = Some(Arc::new(FrostedPipelines::new(
                     device,
@@ -549,28 +663,27 @@ impl FrostPool {
                     | wgpu::TextureUsages::TEXTURE_BINDING
                     | wgpu::TextureUsages::COPY_SRC,
             );
-            let mut occurrences = Vec::new();
-            for &(s, v) in &key.rois {
-                occurrences.push([
+            let scratch = scratch_capacity.iter().map(|extent| {
+                [
                     texture(
-                        (s[0], s[1]),
+                        extent.snapshot,
                         plan.format,
                         wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
                     ),
                     texture(
-                        (s[0], s[1]),
+                        extent.snapshot,
                         wgpu::TextureFormat::Rgba16Float,
                         wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::TEXTURE_BINDING,
                     ),
                     texture(
-                        (v[0], v[1]),
+                        extent.filtered,
                         wgpu::TextureFormat::Rgba16Float,
                         wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::TEXTURE_BINDING,
                     ),
-                ]);
-            }
+                ]
+            }).collect::<Vec<_>>();
             let uniforms: Vec<wgpu::Buffer> = (0..=plan.occurrences.len())
                 .map(|_| {
                     device.create_buffer(&wgpu::BufferDescriptor {
@@ -581,31 +694,12 @@ impl FrostPool {
                     })
                 })
                 .collect();
-            // All GPU views and bindings are part of the reusable backing.
-            // A warmed Compile changes uniform bytes and logical handles only.
             let accumulator_view = accumulator.create_view(&Default::default());
-            let occurrence_views: Vec<_> = occurrences
+            let scratch_views = scratch
                 .iter()
-                .map(|t| {
-                    [
-                        t[0].create_view(&Default::default()),
-                        t[1].create_view(&Default::default()),
-                        t[2].create_view(&Default::default()),
-                    ]
-                })
+                .map(|textures| textures.each_ref().map(|texture| texture.create_view(&Default::default())))
                 .collect();
             let pipelines = self.pipelines.as_ref().unwrap().clone();
-            let occurrence_groups = occurrence_views
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    [
-                        pipelines.group(device, &uniforms[i], &v[0], &v[0]),
-                        pipelines.group(device, &uniforms[i], &v[1], &v[1]),
-                        pipelines.group(device, &uniforms[i], &v[0], &v[2]),
-                    ]
-                })
-                .collect();
             let terminal_group = pipelines.group(
                 device,
                 uniforms.last().unwrap(),
@@ -619,47 +713,40 @@ impl FrostPool {
             });
             let bloom = plan.bloom.as_ref().zip(bloom_pipelines.as_deref())
                 .map(|(plan, pipelines)| BloomBacking::new(device, pipelines, plan, &texture));
-            let qualification = Arc::new(AtomicU8::new(SCOPE_READY));
-            #[cfg(target_arch = "wasm32")]
-            {
-                qualification.store(SCOPE_PENDING, Ordering::Release);
-                let preparation =
-                    _preparation.expect("browser frosted allocation has a current preparation");
-                preparation.add_scope();
-                // Pop now, before any other allocation scope is opened. Polling
-                // the resulting JS Promise belongs to the browser event loop.
-                let scope = allocation_scope.pop();
-                let qualification = qualification.clone();
-                let preparation = preparation.clone();
-                let pipeline_fault = self.pipeline_fault.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    let out_of_memory = scope.await.is_some();
-                    if out_of_memory { pipeline_fault.store(true, Ordering::Release); }
-                    qualification.store(if out_of_memory { SCOPE_OOM } else { SCOPE_READY }, Ordering::Release);
-                    preparation.finish_scope(out_of_memory);
-                });
-            }
             self.entries.push(Backing {
                 key,
-                bytes: plan.bytes,
+                bytes,
                 state: Arc::new(AtomicU8::new(FREE)),
                 accumulator,
                 accumulator_view,
-                occurrences,
-                occurrence_views,
-                occurrence_groups,
+                scratch_capacity,
+                scratch,
+                scratch_views,
+                occurrence_slots: Vec::new(),
+                occurrence_groups: Vec::new(),
                 terminal_group,
                 uniforms,
                 pipelines,
                 bloom_pipelines,
                 bloom,
                 frozen: None,
-                qualification,
+                qualification: Arc::new(AtomicU8::new(SCOPE_READY)),
             });
             self.allocations += 1;
-            self.entries.len() - 1
-        };
+        }
         let b = &mut self.entries[index];
+        if b.occurrence_slots != occurrence_slots {
+            b.occurrence_groups = occurrence_slots.iter().enumerate().map(|(i, &slot)| {
+                let uniform = &b.uniforms[i];
+                let [snapshot, horizontal, filtered] = &b.scratch_views[slot];
+                [
+                    b.pipelines.group(device, uniform, snapshot, snapshot),
+                    b.pipelines.group(device, uniform, horizontal, horizontal),
+                    b.pipelines.group(device, uniform, snapshot, filtered),
+                ]
+            }).collect();
+            b.occurrence_slots = occurrence_slots;
+        }
         b.state = Arc::new(AtomicU8::new(PREPARED));
         if let Some(bloom) = &plan.bloom {
             b.bloom.as_ref().expect("matched Bloom backing").write(queue, bloom);
@@ -675,11 +762,11 @@ impl FrostPool {
         let mut textures = HashMap::new();
         let mut views = HashMap::new();
         for (&handle, role) in &plan.roles {
-            let (texture, view) = match *role {
+            let (texture, view) = match role.in_scratch_slot(&b.occurrence_slots) {
                 PhysicalRole::Accumulator => (&b.accumulator, &b.accumulator_view),
-                PhysicalRole::Snapshot(i) => (&b.occurrences[i][0], &b.occurrence_views[i][0]),
-                PhysicalRole::Horizontal(i) => (&b.occurrences[i][1], &b.occurrence_views[i][1]),
-                PhysicalRole::Filtered(i) => (&b.occurrences[i][2], &b.occurrence_views[i][2]),
+                PhysicalRole::Snapshot(i) => (&b.scratch[i][0], &b.scratch_views[i][0]),
+                PhysicalRole::Horizontal(i) => (&b.scratch[i][1], &b.scratch_views[i][1]),
+                PhysicalRole::Filtered(i) => (&b.scratch[i][2], &b.scratch_views[i][2]),
                 PhysicalRole::Bloom(i) => {
                     let bloom = b.bloom.as_ref().expect("matched Bloom backing");
                     (&bloom.textures[i], &bloom.views[i])
@@ -713,8 +800,26 @@ impl FrostPool {
             uniforms,
             groups,
         });
+        #[cfg(target_arch = "wasm32")]
+        if let Some(scope) = allocation_scope {
+            b.qualification.store(SCOPE_PENDING, Ordering::Release);
+            let preparation = _preparation.expect("browser frosted allocation has a current preparation");
+            preparation.add_scope();
+            // Qualify all new resources, including bindings changed on reuse,
+            // through the existing suspended Compile on the browser agent.
+            let scope = scope.pop();
+            let qualification = b.qualification.clone();
+            let preparation = preparation.clone();
+            let pipeline_fault = self.pipeline_fault.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let out_of_memory = scope.await.is_some();
+                if out_of_memory { pipeline_fault.store(true, Ordering::Release); }
+                qualification.store(if out_of_memory { SCOPE_OOM } else { SCOPE_READY }, Ordering::Release);
+                preparation.finish_scope(out_of_memory);
+            });
+        }
         self.prepared.insert(surface, index);
-        Ok(())
+        Ok(b.bytes)
     }
     pub fn bind(
         &self,
@@ -748,6 +853,21 @@ impl FrostPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frosted_glass_scratch_matching_uses_distinct_slots_and_bounded_rounding() {
+        let extent = |size| ScratchExtent { snapshot: size, filtered: size };
+        let wide = extent((60, 20));
+        let tall = extent((20, 60));
+        let both = extent((64, 64));
+        assert_eq!(match_scratch_slots(&[wide, tall], &[both, wide]), Some(vec![1, 0]));
+        assert_eq!(match_scratch_slots(&[wide, tall], &[both]), None);
+        assert_eq!(match_scratch_slots(&[wide, tall], &[tall, tall]), None);
+        let required = ScratchExtent { snapshot: (97, 65), filtered: (64, 33) };
+        assert_eq!(required.rounded(100), ScratchExtent {
+            snapshot: (100, 96), filtered: (64, 64),
+        });
+    }
     #[test]
     fn frosted_glass_custody_drop_is_not_completion_or_raw_command_disposal() {
         let state = Arc::new(AtomicU8::new(ENCODED));
@@ -835,6 +955,17 @@ mod tests {
             .compile_multi(&plan)
             .unwrap()
             .expect_ready("native Compile must be ready");
+        let surface_plan = &compiled.frosted_surfaces[&surface];
+        let dimension_limit = gpu.device.limits().max_texture_dimension_2d;
+        let (rounded, rounded_bytes) = allocation_capacity(surface_plan, dimension_limit, super::super::PLAN_BUDGET);
+        assert!(rounded_bytes > surface_plan.minimum_bytes);
+        assert_eq!(renderer.frosted_pool_for_test(), (1, rounded_bytes));
+        assert_ne!(rounded, surface_plan.scratch);
+        assert_eq!(
+            allocation_capacity(surface_plan, dimension_limit, surface_plan.minimum_bytes),
+            (surface_plan.scratch.clone(), surface_plan.minimum_bytes),
+            "optional rounded bytes cannot displace otherwise admissible exact scratch"
+        );
         let original = renderer
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .unwrap();

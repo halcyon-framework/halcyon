@@ -604,7 +604,10 @@ mod tests {
                 assert_eq!(p.snapshot[0],p.filtered_domain[0].saturating_sub(p.radius()));
                 if scale==2.0 {assert_eq!(p.radius(),144);}
                 let area=|r:[u32;4]|u64::from(r[2])*u64::from(r[3]);
-                assert_eq!(p.bytes(),Some(12*area(p.snapshot)+8*area(p.filtered_domain)+1360));
+                assert_eq!(
+                    graph::ScratchExtent::from_params(&p).texture_bytes(),
+                    Some(12 * area(p.snapshot) + 8 * area(p.filtered_domain))
+                );
                 assert_eq!(p.surface_controls,[1.0,shift,0.0,0.0]);assert_eq!(p.extensions,[1,0,0,0]);
             }
         }

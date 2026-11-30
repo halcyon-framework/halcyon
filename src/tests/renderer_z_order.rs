@@ -2985,14 +2985,21 @@ fn frosted_glass_s2_metal_signed_lens_coating_emission_and_current_prefix_1x_2x(
         for (case,(displacement,sigma,opacity,emitting,direction)) in [
             (0.0,2.0,1.0,false,0.6),(-12.0,2.0,1.0,false,0.6),(12.0,2.0,1.0,false,0.6),
             (0.0,2.0,0.5,false,-0.6),(0.0,0.0,0.0,true,0.6),(32.0,24.0,1.0,true,0.6),
-            (-32.0,24.0,0.5,false,0.6)].into_iter().enumerate() {
+            (-32.0,24.0,0.5,false,0.6),(-12.0,2.0,1.0,false,0.6)].into_iter().enumerate() {
             let material=Glass::try_new(sigma,PaintColor::from_linear(0.03,0.04,0.06,0.25),0.94).unwrap()
                 .try_with_optics(Some(coating(direction)),displacement,opacity).unwrap()
                 .with_surface_emission(if emitting{Some(emission())}else{None});
-            let mut leaf=SceneBuilder::new();leaf.push_frosted_glass(rect,corners,&material,10,None).unwrap();
             let second=Glass::try_new(0.75,PaintColor::from_linear(0.2,0.06,0.1,0.6),0.8).unwrap();
             let r2=RectF::new(30.0,19.0,28.0,27.0);
-            leaf.push_frosted_glass(r2,Corners::uniform(3.0),&second,11,None).unwrap();
+            let mut passes = [(rect, corners, &material), (r2, Corners::uniform(3.0), &second)];
+            let growing_scratch = case == 7;
+            if growing_scratch {
+                passes.swap(0, 1);
+            }
+            let mut leaf = SceneBuilder::new();
+            for (index, (rect, corners, appearance)) in passes.into_iter().enumerate() {
+                leaf.push_frosted_glass(rect, corners, appearance, 10 + index as u32, None).unwrap();
+            }
             let local:Arc<[crate::core::scene::SceneNode]>=Arc::from(leaf.build().root);let same=local.clone();
             for moved in [false,true] {
                 let mut scene=SceneBuilder::new();scene.push_retained_fragment(background.clone());
@@ -3001,12 +3008,47 @@ fn frosted_glass_s2_metal_signed_lens_coating_emission_and_current_prefix_1x_2x(
                 let base=render_scene_at_scale(&mut renderer,&compositor,id,source,scale);
                 let mut expected:Vec<_>=base.chunks_exact(4).map(|p|[frost_decode(p[0] as f64/255.0),
                     frost_decode(p[1] as f64/255.0),frost_decode(p[2] as f64/255.0),p[3] as f64/255.0]).collect();
-                frost_cpu_oracle(&mut expected,width,height,scale,rect,corners,&material);
-                frost_cpu_oracle(&mut expected,width,height,scale,r2,Corners::uniform(3.0),&second);
+                for (rect, corners, appearance) in passes {
+                    frost_cpu_oracle(&mut expected, width, height, scale, rect, corners, appearance);
+                }
                 let mut scene=SceneBuilder::new();scene.push_retained_fragment(background.clone());
                 if moved {scene.push_rect(RectF::new(18.0,4.0,2.0,46.0),Color::WHITE,5,None);}
                 scene.push_retained_fragment(local.clone());let mut scene=scene.build();scene.clear_color=Color::TRANSPARENT;
-                let pixels=render_scene_at_scale(&mut renderer,&compositor,id,scene,scale);
+                let allocations_before = renderer.frosted_pool_for_test().0;
+                let draw_plan = DrawPlanBuilder::new().build_multi(
+                    &HashMap::from([(id, scene)]), compositor.snapshot_multi(), &mut MeshCache::new(),
+                    |_| scale, 0,
+                ).unwrap();
+                let compiled = renderer.compile_multi(&draw_plan).unwrap().expect_ready("Metal frost");
+                if (case == 0 || growing_scratch) && !moved {
+                    let textures = renderer.frosted_scratch_textures_for_test(&compiled, id).unwrap();
+                    assert_eq!(textures.len(), 2);
+                    assert_eq!(textures[0], textures[1], "successive occurrence versions bind one scratch triplet");
+                    let [snapshot, horizontal, filtered] = &textures[0];
+                    assert_ne!(snapshot, horizontal);
+                    assert_ne!(snapshot, filtered);
+                    assert_ne!(horizontal, filtered);
+                    let frost = &compiled.frosted_surfaces[&id];
+                    let [first, next] = [0, 1].map(|i| &frost.occurrences[i].params);
+                    assert_eq!(first.snapshot[2] < next.snapshot[2], growing_scratch);
+                    assert_ne!(first.filtered_domain[2..], next.filtered_domain[2..]);
+                    for params in [first, next] {
+                        assert!(snapshot.width() >= params.snapshot[2] && snapshot.height() >= params.snapshot[3]);
+                        assert!(horizontal.width() >= params.snapshot[2] && horizontal.height() >= params.snapshot[3]);
+                        assert!(filtered.width() >= params.filtered_domain[2] && filtered.height() >= params.filtered_domain[3]);
+                    }
+                    if growing_scratch {
+                        assert_eq!(renderer.frosted_pool_for_test().0, allocations_before);
+                    } else {
+                        let area = |texture: &wgpu::Texture| u64::from(texture.width()) * u64::from(texture.height());
+                        let bytes = (4 * width * height) as u64 + 4 * area(snapshot)
+                            + 8 * area(horizontal) + 8 * area(filtered) + 3 * 1360;
+                        assert_eq!(allocations_before, 0, "ordinary background uses no optical backing");
+                        assert_eq!(renderer.frosted_pool_for_test(), (1, bytes));
+                        println!("HAL385_SCRATCH DPR={scale} actual_bytes={bytes} minimum_bytes={}", frost.minimum_bytes);
+                    }
+                }
+                let pixels = read_compiled_surface(&renderer, &compiled, id).unwrap();
                 let mut worst=0_i16;
                 for (actual,e) in pixels.chunks_exact(4).zip(expected) {for ch in 0..4 {
                     let encoded=if ch==3 {e[ch]}else{frost_encode(e[ch])};

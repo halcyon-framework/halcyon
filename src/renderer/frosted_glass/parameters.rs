@@ -53,13 +53,6 @@ impl FrostedGlassParams {
     pub fn radius(&self) -> u32 {
         self.control[0]
     }
-    pub fn bytes(&self) -> Option<u64> {
-        let area = |r: [u32; 4]| u64::from(r[2]).checked_mul(u64::from(r[3]));
-        area(self.snapshot)?
-            .checked_mul(12)?
-            .checked_add(area(self.filtered_domain)?.checked_mul(8)?)?
-            .checked_add(std::mem::size_of::<Self>() as u64)
-    }
     #[cfg(test)]
     pub fn weight(&self, k: u32) -> f32 {
         self.weights[k as usize / 4][k as usize % 4]

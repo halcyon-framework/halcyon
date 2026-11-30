@@ -8194,7 +8194,7 @@ impl WgpuRenderer {
             let plan = frosted_glass::FrostedSurfacePlan::new(
                 draw_plan, &surface.draw_commands, occurrences, bloom, target.physical_size, self.surface_format,
             ).map_err(&optical_error)?;
-            optical_bytes = optical_bytes.saturating_add(plan.bytes);
+            optical_bytes = optical_bytes.checked_add(plan.minimum_bytes).unwrap_or(u64::MAX);
             if optical_bytes > frosted_glass::PLAN_BUDGET {
                 return Err(optical_error(Refusal::ResourceBudget {
                     required_bytes: optical_bytes, limit_bytes: frosted_glass::PLAN_BUDGET,
@@ -8206,14 +8206,24 @@ impl WgpuRenderer {
         if !frosted_surfaces.is_empty() {
             self.preparation_gate = Some(crate::renderer::RendererPreparationIdentity::new(preparation.clone()));
         }
+        // Each selection may spend only the capacity left beyond all other
+        // targets' required backing and the headroom already committed.
+        let mut optical_headroom = frosted_glass::PLAN_BUDGET - optical_bytes;
+        let mut remaining_optical_minimum = optical_bytes;
         for target in &target_descriptors {
             if let Some(plan)=frosted_surfaces.get(&target.surface_id) {
-                if let Err(error) = self.frosted_glass.prepare(
+                remaining_optical_minimum -= plan.minimum_bytes;
+                match self.frosted_glass.prepare(
                     &self.device, &self.queue, &self.rect_globals_layout, target.surface_id, plan,
+                    plan.minimum_bytes + optical_headroom,
+                    remaining_optical_minimum,
                     self.preparation_gate.as_ref(),
                 ) {
-                    self.invalidate_compile_preparation();
-                    return Err(error);
+                    Ok(bytes) => optical_headroom -= bytes - plan.minimum_bytes,
+                    Err(error) => {
+                        self.invalidate_compile_preparation();
+                        return Err(error);
+                    }
                 }
             }
         }
@@ -8794,6 +8804,14 @@ impl WgpuRenderer {
     #[cfg(test)]
     pub(crate) fn bloom_textures_for_test(&self, surface: SurfaceId) -> Option<[wgpu::Texture; 3]> {
         self.frosted_glass.bloom_textures(surface)
+    }
+    #[cfg(test)]
+    pub(crate) fn frosted_scratch_textures_for_test(
+        &self,
+        compiled: &crate::renderer::compiled_draw_plan::MultiTargetDrawPlan,
+        surface: SurfaceId,
+    ) -> Option<Vec<[wgpu::Texture; 3]>> {
+        self.frosted_glass.bound_scratch_textures(surface, compiled.frosted_surfaces.get(&surface)?)
     }
     #[cfg(test)]
     pub(crate) fn frosted_pool_states_for_test(&self)->[usize;8] {

@@ -1,4 +1,4 @@
-use super::{FrostedGlassCompileRefusal as Refusal, Occurrence};
+use super::{FrostedGlassCompileRefusal as Refusal, FrostedGlassParams, Occurrence};
 use crate::renderer::{
     bloom::{BloomPlan, BloomStage, HDR_FORMAT},
     compiled_draw_plan::SurfaceDrawCommand,
@@ -104,7 +104,7 @@ const REPLACE: [&str; 16] = [
     "frost_replace_15",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum PhysicalRole {
     Accumulator,
     Snapshot(usize),
@@ -113,6 +113,113 @@ pub(super) enum PhysicalRole {
     Bloom(usize),
     Terminal,
 }
+
+impl PhysicalRole {
+    pub(super) fn in_scratch_slot(self, occurrence_slots: &[usize]) -> Self {
+        match self {
+            Self::Snapshot(i) => Self::Snapshot(occurrence_slots[i]),
+            Self::Horizontal(i) => Self::Horizontal(occurrence_slots[i]),
+            Self::Filtered(i) => Self::Filtered(occurrence_slots[i]),
+            other => other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ScratchExtent {
+    pub snapshot: (u32, u32),
+    pub filtered: (u32, u32),
+}
+
+impl ScratchExtent {
+    pub(super) fn from_params(params: &FrostedGlassParams) -> Self {
+        Self {
+            snapshot: (params.snapshot[2], params.snapshot[3]),
+            filtered: (params.filtered_domain[2], params.filtered_domain[3]),
+        }
+    }
+
+    fn merged(self, other: Self) -> Self {
+        Self {
+            snapshot: (self.snapshot.0.max(other.snapshot.0), self.snapshot.1.max(other.snapshot.1)),
+            filtered: (self.filtered.0.max(other.filtered.0), self.filtered.1.max(other.filtered.1)),
+        }
+    }
+
+    pub(super) fn contains(self, required: Self) -> bool {
+        self.merged(required) == self
+    }
+
+    pub(super) fn rounded(self, limit: u32) -> Self {
+        let round = |extent: u32| extent.div_ceil(32).checked_mul(32).unwrap_or(limit).min(limit);
+        Self {
+            snapshot: (round(self.snapshot.0), round(self.snapshot.1)),
+            filtered: (round(self.filtered.0), round(self.filtered.1)),
+        }
+    }
+
+    pub(super) fn texture_bytes(self) -> Option<u64> {
+        attachment_bytes(self.snapshot, 12)?.checked_add(attachment_bytes(self.filtered, 8)?)
+    }
+}
+
+struct ScratchGroup {
+    extent: ScratchExtent,
+    occurrences: Vec<usize>,
+    bytes: u64,
+}
+
+/// Groups remain ordered by their first occurrence. Visiting pairs in that
+/// order and keeping the first pair on equal savings resolves ties.
+fn group_scratch(extents: impl Iterator<Item = (usize, ScratchExtent)>) -> Option<Vec<ScratchGroup>> {
+    let mut groups = extents.map(|(index, extent)| {
+        Some(ScratchGroup { extent, occurrences: vec![index], bytes: extent.texture_bytes()? })
+    }).collect::<Option<Vec<_>>>()?;
+    loop {
+        let mut best: Option<(u64, usize, usize, ScratchExtent, u64)> = None;
+        for (i, a) in groups.iter().enumerate() {
+            for (j, b) in groups.iter().enumerate().skip(i + 1) {
+                let extent = a.extent.merged(b.extent);
+                let Some(bytes) = extent.texture_bytes() else { continue };
+                let combined = a.bytes.checked_add(b.bytes)?;
+                if let Some(saved) = combined.checked_sub(bytes)
+                    && best.is_none_or(|(previous, ..)| saved > previous)
+                {
+                    best = Some((saved, i, j, extent, bytes));
+                }
+            }
+        }
+        let Some((_, i, j, extent, bytes)) = best else { break };
+        let removed = groups.remove(j);
+        groups[i].occurrences.extend(removed.occurrences);
+        groups[i].extent = extent;
+        groups[i].bytes = bytes;
+    }
+    Some(groups)
+}
+
+fn attachment_bytes(size: (u32, u32), bytes_per_pixel: u64) -> Option<u64> {
+    u64::from(size.0).checked_mul(u64::from(size.1))?.checked_mul(bytes_per_pixel)
+}
+
+fn allocation_bytes(
+    size: (u32, u32),
+    scratch: &[ScratchExtent],
+    occurrence_count: usize,
+    bloom: Option<&BloomPlan>,
+) -> Option<u64> {
+    let uniforms = (occurrence_count as u64).checked_add(1)?
+        .checked_mul(std::mem::size_of::<FrostedGlassParams>() as u64)?;
+    let mut bytes = attachment_bytes(size, 4)?.checked_add(uniforms)?;
+    for extent in scratch {
+        bytes = bytes.checked_add(extent.texture_bytes()?)?;
+    }
+    if let Some(bloom) = bloom {
+        bytes = bytes.checked_add(bloom.bytes()?)?;
+    }
+    Some(bytes)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Filter {
     Horizontal,
@@ -122,8 +229,8 @@ pub(super) enum Filter {
     Bloom(BloomStage),
 }
 
-/// CPU only. Each accumulator version has a distinct single writer; the full
-/// explicit chain proves all old-version readers precede physical overwrite.
+/// CPU only. Logical attachments retain exact regions and distinct writers.
+/// Compile proves any physical alias against the completed graph order.
 pub(crate) struct FrostedSurfacePlan {
     pub topology: RenderGraphTopology,
     pub output: AttachmentHandle,
@@ -131,9 +238,11 @@ pub(crate) struct FrostedSurfacePlan {
     pub(crate) bloom: Option<BloomPlan>,
     pub(super) roles: HashMap<AttachmentHandle, PhysicalRole>,
     pub(super) groups: Vec<(BufferHandle, Filter, usize)>,
+    pub(super) scratch: Vec<ScratchExtent>,
+    occurrence_group: Vec<usize>,
     pub size: (u32, u32),
     pub format: wgpu::TextureFormat,
-    pub bytes: u64,
+    pub minimum_bytes: u64,
 }
 
 fn attachment(
@@ -170,30 +279,22 @@ impl FrostedSurfacePlan {
         size: (u32, u32),
         format: wgpu::TextureFormat,
     ) -> Result<Self, Refusal> {
-        let mut bytes = u64::from(size.0)
-            .checked_mul(u64::from(size.1))
-            .and_then(|v| v.checked_mul(4))
-            .and_then(|v| v.checked_add(std::mem::size_of::<super::FrostedGlassParams>() as u64))
-            .ok_or(Refusal::ResourceBudget {
-                required_bytes: u64::MAX,
-                limit_bytes: super::PLAN_BUDGET,
-            })?;
-        for o in &occurrences {
-            bytes = bytes
-                .checked_add(o.params.bytes().ok_or(Refusal::ResourceBudget {
-                    required_bytes: u64::MAX,
-                    limit_bytes: super::PLAN_BUDGET,
-                })?)
-                .ok_or(Refusal::ResourceBudget {
-                    required_bytes: u64::MAX,
-                    limit_bytes: super::PLAN_BUDGET,
-                })?;
-        }
-        if let Some(bloom) = &bloom {
-            bytes = bloom.bytes().and_then(|charge| bytes.checked_add(charge)).ok_or(
-                Refusal::ResourceBudget { required_bytes: u64::MAX, limit_bytes: super::PLAN_BUDGET },
-            )?;
-        }
+        let overflow = Refusal::ResourceBudget { required_bytes: u64::MAX, limit_bytes: super::PLAN_BUDGET };
+        // Batching sorts primitives by draw key. Group ties use their original
+        // ordinals while retaining the original plan's occurrence indices.
+        let mut order = (0..occurrences.len()).collect::<Vec<_>>();
+        order.sort_unstable_by_key(|&index| occurrences[index].ordinal);
+        let scratch_groups = group_scratch(order.into_iter().map(|index| {
+            (index, ScratchExtent::from_params(&occurrences[index].params))
+        })).ok_or_else(|| overflow.clone())?;
+        let mut occurrence_group = vec![0; occurrences.len()];
+        let scratch: Vec<_> = scratch_groups.into_iter().enumerate().map(|(group, entry)| {
+            for occurrence in entry.occurrences {
+                occurrence_group[occurrence] = group;
+            }
+            entry.extent
+        }).collect();
+        let minimum_bytes = allocation_bytes(size, &scratch, occurrences.len(), bloom.as_ref()).ok_or(overflow)?;
         let mut b = RenderGraphBuilder::new();
         let mut roles = HashMap::new();
         let mut groups = Vec::new();
@@ -411,7 +512,6 @@ impl FrostedSurfacePlan {
                 name: "frost chain",
             }));
         }
-        validate_alias_order(&topology, &roles).map_err(Refusal::Graph)?;
         Ok(Self {
             topology,
             output,
@@ -419,54 +519,152 @@ impl FrostedSurfacePlan {
             bloom,
             roles,
             groups,
+            scratch,
+            occurrence_group,
             size,
             format,
-            bytes,
+            minimum_bytes,
         })
+    }
+
+    pub(super) fn allocation_bytes(&self, scratch: &[ScratchExtent]) -> Option<u64> {
+        allocation_bytes(self.size, scratch, self.occurrences.len(), self.bloom.as_ref())
+    }
+
+    pub(super) fn validate_scratch_slots(
+        &self,
+        capacity: &[ScratchExtent],
+        group_slots: &[usize],
+    ) -> Result<Vec<usize>, Refusal> {
+        if group_slots.len() != self.scratch.len() {
+            return Err(Refusal::InvalidTarget);
+        }
+        let mut used = vec![false; capacity.len()];
+        for (&slot, &required) in group_slots.iter().zip(&self.scratch) {
+            if !capacity.get(slot).is_some_and(|extent| extent.contains(required)) || used[slot] {
+                return Err(Refusal::InvalidTarget);
+            }
+            used[slot] = true;
+        }
+        let occurrence_slots = self.occurrence_group.iter().map(|&group| group_slots[group]).collect::<Vec<_>>();
+        validate_alias_order(&self.topology, &self.roles, &occurrence_slots).map_err(Refusal::Graph)?;
+        Ok(occurrence_slots)
     }
 }
 
-/// HAL385 §8.5: validate physical A aliasing against the completed logical
-/// schedule, rather than relying on the graph's final-writer map for safety.
+/// HAL385 §§8.5, 13.1: the selected physical slot must not be overwritten
+/// while any logical version is still needed.
 fn validate_alias_order(
     topology: &RenderGraphTopology,
     roles: &HashMap<AttachmentHandle, PhysicalRole>,
+    occurrence_slots: &[usize],
 ) -> Result<(), GraphError> {
-    let passes: Vec<_> = topology.passes_in_order().collect();
-    let mut versions = Vec::new();
-    for (&handle, role) in roles {
-        if *role != PhysicalRole::Accumulator {
-            continue;
+    let mut lifetimes: HashMap<_, Option<(usize, usize)>> = roles.iter()
+        .filter(|(_, role)| !matches!(role, PhysicalRole::Bloom(_) | PhysicalRole::Terminal))
+        .map(|(&handle, _)| (handle, None))
+        .collect();
+    for (index, pass) in topology.passes_in_order().enumerate() {
+        for resource in &pass.reads {
+            if let ResourceRef::Attachment(handle) = resource
+                && let Some(lifetime) = lifetimes.get_mut(handle)
+            {
+                let Some((_, last_use)) = lifetime else {
+                    return Err(GraphError::CycleDetected {
+                        path: vec!["HAL385 read before logical write"],
+                    });
+                };
+                *last_use = index;
+            }
         }
-        let resource = ResourceRef::Attachment(handle);
-        let writers: Vec<_> = passes
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.writes.contains(&resource))
-            .map(|(i, _)| i)
-            .collect();
-        if writers.len() != 1 {
+        for resource in &pass.writes {
+            if let ResourceRef::Attachment(handle) = resource
+                && let Some(lifetime) = lifetimes.get_mut(handle)
+                && lifetime.replace((index, index)).is_some()
+            {
+                return Err(GraphError::CycleDetected {
+                    path: vec!["HAL385 single-writer version"],
+                });
+            }
+        }
+    }
+    let mut slots: HashMap<_, Vec<_>> = HashMap::new();
+    for (handle, lifetime) in lifetimes {
+        let Some(lifetime) = lifetime else {
             return Err(GraphError::CycleDetected {
                 path: vec!["HAL385 single-writer version"],
             });
-        }
-        let last_reader = passes
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.reads.contains(&resource))
-            .map(|(i, _)| i)
-            .max()
-            .unwrap_or(writers[0]);
-        versions.push((writers[0], last_reader));
+        };
+        let slot = roles[&handle].in_scratch_slot(occurrence_slots);
+        slots.entry(slot).or_default().push(lifetime);
     }
-    versions.sort_unstable();
-    if versions.windows(2).any(|v| v[0].1 > v[1].0) {
-        return Err(GraphError::CycleDetected {
-            path: vec!["HAL385 reader before accumulator overwrite"],
-        });
+    for (role, versions) in &mut slots {
+        // An accumulator writer may Load the previous A version in the same
+        // pass. A scratch writer must strictly follow every previous reader.
+        versions.sort_unstable();
+        if versions.windows(2).any(|v| v[0].1 > v[1].0 ||
+            (*role != PhysicalRole::Accumulator && v[0].1 == v[1].0))
+        {
+            return Err(GraphError::CycleDetected { path: vec!["HAL385 reader before physical overwrite"] });
+        }
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::renderer::render_graph::RenderPassNodeId;
+
+    #[test]
+    fn frosted_glass_scratch_groups_preserve_cost_and_break_ties_in_occurrence_order() {
+        let extent = |size| ScratchExtent { snapshot: size, filtered: size };
+        let wide = extent((64, 16));
+        let tall = extent((16, 64));
+        let small = extent((16, 16));
+        let groups = group_scratch([wide, tall, small].into_iter().enumerate()).unwrap();
+        assert_eq!(groups.len(), 2, "a wide/tall bounding box would raise cost");
+        assert_eq!(groups[0].occurrences, [0, 2], "equal savings favor the earliest pair");
+        assert_eq!(groups[1].occurrences, [1]);
+        assert_eq!(groups[0].extent, wide);
+        assert_eq!(groups[1].extent, tall);
+        let equal = group_scratch([extent((16, 8)), extent((8, 16))].into_iter().enumerate()).unwrap();
+        assert_eq!(equal.len(), 1, "zero savings permit a merge");
+        assert_eq!(equal[0].extent, small);
+    }
+
+    #[test]
+    fn frosted_glass_scratch_checks_the_selected_slot_at_the_next_writer() {
+        let first = AttachmentHandle(0);
+        let next = AttachmentHandle(1);
+        let pass = |name, output| RenderPassNode::new(
+            name,
+            Box::new(NormalSegment {
+                output, range: 0..0, scope: PassDrawScope::MainUnderlay, clear: false,
+            }),
+        );
+        let topology = RenderGraphTopology {
+            passes: vec![
+                pass("first", first).write(ResourceRef::Attachment(first)),
+                pass("overwrite", next).read(ResourceRef::Attachment(first)).write(ResourceRef::Attachment(next)),
+            ],
+            sorted_order: vec![RenderPassNodeId(0), RenderPassNodeId(1)],
+            resources: Vec::new(),
+        };
+        let scratch = HashMap::from([
+            (first, PhysicalRole::Snapshot(0)),
+            (next, PhysicalRole::Snapshot(1)),
+        ]);
+        validate_alias_order(&topology, &scratch, &[0, 1]).unwrap();
+        assert!(matches!(validate_alias_order(&topology, &scratch, &[0, 0]),
+            Err(GraphError::CycleDetected { .. })));
+        let accumulator = HashMap::from([
+            (first, PhysicalRole::Accumulator),
+            (next, PhysicalRole::Accumulator),
+        ]);
+        validate_alias_order(&topology, &accumulator, &[]).unwrap();
+    }
+}
+
 struct NormalSegment {
     output: AttachmentHandle,
     range: Range<usize>,
