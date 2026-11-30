@@ -19,6 +19,137 @@ use crate::widgets::{
 use std::io::Write;
 
 #[test]
+fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
+    use crate::widgets::groupbox::GroupBox;
+    fn texts(nodes: &[SceneNode], out: &mut Vec<crate::core::scene::TextNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(text) => out.push(text.clone()),
+                SceneNode::RetainedFragment(n) => texts(&n.children, out),
+                SceneNode::Clip(n) => texts(&n.children, out),
+                SceneNode::Scroll(n) => texts(&n.children, out),
+                SceneNode::Layer(n) => texts(&n.children, out),
+                _ => {}
+            }
+        }
+    }
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("target/evidence/input-perimeters/tag-groupbox-{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    let mut measurements = Vec::new();
+    for (dark, scale) in [(false, 2.0_f32), (true, 1.0)] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let (width, height) = (348, 260);
+        let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("real Metal");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))), None, 0);
+        let group = tree.add_child(root, Box::new(GroupBox::empty("Inspector")), None, 0);
+        let content = tree.add_child(group, Box::new(Flex::column().with_spacing(12.0)), None, 0);
+        tree.replace_widget_only(group, Box::new(GroupBox::new(content, "Inspector").with_padding(6.0).with_label_size(13.0)));
+        let name = tree.add_child(content, Box::new(TextField::new().with_text("Name")), None, 0);
+        let tags = tree.add_child(content, Box::new(TagInput::new().with_items(vec![
+            TagItem { id: 1, label: "Work".into(), group: None, enabled: true },
+            TagItem { id: 2, label: "Alpha".into(), group: None, enabled: true },
+            TagItem { id: 3, label: "Review".into(), group: None, enabled: true },
+        ]).with_selection(&[1]).with_tag_creation(TagCreationMode::Hybrid)), None, 0);
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let mut domains = InteractionDomains::new();
+        let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+        let icons = builtin_registry();
+        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+        let mut router = EventRouter::new();
+        let mut fusion = InputFusion::new();
+        let mut render = |tree: &mut WidgetTree, text: &mut FontManagerTextEngine, domains: &InteractionDomains, stage: &str| {
+            let frame = frames.frame_with_appearance(tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
+                &theme, text, &icons, domains, WindowId::PRIMARY);
+            let mut labels = Vec::new(); texts(&frame.scene_root, &mut labels);
+            let mut scene = SceneGraph::new(); scene.clear_color = theme.colors.surfaces.base0.into(); scene.root = frame.scene_root;
+            let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            let mut ppm = format!("P6\n{} {}\n255\n", (width as f32 * scale) as u32, (height as f32 * scale) as u32).into_bytes();
+            for p in rgba.chunks_exact(4) { ppm.extend_from_slice(&p[..3]); }
+            std::fs::write(output.join(format!("{}-{scale}x-{stage}.ppm", if dark { "dark" } else { "light" })), ppm).unwrap();
+            (rgba, labels)
+        };
+        let dispatch = |app: &mut AppRoot, tree: &mut WidgetTree, router: &mut EventRouter,
+                        fusion: &mut InputFusion, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, raw| {
+            dispatch_physical_raw(app, tree, router, domains.primary_state_mut(), fusion, text, raw);
+        };
+        let (idle, labels) = render(&mut tree, &mut text, &domains, "idle");
+        assert!(labels.iter().any(|n| n.text == "Work"));
+        let name_rect = tree.get_absolute_paint_rect(name).unwrap();
+        let tags_rect = tree.get_absolute_paint_rect(tags).unwrap();
+        let physical_width = (width as f32 * scale) as usize;
+        let edge = |rgba: &[u8], rect: RectF| {
+            let x = (rect.x * scale).round() as usize;
+            let y = ((rect.y + rect.height * 0.5) * scale).round() as usize;
+            [0, 1, 2].map(|dx| { let p = (y * physical_width + x + dx) * 4; <[u8; 4]>::try_from(&rgba[p..p + 4]).unwrap() })
+        };
+        assert_eq!(edge(&idle, tags_rect), edge(&idle, name_rect), "actual chip/dropdown shell above opaque GroupBox");
+        assert_ne!(edge(&idle, tags_rect)[0], edge(&idle, tags_rect)[1]);
+        let key = |key_code, physical_key, shift, state| RawInputEvent::Key { window_id: WindowId::PRIMARY, time: Instant::now(),
+            key_code, physical_key, reservation: None, state, repeat: false,
+            modifiers: Modifiers { shift, ..Default::default() } };
+        for _ in 0..2 {
+            for state in [KeyState::Down, KeyState::Up] {
+                dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, key(KeyCode::Tab, PhysicalKeyCode::Tab, false, state));
+            }
+        }
+        assert_eq!(domains.primary_state().focus_manager.focused(), tree.widget_id_for_node(tags));
+        let (focused, _) = render(&mut tree, &mut text, &domains, "focus");
+        assert_ne!(edge(&focused, tags_rect), edge(&idle, tags_rect));
+        let click = |app: &mut AppRoot, tree: &mut WidgetTree, router: &mut EventRouter,
+                     fusion: &mut InputFusion, text: &mut FontManagerTextEngine, domains: &mut InteractionDomains, x| {
+            for state in [RawButtonState::Pressed, RawButtonState::Released] {
+                dispatch(app, tree, router, fusion, text, domains, RawInputEvent::PointerButton {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                    button: PointerButton::Primary, state, position: Point::new(x, tags_rect.y + tags_rect.height * 0.5),
+                });
+            }
+        };
+        click(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, tags_rect.x + 150.0);
+        dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY, time: Instant::now(), text: "Al".into(), modifiers: Modifiers::default(),
+        });
+        let (typed, labels) = render(&mut tree, &mut text, &domains, "inline");
+        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert!(labels.iter().any(|n| n.text == "Al"), "ordinary delegated inline glyphs");
+        assert_ne!(typed, focused);
+        for (code, physical, shift) in [(KeyCode::Home, PhysicalKeyCode::Home, false), (KeyCode::End, PhysicalKeyCode::End, true)] {
+            for state in [KeyState::Down, KeyState::Up] {
+                dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, key(code.clone(), physical, shift, state));
+            }
+        }
+        let (selected, _) = render(&mut tree, &mut text, &domains, "selection");
+        assert_ne!(selected, typed, "actual selection/caret coverage remains above shell");
+        let (joined, labels) = render(&mut tree, &mut text, &domains, "joined");
+        assert!(tree.node(tags).unwrap().widget.wants_scroll(), "real capture-entry popup");
+        assert!(labels.iter().any(|n| n.text == "Alpha"), "actual popup label");
+        assert_ne!(edge(&joined, tags_rect)[0], edge(&idle, tags_rect)[2], "joined control perimeter remains visible");
+        click(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, tags_rect.right() - 8.0);
+        assert!(!tree.node(tags).unwrap().widget.wants_scroll(), "actual dropdown closes the capture-entry popup");
+        let (closed_capture, _) = render(&mut tree, &mut text, &domains, "closed-capture");
+        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert_ne!(edge(&closed_capture, tags_rect), edge(&idle, tags_rect));
+        for id in [name, tags] { tree.request_widget_enabled(id, false).unwrap(); }
+        let settled = settle_test_widget_availability(&mut tree, &mut router, &mut fusion,
+            domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
+        assert!(settled.rejected.is_empty());
+        let (disabled, labels) = render(&mut tree, &mut text, &domains, "disabled");
+        assert_eq!(edge(&disabled, tags_rect), edge(&disabled, name_rect));
+        assert!(!tree.node(tags).unwrap().widget.wants_scroll());
+        assert!(labels.iter().any(|n| n.text == "Work"));
+        assert_eq!(tree.node(tags).unwrap().widget.as_any().downcast_ref::<TagInput>().unwrap().committed_ids(), [1]);
+        assert_eq!(tree.get_absolute_paint_rect(tags), Some(tags_rect));
+        measurements.push(serde_json::json!({"dark":dark,"scale":scale,"name":[name_rect.x,name_rect.y,name_rect.width,name_rect.height],
+            "tag":[tags_rect.x,tags_rect.y,tags_rect.width,tags_rect.height],"idle":edge(&idle,tags_rect),"focus":edge(&focused,tags_rect),
+            "joined":edge(&joined,tags_rect),"disabled":edge(&disabled,tags_rect)}));
+    }
+    std::fs::write(output.join("pixels-and-geometry.json"), serde_json::to_vec_pretty(&measurements).unwrap()).unwrap();
+    println!("TagInput mounted GroupBox Metal evidence {}", output.display());
+}
+
+#[test]
 fn default_input_perimeters_real_metal() {
     let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("target/evidence/input-perimeters/{}", std::process::id()));
