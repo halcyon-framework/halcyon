@@ -474,6 +474,30 @@ fn split_pane_hover_cursor_covers_expanded_hit_zone() {
     );
 
     assert_eq!(router.take_requested_cursor(), Some(CursorIcon::ColResize));
+    assert!(!paint_split_root(&mut tree, root).root.is_empty());
+    router.route_input_event(
+        &mut tree,
+        pointer_move_input(leading_rect.width + 30.0, leading_rect.y + 12.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut bindings,
+    );
+    assert!(paint_split_root(&mut tree, root).root.is_empty());
+    router.route_input_event(
+        &mut tree,
+        pointer_move_input(leading_rect.width + 1.5, leading_rect.y + 12.0),
+        Some(root),
+        &mut text_engine,
+        None,
+        &mut domain_state,
+        &mut bindings,
+    );
+    assert_eq!(domain_state.hovered_widget, tree.widget_id_for_node(root));
+    assert!(!paint_split_root(&mut tree, root).root.is_empty());
+    router.update_hover(&mut tree, None, None, &mut domain_state);
+    assert!(paint_split_root(&mut tree, root).root.is_empty());
 }
 
 #[test]
@@ -516,21 +540,136 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
     use SplitPaneDividerVisibility::{Always, OnInteraction};
 
     let theme = Theme::default();
+    for (compact, gutter) in [(false, HANDLE_THICKNESS), (true, 1.0)] {
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let mut allocations = None;
+            for divider_visibility in [OnInteraction, Always] {
+                let mut tree = WidgetTree::new();
+                let split = match axis {
+                    Axis::Horizontal => SplitPane::horizontal(NodeId(0), NodeId(0)),
+                    Axis::Vertical => SplitPane::vertical(NodeId(0), NodeId(0)),
+                };
+                let root = tree.create_root(
+                    Box::new(split.with_compact_gutter(compact).with_interaction_policy(
+                        SplitPaneInteractionPolicy { divider_visibility },
+                    )),
+                    None,
+                    0,
+                );
+                let leading = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
+                let trailing = tree.add_child(root, Box::new(HitTargetPane::new()), None, 1);
+                let split = tree
+                    .node_mut(root)
+                    .unwrap()
+                    .widget
+                    .as_any_mut()
+                    .downcast_mut::<SplitPane>()
+                    .unwrap();
+                split.leading = leading;
+                split.trailing = trailing;
+                layout_split(&mut tree, root);
+
+                let front = tree.get_rect(leading).unwrap();
+                let back = tree.get_rect(trailing).unwrap();
+                if let Some(expected) = allocations {
+                    assert_eq!((front, back), expected);
+                }
+                allocations = Some((front, back));
+                let (gutter, line, center) = match axis {
+                    Axis::Horizontal => (
+                        back.x - front.right(),
+                        RectF::new(front.right() + (gutter - 1.0) * 0.5, 0.0, 1.0, 240.0),
+                        front.right() + gutter * 0.5,
+                    ),
+                    Axis::Vertical => (
+                        back.y - front.bottom(),
+                        RectF::new(
+                            0.0,
+                            front.bottom() + (gutter - 1.0) * 0.5,
+                            WORKBENCH_REPRO_WIDTH,
+                            1.0,
+                        ),
+                        front.bottom() + gutter * 0.5,
+                    ),
+                };
+                assert_eq!(gutter, if compact { 1.0 } else { HANDLE_THICKNESS });
+                let at = |offset, kind| {
+                    let along = center + offset;
+                    let pos = match axis {
+                        Axis::Horizontal => (along, 12.0),
+                        Axis::Vertical => (12.0, along),
+                    };
+                    pointer_event(kind, pos)
+                };
+                let assert_paint =
+                    |tree: &mut WidgetTree, color: Option<crate::core::paint::Color>| {
+                        let graph = paint_split_root(tree, root);
+                        match (color, graph.root.as_slice()) {
+                            (Some(color), [SceneNode::RoundedRect(bar)]) => {
+                                assert_eq!(bar.rect, line);
+                                assert_eq!(bar.color, color.into());
+                            }
+                            (None, []) => {}
+                            _ => panic!("unexpected divider paint: {:?}", graph.root),
+                        }
+                    };
+                let idle = (divider_visibility == Always).then_some(theme.colors.borders.default);
+                assert_paint(&mut tree, idle);
+                let edge = HANDLE_HIT_THICKNESS / 2.0;
+                assert!(!route_split_pointer_event(
+                    &mut tree,
+                    root,
+                    at(edge + 0.25, PointerEventKind::Down)
+                ));
+                assert!(route_split_pointer_event(
+                    &mut tree,
+                    root,
+                    at(edge - 0.25, PointerEventKind::Move)
+                ));
+                assert_paint(&mut tree, Some(theme.colors.borders.strong));
+                route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Move));
+                assert_paint(&mut tree, idle);
+                assert!(route_split_pointer_event(
+                    &mut tree,
+                    root,
+                    at(edge - 0.25, PointerEventKind::Down)
+                ));
+                assert_paint(&mut tree, Some(theme.colors.accents.primary));
+                assert!(route_split_pointer_event(
+                    &mut tree,
+                    root,
+                    at(30.0, PointerEventKind::Move)
+                ));
+                assert!(route_split_pointer_event(
+                    &mut tree,
+                    root,
+                    at(30.0, PointerEventKind::Up)
+                ));
+                layout_split(&mut tree, root);
+                let moved = tree.get_rect(leading).unwrap();
+                match axis {
+                    Axis::Horizontal => assert!(moved.width > front.width),
+                    Axis::Vertical => assert!(moved.height > front.height),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn split_pane_compact_gutter_preserves_minimum_partition_and_measurement() {
     for axis in [Axis::Horizontal, Axis::Vertical] {
-        let mut allocations = None;
-        for divider_visibility in [OnInteraction, Always] {
+        for (compact, gutter) in [(false, HANDLE_THICKNESS), (true, 1.0)] {
             let mut tree = WidgetTree::new();
             let split = match axis {
                 Axis::Horizontal => SplitPane::horizontal(NodeId(0), NodeId(0)),
                 Axis::Vertical => SplitPane::vertical(NodeId(0), NodeId(0)),
-            };
-            let root = tree.create_root(
-                Box::new(split.with_interaction_policy(SplitPaneInteractionPolicy {
-                    divider_visibility,
-                })),
-                None,
-                0,
-            );
+            }
+            .with_compact_gutter(compact)
+            .initial_ratio(0.74)
+            .leading_min(LEADING_MIN)
+            .trailing_min(TRAILING_MIN);
+            let root = tree.create_root(Box::new(split), None, 0);
             let leading = tree.add_child(root, Box::new(HitTargetPane::new()), None, 0);
             let trailing = tree.add_child(root, Box::new(HitTargetPane::new()), None, 1);
             let split = tree
@@ -543,69 +682,46 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
             split.leading = leading;
             split.trailing = trailing;
             layout_split(&mut tree, root);
-
             let front = tree.get_rect(leading).unwrap();
             let back = tree.get_rect(trailing).unwrap();
-            if let Some(expected) = allocations {
-                assert_eq!((front, back), expected);
+            let (first, second, start, total) = match axis {
+                Axis::Horizontal => (front.width, back.width, back.x, WORKBENCH_REPRO_WIDTH),
+                Axis::Vertical => (front.height, back.height, back.y, 240.0),
+            };
+            let available = total - gutter;
+            let expected = (available * LEADING_MIN / (LEADING_MIN + TRAILING_MIN)).round();
+            assert_eq!(first, expected);
+            assert_eq!(second, available - expected);
+            assert_eq!(start, first + gutter);
+            assert_eq!(first + gutter + second, total);
+
+            for child in [leading, trailing] {
+                tree.replace_widget_only(
+                    child,
+                    Box::new(crate::widgets::fixed_spacer::FixedSpacer::new(8.0, 12.0)),
+                );
             }
-            allocations = Some((front, back));
-            let (gutter, line, center) = match axis {
-                Axis::Horizontal => (
-                    back.x - front.right(),
-                    RectF::new(front.right() + 1.0, 0.0, 1.0, 240.0),
-                    front.right() + 1.5,
-                ),
-                Axis::Vertical => (
-                    back.y - front.bottom(),
-                    RectF::new(0.0, front.bottom() + 1.0, WORKBENCH_REPRO_WIDTH, 1.0),
-                    front.bottom() + 1.5,
-                ),
+            test_begin_frame_layout_tracking();
+            let _guard = LayoutAuthorityGuard::enter();
+            let mut text = FontManagerTextEngine::new();
+            let constraints = match axis {
+                Axis::Horizontal => Constraints::new(0.0, f32::INFINITY, 240.0, 240.0),
+                Axis::Vertical => Constraints::new(240.0, 240.0, 0.0, f32::INFINITY),
             };
-            assert_eq!(gutter, HANDLE_THICKNESS);
-            let at = |offset, kind| {
-                let along = center + offset;
-                let pos = match axis {
-                    Axis::Horizontal => (along, 12.0),
-                    Axis::Vertical => (12.0, along),
-                };
-                pointer_event(kind, pos)
+            layout_tree(
+                &mut tree,
+                root,
+                constraints,
+                &Theme::default(),
+                &mut text,
+                None,
+            );
+            let measured = tree.get_rect(root).unwrap();
+            let preferred = match axis {
+                Axis::Horizontal => measured.width,
+                Axis::Vertical => measured.height,
             };
-            let assert_paint = |tree: &mut WidgetTree, color: Option<crate::core::paint::Color>| {
-                let graph = paint_split_root(tree, root);
-                match (color, graph.root.as_slice()) {
-                    (Some(color), [SceneNode::RoundedRect(bar)]) => {
-                        assert_eq!(bar.rect, line);
-                        assert_eq!(bar.color, color.into());
-                    }
-                    (None, []) => {}
-                    _ => panic!("unexpected divider paint: {:?}", graph.root),
-                }
-            };
-            let idle = (divider_visibility == Always).then_some(theme.colors.borders.default);
-            assert_paint(&mut tree, idle);
-            let edge = HANDLE_HIT_THICKNESS / 2.0;
-            assert!(!route_split_pointer_event(
-                &mut tree, root, at(edge + 0.25, PointerEventKind::Down)
-            ));
-            assert!(route_split_pointer_event(
-                &mut tree, root, at(edge - 0.25, PointerEventKind::Move)
-            ));
-            assert_paint(&mut tree, Some(theme.colors.borders.strong));
-            route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Move));
-            assert_paint(&mut tree, idle);
-            assert!(route_split_pointer_event(
-                &mut tree, root, at(edge - 0.25, PointerEventKind::Down)
-            ));
-            assert_paint(&mut tree, Some(theme.colors.accents.primary));
-            assert!(route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Move)));
-            assert!(route_split_pointer_event(&mut tree, root, at(30.0, PointerEventKind::Up)));
-            layout_split(&mut tree, root);
-            let moved = tree.get_rect(leading).unwrap();
-            match axis {
-                Axis::Horizontal => assert!(moved.width > front.width),
-                Axis::Vertical => assert!(moved.height > front.height),
-            }
+            assert_eq!(preferred, LEADING_MIN + gutter + TRAILING_MIN);
         }
     }
 }

@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **Compact TODO split seams** — Add construction-time `SplitPane::with_compact_gutter` with the existing three-unit default and a one-unit compact allocation. Use compact gutters for both TODO splits, with the project/task handle visible during interaction and the task/inspector handle visible at rest. Retire the handle hover on routed pointer leave.
 - **ListView row cursor** — Keep the focused-row perimeter continuous across integrated cells, with active editor cues owning their shared edges.
 - **Browser control text placement** — Center bounded control text on its font metrics by default on WASM. Native placement and explicit theme offsets retain their existing behavior.
 - **Text baselines** — Snap one run baseline before oversampled bitmap bearings, preserve shaped offsets, and align bounded table/tree captions with the canonical font metrics without changing the platform rasterizers.

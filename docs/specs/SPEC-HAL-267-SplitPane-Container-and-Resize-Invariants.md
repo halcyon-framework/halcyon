@@ -354,3 +354,40 @@ Verification uses the existing SplitPane owner tests to retain hidden-mode
 coverage and prove visible idle output in both orientations, unchanged geometry
 and hit eligibility, and existing hover/drag/keyboard behavior. The ordinary
 Workbench must visibly retain its dividers after the pointer leaves them.
+
+## 17. Compact gutter — 2026-11-30
+
+**Status: Binding scoped addition under the maintainer's direction.**
+Admit a construction-time, per-instance
+\`SplitPane::with_compact_gutter(bool)\` option, independent of the
+existing divider visibility policy. The default false preserves the
+established three-logical-unit layout gutter and every existing consumer.
+True selects a one-logical-unit layout gutter: the existing one-unit
+visible handle occupies that entire gutter, with no unpainted shoulders
+between the handle and either adjacent panel.
+
+Use one SplitPane-owned effective gutter extent consistently for bounded
+partitioning, unbounded minimum measurement, ratio/minimum clamping,
+child placement, drag delta conversion, reset/keyboard calculations,
+handle geometry, and centered hit-band calculation. Keep the existing
+nine-logical-unit hit band in both choices and orientations, clipped
+to the actual allocated axis as before. Keep the visual handle width,
+appearance tokens and focus presentation unchanged. Do not infer
+gutter policy from child types, neighboring borders, visibility,
+theme, pointer state or application identity.
+
+Section 16 remains binding: visibility never changes layout. The
+compact choice is a separate stable allocation input; an interaction
+must not expand the gutter or move either pane solely to reveal the
+handle. Preserve the existing input/resize transaction, cancellation,
+ratio ownership, normal clipping and retained invalidation. No new
+mounted policy setter, overlay handle, negative margin, compensating
+paint strip, or independent child geometry authority.
+
+For ordinary supported extents, both panel allocations and the gutter
+exactly partition the split axis. Verify the compact geometry and
+visible/hidden handle using the existing owner tests in both axes,
+including minimum-constrained allocation, hover/drag/focus/leave,
+and exact default preservation. Test the actual selecting consumer's
+composed seam at coherent physical scale; do not change a legitimate
+panel edge merely to conceal a gap.

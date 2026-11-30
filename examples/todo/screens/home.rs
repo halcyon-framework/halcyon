@@ -122,6 +122,7 @@ impl Mounted {
             });
             let ratio = Rc::clone(&self.task_split_ratio);
             let split = SplitPane::horizontal(self.task_pane, inspector.root)
+                .with_compact_gutter(true)
                 .initial_ratio(ratio.get())
                 .leading_min(410.0)
                 .trailing_min(300.0)
@@ -624,10 +625,13 @@ impl Screen for TodoScreen {
             split,
             Box::new(
                 SplitPane::horizontal(project_pane, right)
+                    .with_compact_gutter(true)
                     .initial_ratio(0.181)
                     .leading_min(188.0)
                     .trailing_min(718.0)
-                    .with_interaction_policy(VISIBLE_DIVIDER),
+                    .with_interaction_policy(SplitPaneInteractionPolicy {
+                        divider_visibility: SplitPaneDividerVisibility::OnInteraction,
+                    }),
             ),
         );
 

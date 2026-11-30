@@ -442,3 +442,30 @@ Deliver the existing row owner fact (hovered row and selection precedence) throu
 JC's latest TODO screenshot exposes different horizontal inset, baseline and grid treatment between the static Completed caption and resident DateTime triggers in the same column. Preserve §15's non-editable typed value, read-only subdued caption, base row tint/selection and absence of calendar affordance and interactive editor chrome. For admitted prepared read-only DateTime captions, match the actual integrated DateTime trigger's text geometry: existing theme text_field.padding_x leading inset, same font size/weight and canonical HAL-092 §8A text placement using the same theme baseline correction. No content-dependent line-height centering; no phantom calendar-width reservation in the read-only cell. Keep explicit custom painter authority; TODO's actual DUE custom painter must use the same existing public text placement helper and theme metrics for this case, without altering Task or unrelated custom columns. The built-in date presentation path follows the same contract.
 
 The read-only DateTime cell belongs to the same neutral shared grid as its editable neighbor: include its actual realized qualified cell allocation as a display-only neutral segment contributor to the existing ListView consumer-owned physical edge resolver, with current prepared readable/unredacted typed date presentation and non-editable operation policy, no manufactured editor mount or appearance facts. Merge coincident boundaries once with the existing live editor contributions, preserving higher priority actual active edges, header/body and leading-edge dispositions, clipping, separator ownership and existing genuine cursor/selection cues. Use existing subtle idle grid strokes, not a separately painted input border, covering fill, new interaction state or fake control. Row tint and subdued text remain visible. Keep other static cells and standalone controls unchanged; denied/redacted or stale data do not qualify. Reuse the current bounded preparation and owner invalidation path, no extra phase, peer paint read, layout shift or generic registry. Verify adjacent completed/open cells, consecutive completed cells, complete/reopen transition, selected/hovered rows, both themes, ordinary native GPU pixels and exact shared baseline/inset, absence of double edges and continued non-editability. Targeted preservation only. No new application behavior or scope expansion.
+
+## 21. Compact TODO split seams — 2026-11-30
+
+JC rejects the persistent heavy divider and pale intervening strip at the
+TODO project's TreeView / task ListView junction, and the narrow pale strip
+between the ListView and the task/inspector divider. These are actual marked
+application seams, not the previously retired widget diagnostic outlines.
+
+Select the existing SplitPaneDividerVisibility::OnInteraction policy under
+HAL-267 section 16 for the outer project/task SplitPane, superseding the
+earlier TODO Always selection in section 17.2 only for that instance.
+The inner task/inspector SplitPane retains Always. Both TODO splits select
+the new compact gutter of HAL-267 section 17, leaving no vacant shoulders
+around a visible handle. The hidden outer handle retains its minimal
+one-logical-unit allocation at rest. Preserve existing ratio/minimum
+inputs, resize/reset/cancellation, nine-unit input band and focus
+ownership. All other SplitPane consumers retain their established
+policies and metrics. Preserve the existing ListView leading-cell edge
+policy, genuine outer borders and accepted single-owner row cursor.
+
+Verify both actual mounted seams, including header/body alignment,
+in Light/Dark and idle/hover/drag/leave, with coherent pixel evidence.
+The compact option removes the excess allocated shoulder, not arbitrary
+neighboring borders. If a further independent geometry defect is
+reproduced, record its exact owner and pixels for Primary disposition.
+No padding mask, child-specific compensating paint, changes to other
+separators, or global renderer/theme adjustment.

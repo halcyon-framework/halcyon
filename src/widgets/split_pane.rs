@@ -53,6 +53,7 @@ pub struct SplitPane {
     /// Horizontal = side-by-side, Vertical = stacked
     orientation: Axis,
     interaction_policy: SplitPaneInteractionPolicy,
+    compact_gutter: bool,
     /// Current split ratio [0.0, 1.0] — fraction of available space to leading panel
     split_ratio: f32,
     /// Ratio to restore on double-click reset
@@ -92,6 +93,7 @@ impl SplitPane {
             trailing,
             orientation: Axis::Horizontal,
             interaction_policy: SplitPaneInteractionPolicy::default(),
+            compact_gutter: false,
             split_ratio: 0.5,
             initial_ratio: 0.5,
             leading_min: 0.0,
@@ -113,6 +115,7 @@ impl SplitPane {
             trailing,
             orientation: Axis::Vertical,
             interaction_policy: SplitPaneInteractionPolicy::default(),
+            compact_gutter: false,
             split_ratio: 0.5,
             initial_ratio: 0.5,
             leading_min: 0.0,
@@ -129,6 +132,15 @@ impl SplitPane {
 
     pub fn with_interaction_policy(mut self, policy: SplitPaneInteractionPolicy) -> Self {
         self.interaction_policy = policy;
+        self
+    }
+
+    /// Use a one-logical-unit gutter instead of the default three units.
+    ///
+    /// SPEC-HAL-267 section 17: this construction-time allocation choice is
+    /// independent of divider visibility and preserves the nine-unit hit band.
+    pub fn with_compact_gutter(mut self, compact: bool) -> Self {
+        self.compact_gutter = compact;
         self
     }
 
@@ -162,9 +174,17 @@ impl SplitPane {
         }
     }
 
-    /// Available space for panels (total minus handle thickness).
+    fn gutter_thickness(&self) -> f32 {
+        if self.compact_gutter {
+            HANDLE_VISUAL_THICKNESS
+        } else {
+            HANDLE_THICKNESS
+        }
+    }
+
+    /// Available space for panels (total minus gutter thickness).
     fn available(&self) -> f32 {
-        (self.axis_total() - HANDLE_THICKNESS).max(0.0)
+        (self.axis_total() - self.gutter_thickness()).max(0.0)
     }
 
     fn normalized_min_size(min: f32) -> f32 {
@@ -246,9 +266,10 @@ impl SplitPane {
 
     fn handle_hit_bounds(&self) -> (f32, f32) {
         let leading = self.leading_size();
-        let expansion = ((HANDLE_HIT_THICKNESS - HANDLE_THICKNESS) / 2.0).max(0.0);
+        let gutter = self.gutter_thickness();
+        let expansion = ((HANDLE_HIT_THICKNESS - gutter) / 2.0).max(0.0);
         let start = (leading - expansion).max(0.0);
-        let end = (leading + HANDLE_THICKNESS + expansion).min(self.axis_total());
+        let end = (leading + gutter + expansion).min(self.axis_total());
         (start, end)
     }
 
@@ -473,7 +494,7 @@ impl Widget for SplitPane {
 
             // Preferred main = minimum viable total split.
             let preferred_main = Self::normalized_min_size(self.leading_min)
-                + HANDLE_THICKNESS
+                + self.gutter_thickness()
                 + Self::normalized_min_size(self.trailing_min);
 
             // Cross extent: if the parent bounded cross, use that; otherwise
@@ -520,7 +541,8 @@ impl Widget for SplitPane {
             Axis::Vertical => constraints.min_width,
         };
 
-        let available = (total - HANDLE_THICKNESS).max(0.0);
+        let gutter = self.gutter_thickness();
+        let available = (total - gutter).max(0.0);
         let leading_size = self.leading_size_for_available(available, self.split_ratio);
         let trailing_size = (available - leading_size).max(0.0);
 
@@ -552,14 +574,14 @@ impl Widget for SplitPane {
         let trailing_result_size = cx.layout_child(self.trailing, trailing_c);
         let trailing_rect = match self.orientation {
             Axis::Horizontal => RectF::new(
-                leading_size + HANDLE_THICKNESS,
+                leading_size + gutter,
                 0.0,
                 trailing_result_size.width,
                 trailing_result_size.height,
             ),
             Axis::Vertical => RectF::new(
                 0.0,
-                leading_size + HANDLE_THICKNESS,
+                leading_size + gutter,
                 trailing_result_size.width,
                 trailing_result_size.height,
             ),
@@ -593,7 +615,7 @@ impl Widget for SplitPane {
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let leading = self.leading_size();
 
-        let visual_offset = ((HANDLE_THICKNESS - HANDLE_VISUAL_THICKNESS) / 2.0).floor();
+        let visual_offset = ((self.gutter_thickness() - HANDLE_VISUAL_THICKNESS) / 2.0).floor();
         let handle_rect = match self.orientation {
             Axis::Horizontal => RectF::new(
                 rect.x + leading + visual_offset,
@@ -758,6 +780,10 @@ impl Widget for SplitPane {
             self.focus_t.set(0.0);
             self.focus_anim.set(None);
         }
+    }
+
+    fn on_hover_leave(&mut self, _cx: &mut EventContext) {
+        self.handle_hovered = false;
     }
 
     fn on_mount(&mut self) {
