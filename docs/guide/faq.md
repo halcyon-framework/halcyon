@@ -127,12 +127,26 @@ Development began in November 2025. Halcyon was originally intended for
 my own use, and its development priorities followed the needs of my own
 projects. The decision to release it as open source came much later.
 
-### Why does the public repository not contain the full original development history?
+### Why do the imported historical commit IDs differ from HISTORY.md?
 
-The public repository represents the transition to open source. The original
-private development history is retained separately because it includes internal
-engineering material and infrastructure not intended for public distribution.
-[HISTORY.md](../../HISTORY.md) records the individual historical changes.
+Halcyon was first released publicly on November 25, 2026. The public
+repository originally began with a source snapshot. Its earlier development
+history is now represented by a sanitized archival reconstruction; the
+original private repository remains separate. The import preserves original
+authorship, dates, commit relationships and historical tags while excluding
+private working material and client-specific information and supplying
+applicable licensing notices.
+
+Changing historical trees and parent IDs changes commit IDs and invalidates
+the original signatures on the reconstructed objects. The imported commits
+and annotated tags are newly signed by the maintainer during archival
+preparation. These signatures attest to the reconstruction, not to signatures
+made at the original historical dates. The existing public commits and
+their signatures are unchanged. [HISTORY.md](../../HISTORY.md) preserves the original
+chronological record, and [HISTORY-MAP.tsv](../../HISTORY-MAP.tsv) maps its
+original IDs to the imported commits. See the [development history](../../README.md#development-history)
+for the archival and licensing boundaries. Historical snapshots are not
+newly qualified releases.
 
 ## Contributing and governance
 
@@ -353,6 +367,6 @@ and implementation are classified separately under
 | Starter setup and application-root patches | none; explanatory source report | implemented at the original Getting Started pin; newer source-distribution build and runtime scopes separately qualified | Getting Started, including its dated 0.270.2-beta build and 0.270.3-beta release qualification; original runtime verification pin unchanged |
 | MIT license | binding maintainer choice | not-applicable | [Project license](../../LICENSE); [third-party notices](../THIRD-PARTY-NOTICES.md); license documentation does not advance the source verification pin |
 | Beta and platform verification boundaries | none; explanatory source report | partial | README, Getting Started, the dated framework verification record, and maintainer's platform-testing disclosure on 2026-11-24 |
-| Development origin and public-history boundary | maintainer statement | not-applicable | README, HISTORY.md, maintainer's publication decisions on 2026-11-23 and 2026-11-24 |
+| Development origin and public-history boundary | maintainer statement | not-applicable | [Development history](../../README.md#development-history), [HISTORY.md](../../HISTORY.md), and [HISTORY-MAP.tsv](../../HISTORY-MAP.tsv); archival import prepared in November 2026 |
 | Registry installation | none (explanatory package report) | implemented for the published 0.272.0-beta starter | [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29) |
 | Security reporting guidance | project policy | not-applicable | [SECURITY.md](../../SECURITY.md); private reporting is subject to repository configuration |

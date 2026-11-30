@@ -56,9 +56,13 @@ Linux has received comparatively little testing so far. This is a known limitati
 
 Halcyon has been in active development since November 2025. It was originally developed for my own use, with no plans for a public release. Its development priorities were driven by the needs of my own projects. The decision to make it open source came much later.
 
-This repository marks the transition from private development to open source, rather than the beginning of the project. The original development history is preserved privately because it includes internal engineering material and development infrastructure not intended for public distribution.
+Halcyon was first released publicly on November 25, 2026. This repository originally started with a public source snapshot, not the first development commit. To make the earlier engineering history accessible, the private development history has been imported as a sanitized archival reconstruction.
 
-See [HISTORY.md](HISTORY.md) for the chronological record of development before the public release.
+The import preserves the original authorship, author and committer dates, commit relationships, development milestones and historical tags. Private working material and client-specific information are excluded; selected historical passages and commit messages are sanitized. The MIT license was extended to the retained historical code during archive preparation in November 2026, with applicable third-party notices supplied where needed. This is not a claim that the historical snapshots were public or licensed under MIT at the time they were originally created.
+
+The imported commit IDs differ from the original IDs starting with the first commit, because Git commit identity depends on the recorded tree and parent IDs. The original cryptographic signatures remain with the original private history; they cannot certify the reconstructed objects. All imported commits and annotated tags carry new maintainer signatures, created during archival preparation. These signatures authenticate the reconstruction, not the original historical objects or their signing dates. The existing public commits and their signatures have not been rewritten.
+
+[HISTORY.md](HISTORY.md) remains the unchanged chronological record of the original private master history. [HISTORY-MAP.tsv](HISTORY-MAP.tsv) maps each original commit ID in that record to its imported equivalent. The historical snapshots document the development process; they are not newly qualified or supported releases.
 
 ## Participation
 
