@@ -429,6 +429,9 @@ impl Screen for NewTask {
             let button = Button::with_text(title).on_click(move || pending.set(Some(action)));
             cx.tree.add_child(buttons, Box::new(button), None, 0);
         }
+        if self.form.is_none() {
+            cx.tree.defer_focus_sequence([name]);
+        }
         self.form = Some(FormNodes {
             name,
             project,
@@ -482,6 +485,191 @@ impl Screen for NewTask {
 mod tests {
     use super::*;
     use halcyon::core::math::RectF;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn new_task_opens_with_name_ready_for_typing() {
+        use super::super::super::{TodoScreen, todo_theme};
+        use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
+        use halcyon::core::event::{
+            Modifiers, PointerButton, PointerDevice, RawButtonState, RawInputEvent, WindowId,
+        };
+        use halcyon::core::layout::Constraints;
+        use halcyon::core::math::{Point, Size};
+        use halcyon::core::scene::{SceneNode, SceneSwapchain};
+        use halcyon::core::widget_tree::WidgetTree;
+        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+        use std::collections::VecDeque;
+        use std::sync::{Arc, mpsc};
+        use std::time::{Duration, Instant};
+
+        const FIRST_NAME: &str = "Captured task name";
+        const REOPENED_NAME: &str = "Reopened task name";
+
+        fn caption(nodes: &[SceneNode], label: &str) -> Option<Point> {
+            nodes.iter().find_map(|node| match node {
+                SceneNode::Text(text) if text.text == label => Some(text.position),
+                SceneNode::RetainedFragment(node) => caption(&node.children, label),
+                SceneNode::Clip(node) => caption(&node.children, label),
+                SceneNode::Layer(node) => caption(&node.children, label),
+                _ => None,
+            })
+        }
+
+        struct SceneWatch {
+            label: &'static str,
+            modal_open: bool,
+            button: Option<&'static str>,
+        }
+
+        struct ObservedTodo {
+            todo: TodoScreen,
+            scenes: Arc<SceneSwapchain>,
+            pending: VecDeque<SceneWatch>,
+            ready: mpsc::Sender<(&'static str, Point)>,
+        }
+
+        impl Screen for ObservedTodo {
+            fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+                self.todo.build(cx)
+            }
+
+            fn on_leave(&mut self, cx: &mut ScreenContext<'_>) {
+                self.todo.on_leave(cx);
+            }
+
+            fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+                self.todo.handle_input(event, cx)
+            }
+
+            fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+                self.todo.flush_pending_actions(cx);
+                let (Some(watch), Some(frame)) = (self.pending.front(), self.scenes.latest()) else {
+                    return;
+                };
+                let nodes = &frame.scene.root;
+                // Observe published scenes on the UI thread after ordinary routing.
+                // An open scene was published after its deferred focus was settled.
+                if watch.modal_open != caption(nodes, "Create").is_some()
+                    || caption(nodes, watch.label).is_none()
+                {
+                    return;
+                }
+                let Some(point) = caption(nodes, watch.button.unwrap_or(watch.label)) else {
+                    return;
+                };
+                let watch = self.pending.pop_front().unwrap();
+                if watch.label == FIRST_NAME {
+                    cx.request_modal_rebuild();
+                }
+                let _ = self.ready.send((watch.label, point));
+            }
+
+            fn update(&mut self, tree: &mut WidgetTree) {
+                self.todo.update(tree);
+            }
+
+            fn mark_rebuild(&mut self) {
+                self.todo.mark_rebuild();
+            }
+
+            fn take_rebuild_flag(&mut self) -> bool {
+                self.todo.take_rebuild_flag()
+            }
+        }
+
+        let scenes = SceneSwapchain::new();
+        let (input, events) = mpsc::channel();
+        let (ready, observed) = mpsc::channel();
+        let mut config = UiThreadConfig::new(
+            todo_theme(false),
+            Box::new(FontManagerTextEngine::new_with_system_ui()),
+            Constraints::tight(Size::new(1080.0, 660.0)),
+        );
+        let observed_scenes = Arc::clone(&scenes);
+        config.initial_screen = Some(Box::new(move || {
+            let pending = [
+                ("New task", false, None),
+                ("Enter a task name", true, None),
+                (FIRST_NAME, true, None),
+                ("Enter a task name", true, Some("Create")),
+                ("Enter a task name.", true, Some("Cancel")),
+                ("New task", false, None),
+                ("Enter a task name", true, None),
+                (REOPENED_NAME, true, None),
+            ]
+            .into_iter()
+            .map(|(label, modal_open, button)| SceneWatch { label, modal_open, button })
+            .collect();
+            Box::new(ObservedTodo {
+                todo: TodoScreen::new(),
+                scenes: observed_scenes,
+                pending,
+                ready,
+            })
+        }));
+        let worker = spawn_ui_thread(
+            config,
+            || {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(Flex::column()), None, 0);
+                (tree, root)
+            },
+            events,
+            scenes,
+        );
+        let wait_for = |label| {
+            let (actual, point) = observed
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap_or_else(|error| panic!("expected TODO scene caption {label:?}: {error}"));
+            assert_eq!(actual, label);
+            point
+        };
+        let click = |button: Point| {
+            let position = Point::new(button.x + 4.0, button.y + 6.0);
+            for state in [RawButtonState::Pressed, RawButtonState::Released] {
+                input
+                    .send(RawInputEvent::PointerButton {
+                        window_id: WindowId::PRIMARY,
+                        time: Instant::now(),
+                        device: PointerDevice::Mouse,
+                        button: PointerButton::Primary,
+                        state,
+                        position,
+                    })
+                    .unwrap();
+            }
+        };
+        let type_name = |name: &str| {
+            input
+                .send(RawInputEvent::TextInput {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    text: name.into(),
+                    modifiers: Modifiers::default(),
+                })
+                .unwrap();
+        };
+
+        click(wait_for("New task"));
+        wait_for("Enter a task name");
+        type_name(FIRST_NAME);
+        wait_for(FIRST_NAME);
+
+        // Rebuilding the same modal must leave its new Name field out of Capture.
+        // The actual Create action validates an empty name after the refused text.
+        let create = wait_for("Enter a task name");
+        type_name("Unexpected capture after rebuild");
+        click(create);
+        click(wait_for("Enter a task name."));
+
+        click(wait_for("New task"));
+        wait_for("Enter a task name");
+        type_name(REOPENED_NAME);
+        wait_for(REOPENED_NAME);
+        drop(input);
+        worker.join().unwrap();
+    }
 
     #[test]
     fn dropdown_task_commands_capture_identity_and_emit_once() {
