@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **TODO reference application** — Add shared native and WebGPU entry points for the in-memory task planner, provider-owned sorting, resident cell editors, multi-selection, per-task drafts, and ordinary command menus and modals. Document application organization, parent mounting and the independently qualified registry-first starter; Starter Kits remain deferred.
 - **Cascading menus** — Realize nested MenuSurface declarations as a single owner-qualified session with prepared geometry, position-aware branch disclosure, keyboard navigation, first-exit pointer disarm and once-only leaf emission. Preserve flat menu hosts.
 - **DropdownMenu trigger and Capture** — Use the existing keyboard Capture lifecycle and deferred availability, registered caret, and opt-in V3 SDF trigger with independent open/hover cues and existing material custody.
 - **App modal composition** — Preserve complete modal-subtree ordering above the base screen across rendering pipelines, with owner-qualified window popups and compile-owned continuation ranges. Existing local Z values and input ownership remain unchanged.

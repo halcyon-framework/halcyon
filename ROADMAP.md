@@ -8,19 +8,17 @@ not a release schedule or a commitment to deliver particular features.
 
 ### Application development
 
-- Provide recommended project structures for both small single-crate
-  applications and larger Cargo workspaces.
-- Explain the organization of application state, screens, reusable widgets,
-  domain logic, resources, themes, and platform-specific entry points.
-- Provide a small but complete reference application beyond the minimal
-  [Getting Started example](docs/guide/getting-started.md), demonstrating
-  navigation, application-owned state, asynchronous data and ordinary
-  retained-widget updates.
-- Develop native and WebAssembly starter templates, followed by project
-  scaffolding based on the documented structures.
+- The [application structure guide](docs/guide/application-structure.md)
+  describes the canonical TODO reference example: app-owned task data,
+  provider-owned order, contextual drafts and shared native/Web source.
+  Existing Starter Kit work is preserved and deferred.
+- Demonstrate navigation and asynchronous data ingress in a separate
+  application development example.
+- Revisit Starter Kits and project scaffolding after the reference application.
 - Simplify dependency integration, resource handling, application builds,
-  and native and Web deployment. Qualify a functional crates.io distribution
-  once the corrected dependency sources can be resolved reliably.
+  and native and Web deployment. The
+  [registry-first walkthrough](docs/guide/getting-started.md) covers building a
+  minimal independent application on native and WebAssembly.
 
 ### Extending Halcyon
 

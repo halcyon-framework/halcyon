@@ -104,6 +104,11 @@ path = "examples/web_showcase.rs"
 crate-type = ["cdylib"]
 
 [[example]]
+name = "web_todo"
+path = "examples/web_todo.rs"
+crate-type = ["cdylib"]
+
+[[example]]
 name = "web_touch_input"
 path = "examples/web_touch_input.rs"
 crate-type = ["cdylib"]

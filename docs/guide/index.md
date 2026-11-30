@@ -55,8 +55,11 @@ architecture and never silently resolves contradictions.
   development history, architecture, participation, licensing, security
   reporting, and project status.
 - **Build a first application:** [Getting started](getting-started.md) gives
-  both the source-root commands and a complete separate Cargo application.
-  The widget catalog and example inventory retain the historical pins below.
+  a complete crates.io starter with its own lockfile and native and Web run
+  commands. The source-tree examples have a separate set of commands.
+- **Organize an application:** [Application structure](application-structure.md)
+  covers the canonical TODO example, state and data-provider
+  ownership, and shared native and Web entry points.
 - **Understand why Halcyon is designed this way:** [Design philosophy and
   architectural rationale](design-rationale.md) explains its original goals,
   constitutional invariants, ownership, extension model, and trade-offs.
@@ -75,12 +78,15 @@ architecture and never silently resolves contradictions.
 - **Audit documentation truth:** `audits/implementation-status.md` →
   `audits/contradictions.md`. Private historical audit sources are not distributed.
 
-The index navigation and FAQ were originally checked for Halcyon
-0.270.2-beta on 2026-11-22. Getting Started retains its verified
-0.268.2-beta runtime source pin and records the separate 0.270.2-beta
-source build and 0.270.3-beta release qualifications dated 2026-11-24.
-The later public release documentation additions do not advance unrelated
-source pins.
+The index navigation and FAQ retain their original Halcyon 0.270.2-beta
+source pins from 2026-11-22.
+Getting Started keeps its original 0.268.2-beta runtime source pin and
+the 0.270.2-beta source build and 0.270.3-beta release qualifications
+dated 2026-11-24. The separate
+[2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29)
+verifies the published 0.272.0-beta starter under its recorded native and
+browser conditions. The index reading path and FAQ distribution guidance
+use that scoped qualification.
 
 The other rows record freshness at their own historical verification,
 not a guarantee of current implementation coverage. The 2026-07-24 review
@@ -92,11 +98,12 @@ reverification before supporting current implementation claims.
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | current | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `index.md` | first-class | source pin retained with updated registry reading path | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 and 2026-11-29 (registry reading path) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `design-rationale.md` | first-class | rationale verified against governing sources; no full implementation requalification | `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` | 2026-11-24 | SPEC-HAL-000/001/002/002A/010/018/266A/295/295A/309/354, SPEC-PM-000/001/027 | Original goals, design rationale, Constitution, extension boundaries, engineering lessons, and trade-offs |
-| `getting-started.md` | first-class | historical runtime pin; separately qualified source build and release runtime scopes | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9`; newer qualification bases recorded in the guide | 2026-11-22; further qualification 2026-11-24 | SPEC-HAL-002/011/018/309/398/400 | First native and Web application with a separate Cargo root |
-| `faq.md` | first-class | source pin retained; public release guidance updated | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22; public guidance 2026-11-24 | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
+| `getting-started.md` | first-class | historical runtime pin with separate source and registry qualifications | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` and `85202ba1d138eca028c3ecdb363799c27cdceaeb` (registry scope) | 2026-11-22, 2026-11-24 and 2026-11-29 (registry scope) | SPEC-HAL-002/011/018/309/398/400 | First native and Web application from crates.io with a separate Cargo root |
+| `application-structure.md` | first-class | Canonical TODO organization and separately scoped historical registry evidence | `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-11-29 | SPEC-HAL-002/018/260A/309/353/354 | Provider order, drafts, shared native/Web source and parent mounting; Starter Kits deferred |
+| `faq.md` | first-class | source pin retained with updated registry guidance | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-24 and 2026-11-29 (registry guidance) | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |
 | `rendering-and-compositor.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/005/027/028/030/354 | Scene-to-GPU path, compositor boundary, render graph |
 | `layout-scrolling-and-geometry.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-002/008/024/026 | Constraints, finite geometry, scroll state and links |

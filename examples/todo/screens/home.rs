@@ -1,0 +1,742 @@
+use super::super::app::todo_theme;
+use super::super::model::{DateFilter, Planner, SortField, StatusFilter, TaskId};
+use super::super::views::inspector::TaskForm;
+use super::super::views::projects::{mount_projects, scope_for_node};
+use super::super::views::tasks::{TaskSource, mount_task_list, sort_field, sort_key};
+use super::super::views::{mounted_mut, set_label};
+use super::overlays::{MenuCommand, NewTask, PlannerMenu, confirm_delete};
+use chrono::Local;
+use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::SwitchAppearance;
+use halcyon::core::event::FusedInputEvent;
+use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams, Justification};
+use halcyon::core::paint::Color;
+use halcyon::core::widget::Widget;
+use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::engines::cell_source::Severity;
+use halcyon::model::dialog::DialogHandle;
+use halcyon::prelude::{Button, Flex, Label, TextField};
+use halcyon::widgets::divider::Divider;
+use halcyon::widgets::dropdown_menu::DropdownMenu;
+use halcyon::widgets::list_view::ListView;
+use halcyon::widgets::progress_bar::ProgressBar;
+use halcyon::widgets::readout::LabelValueReadout;
+use halcyon::widgets::segmented_control::{Segment, SegmentedControl};
+use halcyon::widgets::split_pane::{
+    SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy,
+};
+use halcyon::widgets::switch::Switch;
+use halcyon::widgets::tabular_view::data_adapter::{OrderRevision, SortOperation};
+use halcyon::widgets::tabular_view::intents::SortDirection;
+use halcyon::widgets::tooltip_host::TooltipHost;
+use halcyon::widgets::tree_view::TreeView;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+const VISIBLE_DIVIDER: SplitPaneInteractionPolicy = SplitPaneInteractionPolicy {
+    divider_visibility: SplitPaneDividerVisibility::Always,
+};
+
+enum Intent {
+    Status(StatusFilter),
+    Date(DateFilter),
+    Select(TaskId),
+    ClearCurrent,
+    Theme(bool),
+    NewTask,
+    Created(bool),
+    RowCompleted(bool),
+    Apply,
+    Cancel,
+}
+
+struct Mounted {
+    actions: NodeId,
+    search: NodeId,
+    counts: [NodeId; 4],
+    sort: NodeId,
+    projects: NodeId,
+    project_focus: Option<u64>,
+    task_region: NodeId,
+    task_pane: NodeId,
+    task_split_ratio: Rc<Cell<f32>>,
+    tasks: NodeId,
+    task_body: NodeId,
+    order_input: u64,
+    order_revision: Option<OrderRevision>,
+    inspector: Option<TaskForm>,
+    selection_available: bool,
+    progress: NodeId,
+    completion: NodeId,
+    matches: NodeId,
+    status: NodeId,
+}
+
+impl Mounted {
+    fn confirmed_sort(&self, tree: &mut WidgetTree) -> (SortField, SortDirection) {
+        mounted_mut::<ListView<TaskSource>>(tree, self.tasks)
+            .applied_sort()
+            .and_then(|snapshot| {
+                let term = snapshot.spec.terms.first()?;
+                Some((sort_field(&term.key)?, term.direction))
+            })
+            .unwrap_or((SortField::Due, SortDirection::Ascending))
+    }
+
+    fn request_sort(&self, tree: &mut WidgetTree, field: SortField, direction: SortDirection) {
+        let _ = mounted_mut::<ListView<TaskSource>>(tree, self.tasks).request_sort(
+            SortOperation::SetDirection {
+                key: sort_key(field),
+                direction,
+                additive: false,
+            },
+        );
+    }
+
+    fn project_inspector(
+        &mut self,
+        tree: &mut WidgetTree,
+        model: &Rc<RefCell<Planner>>,
+        current: Option<TaskId>,
+        intents: &Rc<RefCell<Vec<Intent>>>,
+    ) {
+        let Some(id) = current else {
+            if let Some(inspector) = self.inspector.take() {
+                tree.replace_widget_only(self.task_region, Box::new(Flex::column()));
+                tree.remove_node(inspector.root);
+            }
+            return;
+        };
+
+        // Change the layout owner around the task list. The list and its
+        // scrolling and selection owners keep their original nodes.
+        let inspector = self.inspector.get_or_insert_with(|| {
+            let inspector = TaskForm::mount(tree, self.task_region, model, id);
+            let ratio = Rc::clone(&self.task_split_ratio);
+            let split = SplitPane::horizontal(self.task_pane, inspector.root)
+                .initial_ratio(ratio.get())
+                .leading_min(410.0)
+                .trailing_min(300.0)
+                .with_interaction_policy(VISIBLE_DIVIDER)
+                .on_ratio_changed(move |value| ratio.set(value));
+            tree.replace_widget_only(self.task_region, Box::new(split));
+            inspector
+        });
+        inspector.project(tree, model, id);
+        inspector.project_actions(tree, model.borrow().has_draft(id), || {
+            [
+                button("Apply", true, intents, || Intent::Apply),
+                button("Cancel", true, intents, || Intent::Cancel),
+            ]
+        });
+    }
+
+    fn project(
+        &mut self,
+        tree: &mut WidgetTree,
+        model: &Rc<RefCell<Planner>>,
+        status: &str,
+        intents: &Rc<RefCell<Vec<Intent>>>,
+    ) {
+        let project_key = mounted_mut::<TreeView>(tree, self.projects)
+            .selection_state()
+            .focus_key;
+        if self.project_focus != project_key {
+            self.project_focus = project_key;
+            if let Some(scope) = project_key.and_then(scope_for_node) {
+                model.borrow_mut().filter(|filters| filters.project = scope);
+            }
+        }
+
+        let planner = model.borrow();
+        let current = planner.current();
+        let selection_available = current.is_some();
+        if self.selection_available != selection_available {
+            self.selection_available = selection_available;
+            tree.request_widget_enabled(self.actions, selection_available)
+                .expect("mounted DropdownMenu supports ordinary availability");
+        }
+        let version = planner.order_input_revision();
+        let counts = planner.counts();
+        let matching = planner.matching_count();
+        drop(planner);
+
+        if self.order_input != version {
+            self.order_input = version;
+            mounted_mut::<ListView<TaskSource>>(tree, self.tasks).refresh_visible_cells();
+            tree.mark_paint_dirty(self.task_body);
+        }
+        let revision = mounted_mut::<ListView<TaskSource>>(tree, self.tasks)
+            .applied_sort()
+            .map(|snapshot| snapshot.order_revision);
+        if self.order_revision != revision {
+            self.order_revision = revision;
+            tree.mark_layout_dirty(self.task_body);
+        }
+
+        self.project_inspector(tree, model, current, intents);
+        for (node, value) in self.counts.into_iter().zip([
+            counts.total,
+            counts.today,
+            counts.overdue,
+            counts.completed,
+        ]) {
+            let value = value.to_string();
+            let readout = mounted_mut::<LabelValueReadout>(tree, node);
+            if readout.value() != value {
+                readout.set_value(value);
+                tree.mark_layout_dirty(node);
+            }
+        }
+        let progress = mounted_mut::<ProgressBar>(tree, self.progress);
+        let fraction = counts.progress();
+        if progress.value() != fraction {
+            progress.set_value(fraction);
+            tree.mark_paint_dirty(self.progress);
+        }
+        set_label(
+            tree,
+            self.completion,
+            format!(
+                "{}/{} completed · {:.0}%",
+                counts.completed,
+                counts.total,
+                fraction * 100.0,
+            ),
+        );
+        set_label(
+            tree,
+            self.matches,
+            if matching == 1 {
+                "1 matching task".into()
+            } else {
+                format!("{matching} matching tasks")
+            },
+        );
+        let selected = mounted_mut::<ListView<TaskSource>>(tree, self.tasks).selection_count();
+        let mut selection = if selected == 1 {
+            "1 task selected".into()
+        } else {
+            format!("{selected} tasks selected")
+        };
+        if !status.is_empty() {
+            selection.push_str(" · ");
+            selection.push_str(status);
+        } else if matching == 0 {
+            selection.push_str(" · No tasks match");
+        }
+        set_label(tree, self.status, selection);
+    }
+}
+
+pub struct TodoScreen {
+    placeholder: Label,
+    model: Rc<RefCell<Planner>>,
+    intents: Rc<RefCell<Vec<Intent>>>,
+    mounted: Option<Mounted>,
+    status: String,
+    actions_menu: PlannerMenu,
+    sort_menu: PlannerMenu,
+    delete: Option<(TaskId, DialogHandle)>,
+    dark: bool,
+    rebuild: bool,
+}
+
+impl TodoScreen {
+    pub fn new() -> Self {
+        Self {
+            placeholder: Label::new(""),
+            model: Rc::new(RefCell::new(Planner::new(Local::now().date_naive()))),
+            intents: Rc::new(RefCell::new(Vec::new())),
+            mounted: None,
+            status: String::new(),
+            actions_menu: PlannerMenu::new(),
+            sort_menu: PlannerMenu::new(),
+            delete: None,
+            dark: false,
+            rebuild: true,
+        }
+    }
+
+    fn notify(&mut self, cx: &mut ScreenContext<'_>, message: impl Into<String>) {
+        self.status = message.into();
+        cx.push_toast(self.status.clone(), 4200, None);
+    }
+
+    fn capture_edits(&mut self, tree: &mut WidgetTree) {
+        let Some(mount) = &self.mounted else { return };
+        let mut model = self.model.borrow_mut();
+        if let Some(inspector) = &mount.inspector {
+            inspector.capture_edits(tree, &mut model);
+        }
+        let text = mounted_mut::<TextField>(tree, mount.search).text();
+        if model.filters().query != text {
+            model.filter(|filters| filters.query = text.into());
+            self.status.clear();
+        }
+    }
+
+    fn settle_menu(&mut self, cx: &mut ScreenContext<'_>) {
+        // Drain each independent sink before preparing new captured command facts.
+        for command in [self.actions_menu.result(), self.sort_menu.result()]
+            .into_iter()
+            .flatten()
+        {
+            match command {
+                MenuCommand::Duplicate(id) => {
+                    let duplicate = self.model.borrow_mut().duplicate(id);
+                    if duplicate.is_some() {
+                        self.notify(cx, "Task duplicated.");
+                    }
+                }
+                MenuCommand::SetCompleted(id, value) => {
+                    let changed = self.model.borrow_mut().complete(id, value);
+                    if changed {
+                        self.notify(
+                            cx,
+                            if value {
+                                "Task marked completed."
+                            } else {
+                                "Task reopened."
+                            },
+                        );
+                    }
+                }
+                MenuCommand::Delete(id) => {
+                    let title = self.model.borrow().task(id).map(|task| task.title.clone());
+                    if let Some(title) = title {
+                        self.delete = Some((id, confirm_delete(cx, &title)));
+                    }
+                }
+                MenuCommand::Sort(field, direction) => {
+                    if let (Some(mount), Some(tree)) = (&self.mounted, cx.tree.as_deref_mut()) {
+                        mount.request_sort(tree, field, direction);
+                    }
+                }
+            }
+        }
+    }
+
+    fn settle_delete(&mut self, cx: &mut ScreenContext<'_>) {
+        let Some((id, dialog)) = &self.delete else {
+            return;
+        };
+        if dialog.is_open() {
+            return;
+        }
+        let delete = dialog.pressed_key().as_deref() == Some("delete");
+        let id = *id;
+        self.delete = None;
+        if delete && self.model.borrow_mut().delete(id) {
+            self.notify(cx, "Task deleted.");
+        }
+    }
+
+    fn settle(&mut self, cx: &mut ScreenContext<'_>, intent: Intent) {
+        match intent {
+            Intent::Status(status) => {
+                self.status.clear();
+                self.model
+                    .borrow_mut()
+                    .filter(|filters| filters.status = status);
+            }
+            Intent::Date(date) => {
+                self.status.clear();
+                self.model
+                    .borrow_mut()
+                    .filter(|filters| filters.date = date);
+            }
+            Intent::Select(id) => {
+                let mut planner = self.model.borrow_mut();
+                let previous = planner.current();
+                planner.select(id);
+                if planner.current() != previous {
+                    self.status.clear();
+                }
+            }
+            Intent::ClearCurrent => {
+                if self.model.borrow_mut().clear_current() {
+                    self.status.clear();
+                }
+            }
+            Intent::Theme(dark) => {
+                self.dark = dark;
+                let theme = todo_theme(dark);
+                cx.app.set_theme(theme);
+            }
+            Intent::NewTask => {
+                let intents = Rc::clone(&self.intents);
+                cx.nav_open_modal(Box::new(NewTask::new(
+                    Rc::clone(&self.model),
+                    move |visible| {
+                        intents.borrow_mut().push(Intent::Created(visible));
+                    },
+                )));
+            }
+            Intent::Created(true) => self.notify(cx, "Task created."),
+            Intent::Created(false) => self.notify(cx, "Task created. Current filters hide it."),
+            Intent::RowCompleted(value) => {
+                self.status = if value {
+                    "Task marked completed."
+                } else {
+                    "Task reopened."
+                }
+                .into();
+            }
+            Intent::Apply => {
+                let id = self.model.borrow().current();
+                if let Some(id) = id {
+                    let result = self.model.borrow_mut().apply(id);
+                    match result {
+                        Ok(true) => {
+                            let message = if self.model.borrow().contains_visible(id) {
+                                "Changes applied in memory."
+                            } else {
+                                "Changes applied. Current filters hide the task."
+                            };
+                            self.notify(cx, message);
+                        }
+                        Ok(false) => {}
+                        Err(error) => self.notify(cx, error),
+                    }
+                }
+            }
+            Intent::Cancel => {
+                let id = self.model.borrow().current();
+                if let Some(id) = id
+                    && self.model.borrow_mut().cancel(id)
+                {
+                    self.status = "Unapplied edits discarded.".into();
+                }
+            }
+        }
+    }
+
+    fn project_menus(&mut self, tree: &mut WidgetTree) {
+        let Some(mount) = &self.mounted else {
+            return;
+        };
+        let multiple =
+            mounted_mut::<ListView<TaskSource>>(tree, mount.tasks).selection_count() > 1;
+        let items = {
+            let planner = self.model.borrow();
+            self.actions_menu
+                .prepare_task(planner.current().and_then(|id| planner.task(id)), multiple)
+        };
+        if let Some(items) = items {
+            mounted_mut::<DropdownMenu>(tree, mount.actions).set_actions(items);
+            tree.mark_paint_dirty(mount.actions);
+        }
+        let (field, direction) = mount.confirmed_sort(tree);
+        if let Some(items) = self.sort_menu.prepare_sort(field, direction) {
+            mounted_mut::<DropdownMenu>(tree, mount.sort).set_actions(items);
+            tree.mark_paint_dirty(mount.sort);
+        }
+    }
+}
+
+fn button(
+    label: &str,
+    enabled: bool,
+    intents: &Rc<RefCell<Vec<Intent>>>,
+    next: impl Fn() -> Intent + 'static,
+) -> Button {
+    let intents = Rc::clone(intents);
+    Button::with_text(label)
+        .with_enabled(enabled)
+        .on_click(move || {
+            intents.borrow_mut().push(next());
+        })
+}
+
+fn segments(
+    labels: &[&str],
+    selected: usize,
+    intents: &Rc<RefCell<Vec<Intent>>>,
+    next: impl Fn(usize) -> Intent + 'static,
+) -> SegmentedControl {
+    let intents = Rc::clone(intents);
+    SegmentedControl::new(labels.iter().copied().map(Segment::new).collect(), selected)
+        .with_equal_width(false)
+        .on_change(move |index| intents.borrow_mut().push(next(index)))
+}
+
+impl Screen for TodoScreen {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        let root = cx.mount_child(Box::new(
+            Flex::column()
+                .with_padding(EdgeInsets::new(6.0, 12.0, 4.0, 12.0))
+                .with_spacing(7.0),
+        ));
+        let tree = &mut *cx.tree;
+        let header = tree.add_child(
+            root,
+            Box::new(
+                Flex::row()
+                    .with_align_items(Alignment::Center)
+                    .with_justify_content(Justification::SpaceBetween)
+                    .with_spacing(14.0)
+                    .with_wrap(),
+            ),
+            None,
+            0,
+        );
+        let stats = tree.add_child(
+            header,
+            Box::new(
+                Flex::row()
+                    .with_spacing(8.0)
+                    .with_align_items(Alignment::Center),
+            ),
+            None,
+            0,
+        );
+        let intents = Rc::clone(&self.intents);
+        let thumb = Color::from_hex(0xF1F2F3);
+        let appearance = SwitchAppearance::try_new(
+            Color::from_hex(0x55585C),
+            Color::from_hex(0x4A6F98),
+            thumb,
+            thumb,
+        )
+        .expect("valid TODO switch palette");
+        let theme = Switch::on(self.dark)
+            .with_label("Dark theme")
+            .with_switch_appearance(appearance)
+            .on_toggle_changed(move |dark| {
+                intents.borrow_mut().push(Intent::Theme(dark));
+            });
+        tree.add_child(header, Box::new(theme), None, 0);
+
+        let counts = [
+            ("Total", Severity::Neutral),
+            ("Today", Severity::Warning),
+            ("Overdue", Severity::Error),
+            ("Completed", Severity::Success),
+        ]
+        .map(|(name, severity)| {
+            tree.add_child(
+                stats,
+                Box::new(LabelValueReadout::new(name, "0").with_severity(severity)),
+                None,
+                0,
+            )
+        });
+
+        let toolbar = tree.add_child(
+            root,
+            Box::new(
+                Flex::row()
+                    .with_spacing(12.0)
+                    .with_wrap()
+                    .with_align_items(Alignment::Center),
+            ),
+            None,
+            0,
+        );
+        let search = TextField::new()
+            .with_placeholder("Search tasks")
+            .with_text(self.model.borrow().filters().query.as_str());
+        let search = tree.add_child(toolbar, Box::new(search), None, 0);
+        tree.set_flex(search, FlexParams::fixed(248.0));
+        let status = segments(&["All", "Open", "Completed"], 0, &self.intents, |i| {
+            Intent::Status(StatusFilter::ALL[i])
+        });
+        tree.add_child(toolbar, Box::new(status), None, 0);
+        let date = segments(
+            &["Any date", "Today", "Upcoming", "Overdue"],
+            0,
+            &self.intents,
+            |i| Intent::Date(DateFilter::ALL[i]),
+        );
+        tree.add_child(toolbar, Box::new(date), None, 0);
+        let commands = tree.add_child(
+            toolbar,
+            Box::new(
+                Flex::row()
+                    .with_spacing(8.0)
+                    .with_align_items(Alignment::Center),
+            ),
+            None,
+            0,
+        );
+        tree.add_child(
+            commands,
+            Box::new(button("New task", true, &self.intents, || Intent::NewTask)),
+            None,
+            0,
+        );
+        let tip = tree.add_child(
+            commands,
+            Box::new(TooltipHost::new("Actions for the focused task")),
+            None,
+            0,
+        );
+        let actions = tree.add_child(
+            tip,
+            Box::new(
+                self.actions_menu
+                    .trigger("Actions", self.model.borrow().current().is_none()),
+            ),
+            None,
+            0,
+        );
+        tree.set_flex(tip, FlexParams::fixed(80.0));
+        let sort = tree.add_child(
+            commands,
+            Box::new(self.sort_menu.trigger("Sort", false)),
+            None,
+            0,
+        );
+        tree.set_flex(sort, FlexParams::fixed(64.0));
+
+        let split = tree.add_child(root, Box::new(Label::new("")), None, 0);
+        tree.set_flex(split, FlexParams::flexible(1.0));
+        let project_pane =
+            tree.add_child(split, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        let projects = mount_projects(tree, project_pane);
+        tree.set_flex(projects, FlexParams::flexible(1.0));
+
+        let right = tree.add_child(split, Box::new(Flex::column()), None, 0);
+        let task_pane = tree.add_child(right, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        tree.set_flex(task_pane, FlexParams::flexible(1.0));
+        let focus = Rc::clone(&self.intents);
+        let complete = Rc::clone(&self.intents);
+        let (tasks, task_body) = mount_task_list(
+            tree,
+            task_pane,
+            Rc::clone(&self.model),
+            move |id| {
+                focus.borrow_mut().push(match id {
+                    Some(id) => Intent::Select(id),
+                    None => Intent::ClearCurrent,
+                })
+            },
+            move |_, value| complete.borrow_mut().push(Intent::RowCompleted(value)),
+        );
+        tree.set_flex(tasks, FlexParams::flexible(1.0));
+        tree.replace_widget_only(
+            split,
+            Box::new(
+                SplitPane::horizontal(project_pane, right)
+                    .initial_ratio(0.181)
+                    .leading_min(188.0)
+                    .trailing_min(718.0)
+                    .with_interaction_policy(VISIBLE_DIVIDER),
+            ),
+        );
+
+        let footer_band = tree.add_child(root, Box::new(Flex::column().with_spacing(2.0)), None, 0);
+        tree.add_child(footer_band, Box::new(Divider::horizontal()), None, 0);
+        let footer = tree.add_child(
+            footer_band,
+            Box::new(
+                Flex::row()
+                    .with_align_items(Alignment::Center)
+                    .with_wrap()
+                    .with_spacing(24.0),
+            ),
+            None,
+            0,
+        );
+        let completion_group = tree.add_child(
+            footer,
+            Box::new(
+                Flex::row()
+                    .with_spacing(12.0)
+                    .with_align_items(Alignment::Center),
+            ),
+            None,
+            0,
+        );
+        tree.set_flex(completion_group, FlexParams::fixed(320.0));
+        let progress = tree.add_child(completion_group, Box::new(ProgressBar::new()), None, 0);
+        tree.set_flex(progress, FlexParams::fixed(158.0));
+        let completion = tree.add_child(
+            completion_group,
+            Box::new(Label::new("").with_size(12.0)),
+            None,
+            0,
+        );
+        let matches = tree.add_child(footer, Box::new(Label::new("").with_size(12.0)), None, 0);
+        let status = tree.add_child(footer, Box::new(Label::new("").with_size(12.0)), None, 0);
+
+        let mut mounted = Mounted {
+            actions,
+            search,
+            counts,
+            sort,
+            projects,
+            project_focus: None,
+            task_region: right,
+            task_pane,
+            task_split_ratio: Rc::new(Cell::new(0.634)),
+            tasks,
+            task_body,
+            order_input: 0,
+            order_revision: None,
+            inspector: None,
+            selection_available: self.model.borrow().current().is_some(),
+            progress,
+            completion,
+            matches,
+            status,
+        };
+        mounted.project(tree, &self.model, &self.status, &self.intents);
+        self.mounted = Some(mounted);
+        self.project_menus(tree);
+        &mut self.placeholder
+    }
+
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        false
+    }
+
+    fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {
+        self.actions_menu.dismiss();
+        self.sort_menu.dismiss();
+    }
+
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        if let Some(tree) = cx.tree.as_deref_mut() {
+            self.capture_edits(tree);
+        }
+        self.settle_delete(cx);
+        self.settle_menu(cx);
+        let pending = std::mem::take(&mut *self.intents.borrow_mut());
+        for intent in pending {
+            self.settle(cx, intent);
+        }
+        if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
+            mount.project(tree, &self.model, &self.status, &self.intents);
+        }
+        if let Some(tree) = cx.tree.as_deref_mut() {
+            self.project_menus(tree);
+        }
+        if let Some(form) = self
+            .mounted
+            .as_ref()
+            .and_then(|mount| mount.inspector.as_ref())
+        {
+            form.sync_choices(cx)
+                .expect("live task form choices synchronize at the post-route owner boundary");
+        }
+    }
+
+    fn update(&mut self, tree: &mut WidgetTree) {
+        self.capture_edits(tree);
+        self.model.borrow_mut().set_today(Local::now().date_naive());
+        if let Some(mount) = &mut self.mounted {
+            mount.project(tree, &self.model, &self.status, &self.intents);
+        }
+        self.project_menus(tree);
+    }
+
+    fn mark_rebuild(&mut self) {
+        self.rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.rebuild)
+    }
+}

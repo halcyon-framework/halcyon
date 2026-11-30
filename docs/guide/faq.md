@@ -16,26 +16,25 @@ governing-specs:
 
 ### Where should I start?
 
-Follow [Getting started](getting-started.md). It contains the tested
-source-tree workflow and a complete application with its own Cargo root.
-The [documentation index](index.md) provides the reading paths for the
-rest of the framework.
+Follow [Getting started](getting-started.md) to build a complete native and
+WebAssembly application from crates.io in its own Cargo root. The guide also
+lists commands for the source-tree examples. The
+[documentation index](index.md) provides reading paths for the rest of the
+framework.
 
 ### Can I install Halcyon from crates.io?
 
-Use `cargo add halcyon-rs@0.271.4-beta` to install the published beta, then
-import `halcyon` in Rust. This source checkout is the local `0.272.0-beta`
-release candidate.
-See [Getting started](getting-started.md).
+Use `cargo add halcyon-rs@0.272.0-beta` to install the published beta, then
+import `halcyon` in Rust. The [Getting started](getting-started.md) starter
+pins that exact release in its manifest.
 
 ### Which Winit types should a standalone application use?
 
 Use `halcyon::winit` for types passed into or returned by Halcyon. On native
 targets it re-exports registry `winit` 0.30.12, including the same types a
 direct dependency on `winit = "=0.30.12"` supplies. On WebAssembly, the
-published beta re-exports `halcyon-winit` 0.30.13; the source candidate uses the
-local, unpublished 0.30.14 helper.
-Upstream `winit` has a separate type identity on WebAssembly.
+published beta re-exports `halcyon-winit` 0.30.14. Upstream `winit` has a
+separate type identity on WebAssembly.
 
 ## Architecture and design
 
@@ -278,7 +277,12 @@ validation remains part of further development.
 
 ### Which setup has been verified?
 
-[Getting started](getting-started.md) records its original tested Apple Silicon
+The [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29)
+covers the published 0.272.0-beta starter's native build and Button interaction
+on Apple Silicon macOS, plus the WebAssembly build and desktop text, choice
+and Button interactions in a headless desktop WebGPU browser.
+
+[Getting started](getting-started.md) also records its original tested Apple Silicon
 macOS and browser WebAssembly route, the separately qualified source-based
 0.270.2-beta build route including Windows cross-target compilation, and the
 subsequent scoped 0.270.3-beta native and browser observations. A cross-target
@@ -295,8 +299,6 @@ UIKit acceptance remain open at the original verification date. Browser
 The current beta should not be treated as having a complete, uniform
 capability set across all targets.
 
-- The full framework is currently distributed as source. The initial
-  `halcyon-rs` 0.0.0 registry package is not a usable implementation.
 - Linux has received comparatively little testing. Current Web and mobile
   interaction qualification is also incomplete; see the verification
   boundaries above and in [Getting started](getting-started.md).
@@ -352,5 +354,5 @@ and implementation are classified separately under
 | MIT license | binding maintainer choice | not-applicable | [Project license](../../LICENSE); [third-party notices](../THIRD-PARTY-NOTICES.md); license documentation does not advance the source verification pin |
 | Beta and platform verification boundaries | none; explanatory source report | partial | README, Getting Started, the dated framework verification record, and maintainer's platform-testing disclosure on 2026-11-24 |
 | Development origin and public-history boundary | maintainer statement | not-applicable | README, HISTORY.md, maintainer's publication decisions on 2026-11-23 and 2026-11-24 |
-| Initial registry notice and source distribution | maintainer distribution decision | implemented for the separately qualified source build route; functional registry package not yet distributed | README and Getting Started |
+| Registry installation | none (explanatory package report) | implemented for the published 0.272.0-beta starter | [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29) |
 | Security reporting guidance | project policy | not-applicable | [SECURITY.md](../../SECURITY.md); private reporting is subject to repository configuration |

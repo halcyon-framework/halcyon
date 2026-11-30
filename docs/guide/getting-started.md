@@ -15,62 +15,32 @@ governing-specs:
 
 # Getting started
 
-Install the published 0.271.4-beta from your application's Cargo root.
+Build a native and WebAssembly App from the published `halcyon-rs`
+0.272.0-beta using the four files below. For an existing application, run
+`cargo add halcyon-rs@0.272.0-beta` at its Cargo root. Rust imports use `halcyon`.
+
+For the complete current-source TODO reference application and its organization,
+see [Application structure](application-structure.md). Starter Kits are deferred.
+
+## Create a standalone application
+
+The tested Mac setup uses Apple Silicon macOS, Rust and Cargo 1.100.0, and
+Apple's Xcode command-line tools. The Web build also uses rustup,
+`cmake` on `PATH`, Python 3.9 or later for local serving, and a browser
+with WebGPU enabled and a compatible adapter.
+
+Create a directory for the application and enter it.
 
 ```sh
-cargo add halcyon-rs@0.271.4-beta
+mkdir -p halcyon-starter/src
+cd halcyon-starter
 ```
 
-This source checkout is the local `0.272.0-beta` release candidate. Use `halcyon`
-in Rust imports and `halcyon::winit` for windowing types shared with Halcyon
-on either target.
-
-The original native and browser App walkthrough was verified against
-Halcyon 0.268.2-beta. Its source-based build route was separately qualified
-with Halcyon 0.270.2-beta on 2026-11-24, as recorded below. The original
-tested setup uses Apple Silicon macOS, Rust and Cargo 1.100.0, native build
-tools, `cmake` on `PATH`, and Python 3.9 or later for local Web serving.
-
-## Run a source-tree example
-
-From the Halcyon source root:
-
-```sh
-cargo run --locked -p halcyon-rs --example showcase
-cargo run --locked -p halcyon-rs --example checkbox
-```
-
-Each command opens its own application. Close the first before running the
-second.
-See the [Web Showcase](../../examples/web_showcase/README.md) and
-[Web Touch Input](../../examples/web_touch_input/README.md) for the same
-source-root workflow in a WebGPU-capable desktop browser.
-
-For the smallest native `App`, start with [`hello_world`](../../examples/hello_world.rs). It mounts a greeting, Button and live click counter through the ordinary Screen lifecycle:
-
-```sh
-cargo run --locked -p halcyon-rs --example hello_world
-```
-
-For a small data-backed view instead of the larger stress demonstrations:
-
-```sh
-cargo run --locked -p halcyon-rs --example listview_basic
-cargo run --locked -p halcyon-rs --example treeview_basic
-```
-
-The three examples compiled and linked under Halcyon `0.270.2-beta` on Apple Silicon. This does not establish GUI interaction or support on other platforms. The existing [advanced ListView](../../examples/listview.rs) and [TreeView](../../examples/treeview.rs) remain separate stress demonstrations.
-
-## Create a sibling application
-
-Place `halcyon-starter` beside the complete `halcyon` source checkout.
-Create the four files below in `halcyon-starter`. This application has its
-own Cargo workspace and lockfile. Cargo selects the windowing dependency from
-Halcyon's manifest. Native targets use registry `winit` 0.30.12. On
-WebAssembly, the published beta uses `halcyon-winit` 0.30.13; the source candidate
-uses the local, unpublished 0.30.14 helper. Upstream Winit has a separate type identity on
-WebAssembly. To use the published beta in the starter, replace its path
-dependency with the registry dependency from the command above.
+Save the four files below. The `[workspace]` section gives the application
+its own Cargo workspace and lockfile. Use `halcyon::winit` for windowing
+types shared with Halcyon. The native build uses registry `winit` 0.30.12.
+The WebAssembly build uses `halcyon-winit` 0.30.14, whose types are distinct
+from upstream `winit` on WebAssembly.
 
 ### `Cargo.toml`
 
@@ -87,7 +57,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-halcyon-rs = { path = "../halcyon" }
+halcyon-rs = "=0.272.0-beta"
 tracing = "0.1.41"
 tracing-subscriber = "0.3.19"
 
@@ -303,12 +273,11 @@ try {
 
 ## Build and run the standalone application
 
-From `halcyon-starter`, seed the lockfile once and let Cargo resolve the
-application’s own root entry. The first check can fetch dependencies.
+From `halcyon-starter`, generate the application's lockfile from crates.io
+and keep it for subsequent locked builds.
 
 ```sh
-cp ../halcyon/Cargo.lock Cargo.lock
-cargo check
+cargo generate-lockfile
 cargo build --locked --bin halcyon-starter
 cargo run --locked --bin halcyon-starter
 ```
@@ -326,8 +295,8 @@ updates. `handle_input` leaves event handling to the framework.
 
 ### Run it in a browser
 
-From the Halcyon source root, install the WASM target and the CLI version
-matching the pinned `wasm-bindgen` library:
+From `halcyon-starter`, install the WASM target and the CLI version matching
+the pinned `wasm-bindgen` library.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -335,29 +304,97 @@ cargo install --locked --version 0.2.127 --root target/halcyon-tools/wasm-bindge
 ./target/halcyon-tools/wasm-bindgen-0.2.127/bin/wasm-bindgen --version
 ```
 
-From `halcyon-starter`:
+Build and export from the same directory.
 
 ```sh
 CMAKE=cmake cargo build --locked --target wasm32-unknown-unknown --target-dir target --lib
 mkdir -p target/web
-../halcyon/target/halcyon-tools/wasm-bindgen-0.2.127/bin/wasm-bindgen --target web --out-dir target/web --out-name halcyon_starter target/wasm32-unknown-unknown/debug/halcyon_starter.wasm
+./target/halcyon-tools/wasm-bindgen-0.2.127/bin/wasm-bindgen --target web --out-dir target/web --out-name halcyon_starter target/wasm32-unknown-unknown/debug/halcyon_starter.wasm
 cp index.html target/web/index.html
-python3 -m http.server 8795 --bind 127.0.0.1 --directory target/web
+python3 -m http.server 8796 --bind 127.0.0.1 --directory target/web
 ```
 
-Open [the local starter](http://127.0.0.1:8795/) in a WebGPU-capable browser on
-the same machine. The foreground server refuses an occupied port. Stop it
-with Ctrl+C. Rebuild, rerun bindgen, and reload the page after changing the
-Rust code. The canvas fills
-the browser viewport. Both entry points call the same synchronous `run()`,
-and `App::run` handles platform scheduling. Browser startup errors appear in
-the page and console.
+Open [the local starter](http://127.0.0.1:8796/) on the same machine. If port
+8796 is occupied, pick another unused port in the server command and use
+that port in the browser URL. Keep the server bound to `127.0.0.1` and stop
+it with Ctrl+C. After changing Rust code, rebuild, rerun bindgen, and reload.
+The canvas fills the browser viewport. Both entry points call the same
+synchronous `run()`, and `App::run` handles platform scheduling. Browser
+startup errors appear in the page and console.
+
+## Run a source-tree example
+
+From the Halcyon source root:
+
+```sh
+cargo run --locked -p halcyon-rs --example showcase
+cargo run --locked -p halcyon-rs --example checkbox
+```
+
+Each command opens its own application. Close the first before running the
+second.
+See the [Web Showcase](../../examples/web_showcase/README.md) and
+[Web Touch Input](../../examples/web_touch_input/README.md) for the same
+source-root workflow in a WebGPU-capable desktop browser.
+
+For the smallest native `App`, start with [`hello_world`](../../examples/hello_world.rs). It mounts a greeting, Button and live click counter through the ordinary Screen lifecycle:
+
+```sh
+cargo run --locked -p halcyon-rs --example hello_world
+```
+
+For a small data-backed view instead of the larger stress demonstrations:
+
+```sh
+cargo run --locked -p halcyon-rs --example listview_basic
+cargo run --locked -p halcyon-rs --example treeview_basic
+```
+
+The three examples compiled and linked under Halcyon `0.270.2-beta` on Apple Silicon. This does not establish GUI interaction or support on other platforms. The existing [advanced ListView](../../examples/listview.rs) and [TreeView](../../examples/treeview.rs) remain separate stress demonstrations.
+
+## Registry qualification (2026-11-29)
+
+The installation recipe and observations have authority `none` and
+implementation status `implemented` for the setup below. A fresh
+`cargo generate-lockfile` and `cargo metadata --locked --format-version 1`
+resolved crates.io dependencies in the standalone workspace. The application
+itself was the only local package. The lockfile recorded the source
+`registry+https://github.com/rust-lang/crates.io-index` for both archives.
+
+| Published package | Registry archive SHA-256 |
+| --- | --- |
+| [halcyon-rs 0.272.0-beta](https://crates.io/crates/halcyon-rs/0.272.0-beta) | `37269d84e18d59d013dfec24a8e5b1c1b9e1e48a4fee6ac21833e745a6f9f092` |
+| [halcyon-winit 0.30.14](https://crates.io/crates/halcyon-winit/0.30.14) | `0f9368eb6c93148bc07db1e19539348b5b3a85b7cbdb01420c69a0bf27328fcb` |
+
+Both archives record Git revision `85202ba1d138eca028c3ecdb363799c27cdceaeb`
+in `.cargo_vcs_info.json`. The native build selected registry `winit` 0.30.12
+and `wgpu-hal` 30.0.2. The WebAssembly build selected registry
+`halcyon-winit` 0.30.14.
+
+- On Apple M4 Max macOS 27.2 (26B123), Rust and Cargo 1.100.0 and Xcode 27.2
+  (27B52) built and ran the locked native executable. The 440 × 320 logical
+  client rendered at 2× backing scale. One window-local AppKit Button click
+  changed the visible count from 0 to 1 in a successor frame.
+- The locked `wasm32-unknown-unknown` build completed with CMake 4.5.0 and
+  Web export succeeded with `wasm-bindgen` 0.2.127. A Python 3.9.6 loopback
+  server served the exported files on port 8796.
+- A headless desktop WebGPU browser drew a 440 × 320 canvas
+  at DPR 1 using the Apple Metal WebGPU adapter on the same Mac. The TextField
+  displayed `hello λ` after trusted browser keyboard events. Mouse input
+  selected **Option 2** and one Button click displayed `Test tap count: 1`.
+  The browser logged a 404 for the optional favicon. The starter's error panel
+  stayed hidden and the WebGPU device reported no errors.
+
+Input was driven by the test, with native coverage limited to the Button
+and browser coverage limited to these desktop interactions. Physical input,
+Linux and Windows runtime, mobile, other browsers, and shared-memory
+WebAssembly were outside this qualification.
 
 ## Source and authority
 
-The source links below refer to Halcyon 0.268.2-beta at the revision in this
-guide’s metadata. The [documentation index](index.md) records the scope and
-provenance of other guides.
+The table documents the original Halcyon 0.268.2-beta walkthrough at the
+historical revision in this guide's metadata. The
+[documentation index](index.md) records each guide's verification scope.
 
 | Behavior | Authority | Implementation at the verified revision |
 | --- | --- | --- |
@@ -367,8 +404,9 @@ provenance of other guides.
 
 ## What was verified
 
-The following original observations retain the guide's historical
-0.268.2-beta verification pin.
+The historical source-based observations retain the original
+0.268.2-beta verification pin and the two separately dated source
+qualifications below.
 
 - **Build:** Cargo resolved the starter as a separate workspace with the
   corrected `winit` 0.30.12 and `wgpu-hal` 30.0.2 paths and one wgpu/Naga
@@ -376,7 +414,7 @@ The following original observations retain the guide's historical
 - **Native runtime:** On Apple Silicon macOS, the starter showed its first
   window and a successor frame. One AppKit-routed Button click displayed
   `Test tap count: 1`.
-- **Browser runtime:** A headless Chromium-based browser at DPR 1 displayed
+- **Browser runtime:** A headless desktop WebGPU browser at DPR 1 displayed
   the initial Web Showcase and Touch Input screens. The starter displayed
   `hello λ` after a trusted browser text event, **Option 2** after mouse
   selection in the Halcyon popup, and `Test tap count: 1` after one click.

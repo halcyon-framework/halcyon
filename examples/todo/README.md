@@ -1,0 +1,51 @@
+# TODO
+
+TODO is a complete in-memory reference application: a project tree, a provider-sorted task list, contextual task drafts, and ordinary command menus and modals. It starts in Light at 1080 × 660 logical pixels. The Dark switch preserves the current data and draft. It uses the current Halcyon checkout; it is separate from the minimal [registry-first starter](../../docs/guide/getting-started.md).
+
+From the repository root, run the native application:
+
+```sh
+cargo run --locked --example todo
+```
+
+The normal Rust toolchain and platform build prerequisites are required. No browser tools are needed for native use. The application model and provider tests run with:
+
+```sh
+cargo test --locked --example todo
+```
+
+For the same application in a desktop WebGPU browser, follow the [Web build and serving instructions](../web_todo/README.md). Both entries compile the source in this directory; there is no second Web UI.
+
+## Source ownership
+
+```text
+todo/
+├── main.rs
+├── app.rs
+├── model/
+│   ├── mod.rs
+│   └── fixtures.rs
+├── screens/
+│   ├── mod.rs
+│   ├── home.rs
+│   └── overlays.rs
+└── views/
+    ├── mod.rs
+    ├── projects.rs
+    ├── tasks.rs
+    └── inspector.rs
+```
+
+`app.rs` creates the standalone App and theme. `TodoScreen` mounts and updates the retained UI. The model owns stable TaskId/ProjectId identities, civil dates, filters, drafts and commands. The task adapter is the sole confirmed row-order authority. The custom cell painter consumes prepared presentation facts; real Checkbox, Choice and DateTimePicker controls own cell input. Completed table dates show a read-only Completed caption. The form retains the actual date and disables its date picker while the displayed task or draft is completed; reopening restores date editing. The ordinary task form edits a per-task draft; Apply publishes valid changes, Cancel restores committed values. Data is discarded on exit.
+
+## Mounting under an existing App
+
+Import `main.rs` as a Rust module, following the same source-sharing convention as Showcase. Construct `todo::TodoScreen::new()` as an ordinary Screen. Importing the module does not start an App; call `todo::run()` only for the standalone entry. `todo::todo_theme(false)` constructs the example's initial theme.
+
+A parent Screen can mount its own header and a bounded content frame, then call the child's `Screen::build` with a scoped `ScreenFrameContext` using that frame as `parent_node` and the same `app` and `tree` references. Delegate the child's ordinary Screen lifecycle, input, pending-action settlement, update and rebuild flag through the parent. The current App remains the only route/modal/input owner; do not create another App, window, renderer or canvas. The example's New task and Delete flows use that App's ordinary modal stack. A parent that removes this screen must deliver its normal leave/unmount lifecycle.
+
+See the [application structure guide](../../docs/guide/application-structure.md) for the model/provider and draft boundaries. This example demonstrates one screen and local data; it does not demonstrate persistence, accounts, asynchronous services or multi-page navigation.
+
+## Qualification boundary
+
+The current source is a local reference candidate, pending maintainer visual acceptance. Historical registry-template and earlier Task Planner receipts are scoped separately in the structure guide. They do not qualify this source as a published registry starter. Physical input, mobile and other unobserved platforms are not implied by native compilation or desktop WebGPU observations.

@@ -1,0 +1,383 @@
+---
+doc-id: halcyon-guide-application-structure
+class: first-class
+authority: explanatory-non-binding
+halcyon-revision: 85202ba1d138eca028c3ecdb363799c27cdceaeb
+verified-at: 2026-11-29
+governing-specs:
+  - SPEC-HAL-002
+  - SPEC-HAL-018
+  - SPEC-HAL-260A
+  - SPEC-HAL-309
+  - SPEC-HAL-353
+  - SPEC-HAL-354
+---
+
+# Application structure
+
+TODO is the canonical single-screen reference application in
+[`examples/todo/`](../../examples/todo/README.md). It combines a project tree,
+a provider-sorted task list, contextual task drafts, command menus and ordinary
+App modals. Native `todo` and browser `web_todo` compile the same application
+source. Use [Getting started](getting-started.md) for the minimal independent
+crates.io application.
+
+Starter Kits are deferred. Existing template files and registry pins are
+preserved as earlier work; they are not the current distribution result.
+The registry revision in this guide's metadata belongs to the historical
+qualification sections below. The canonical TODO example uses the current
+framework checkout, including its cell, menu, readout and popup implementation;
+those additions are not attributed to the immutable 0.272.0-beta registry archive.
+
+## Canonical application tree
+
+```text
+examples/
+├── todo/
+│   ├── main.rs
+│   ├── app.rs
+│   ├── model/
+│   │   ├── mod.rs
+│   │   └── fixtures.rs
+│   ├── screens/
+│   │   ├── mod.rs
+│   │   ├── home.rs
+│   │   └── overlays.rs
+│   └── views/
+│       ├── mod.rs
+│       ├── projects.rs
+│       ├── tasks.rs
+│       └── inspector.rs
+├── web_todo.rs
+└── web_todo/
+    └── index.html
+```
+
+The [native README](../../examples/todo/README.md) owns native run/test commands.
+The [Web README](../../examples/web_todo/README.md) owns target installation,
+matching export tools and loopback serving commands. Native-only development
+does not need browser tools. There is one application implementation and one
+App/WidgetTree in either standalone entry.
+
+## Entry points and module ownership
+
+| File or module | Responsibility |
+| --- | --- |
+| `todo/main.rs` | Native entry and public `TodoScreen`, `run` and `todo_theme` exports for source sharing. Importing the module does not start an App. |
+| `todo/app.rs` | Standalone App and Light-default Regular-density theme, initially 1080 × 660 logical pixels. |
+| `web_todo.rs` and `web_todo/index.html` | WebGPU startup, export loading and startup-error reporting for the same application. |
+| `todo/model/` | Pure tasks, stable identities, civil dates, project membership, filters, drafts and task commands. |
+| `todo/views/` | TreeView/ListView adapters and ordinary task-form composition. |
+| `todo/screens/` | Retained node ownership and lawful settlement of routed intents, menus and modals. |
+
+These are recommended module boundaries with authority `none`, not a required
+consumer architecture. Ordinary Rust modules suffice for this application.
+Introduce a separate crate only when a real independent dependency, testing or
+reuse boundary warrants it. Applications need not reproduce framework internals.
+
+## Parent mounting
+
+`todo::TodoScreen::new()` is an ordinary public Screen. A parent Screen can
+mount its header and an allocated content frame, then delegate the child's
+`Screen::build` with a scoped `ScreenFrameContext` whose `parent_node` is that
+frame and whose `app` and `tree` are the existing references. Forward normal
+Screen lifecycle, input, pending-action settlement, update and rebuild flags.
+The parent keeps the same App, retained tree, renderer and input owner; child
+modal requests enter that App's ordinary modal stack. Removing the child uses
+the normal leave/unmount lifecycle. See the [concrete source seam](../../examples/todo/README.md#mounting-under-an-existing-app).
+
+## Model, provider and draft flow
+
+The 24 fixtures have stable TaskId and ProjectId values, and civil due dates
+relative to the local date at launch. NodeId identifies mounted widgets,
+separately from domain identity. TreeView focus testimony selects project scope;
+ListView focus/activation identifies the exact task to edit. The initial screen
+has no fabricated row selection or reserved empty form.
+
+Project, status, date and case-insensitive search predicates combine immediately.
+The task adapter confirms semantic sort requests from real headers and the Sort
+command menu, and publishes the current order and revision. Typed dates,
+priorities and completion values determine order; displayed captions do not.
+[HAL-353](../specs/SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md)
+
+The task list uses the EventLog composition principle, an ordinary ListView
+with an application CellPainter, rather than the EventLog model. An immutable
+presentation snapshot is derived with the provider's cells and order. Paint
+consumes realized content and prepared completion/urgency facts, without domain
+or data-source queries. Existing TextEngine lowering renders each resolved
+string. Completed tasks remain readable and subdued; restrained row tones
+express existing civil-date urgency. Real Checkbox, Choice and typed
+DateTimePicker residents own cell interaction. Completed due dates show a
+read-only Completed caption. Cell commits change only their corresponding
+committed field and synchronize that field of a pending draft.
+
+The contextual form uses TextField, ComboBox, Checkbox, ColorPickerField,
+DateTimePicker, SpinBox, TagInput and TextArea. It edits a draft keyed by TaskId.
+Its date picker retains the actual date while disabled for a completed displayed
+task or draft. Reopening restores date editing through the existing deferred
+widget-availability operation. Other fields remain editable.
+Apply validates and publishes the full draft; Cancel restores committed values.
+Apply/Cancel exist only for pending edits. Selection/filter changes and ordinary
+row Escape retain unapplied drafts while releasing the form allocation. The
+original ListView and scroll owners remain mounted. Counts and progress always
+describe committed tasks. Data is discarded on exit; there is no persistence.
+
+The task ListView supports the existing multi-row selection policy. The
+selection count comes from the ListView reducer, while the contextual form and
+task commands retain the single focused TaskId. Cell editors act independently
+of row selection; the application does not maintain a second selection set.
+
+Mounted ComboBox values synchronize through the public post-route
+`ScreenContext::with_composite_editors` operation. Widget callbacks enqueue
+application intents; they do not mutate sibling widgets. Screen settlement
+projects values through ordinary setters and narrow invalidation: paint for
+visual facts, layout for measured content/order, structure only for necessary
+mount changes. There are no event-driven forced frames or a second UI loop.
+[Runtime and frame lifecycle](runtime-and-frame-lifecycle.md)
+
+## Extending this structure
+
+Put reusable composition beside its screen or view owner. Construct themes at
+the App boundary, and keep resources with the application that packages them.
+[Theming and density](theming-and-density.md)
+
+Services that fetch or compute data remain separate from widget ownership.
+Asynchronous producers publish synchronized data ingress for an authorized
+update; they do not mutate widgets, start animations or demand frames directly.
+[Data and update patterns](data-and-update-patterns.md)
+
+Multiple destinations use explicit requests through the existing App navigation
+owner. TODO demonstrates one screen, filtering and transient overlays; it does
+not implement a navigation or asynchronous-services tutorial.
+[HAL-232](../specs/SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md)
+
+## Authority and qualification scope
+
+[HAL-003](../specs/SPEC-HAL-003-Project-Structure.md) is Implemented and governs
+the framework repository layout, not a mandatory application folder scheme.
+The example preserves the Foundational
+[HAL-002](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
+tree/phase rules and Binding
+[HAL-354](../specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md)
+update ownership. [HAL-018](../specs/SPEC-HAL-018-App-Framework.md) retains its
+Draft status with separately binding scoped additions. This guide is
+explanatory under [HAL-309](../specs/SPEC-HAL-309-Documentation-System.md).
+
+## Canonical TODO checkpoint (2026-11-29)
+
+The local example passed 22 model/provider tests. Two focused App regressions
+cover repeated inspector open/Cancel without further input and deferred date
+availability, including stale release, preserved values/mount and fresh re-enable
+under both admitted keyboard policies. These are current-source observations,
+separate from the immutable registry qualifications below.
+
+Later routed tests observed multi-row selection, exact count, focused-task
+commands, draft preservation and the opaque modal in Light/Dark Metal frames.
+The resident-row scroll correction was verified with native Metal captures,
+Safari, and a standalone native window with 24 and 72 tasks. Keyboard and wheel
+scrolling, stationary hover and returning to the initial rows preserved the
+Due, Priority and Checkbox correspondence. These are scoped observations, not
+new physical-input or maintainer visual acceptance.
+
+A ready native Light window was observed at 1080 × 660 logical pixels and 2×
+backing scale. Three successive enabled inspector open/Cancel cycles, a table
+date interaction followed by inspector reopening, popup-first Escape, row
+dismissal/reopening and retained pending draft were observed. A completed task's
+form retained its actual disabled date. The final native checkpoint also
+observed row reopening, completion 10 → 9, progress 42% → 38%, and fresh date
+editing without changing the date. Earlier synthesized native actions did not
+all visibly settle, and exact whitespace input was not delivered; full native
+interaction acceptance remains open.
+
+At DPR2, the desktop WebGPU entry populated its resident Choice/Date controls
+autonomously after a genuine cold reload. Actual task selection, completed-date
+refusal, row completion/reopening, corresponding counts/progress, re-enabled
+inspector popup, date Apply to the application draft and application Cancel were
+observed through the normal production update path. Light and Dark frames were
+observed. The startup error panel stayed hidden; the optional favicon returned
+HTTP 404.
+
+The current browser observation delivered an off-menu pointer move between a
+menu leaf's Down and Up. That gesture must cancel under the existing first-exit
+contract; an ordinary uncancelled browser leaf click remains unqualified. Native
+and browser observations use synthesized input, not physical input. The earlier
+two Checkbox test failures retain their separately recorded, unknown-baseline
+status. None of these observations establishes maintainer visual acceptance,
+mobile coverage or a published release.
+
+The following dated observations are historical checkpoints of earlier
+registry-template and local-source candidates. They retain their exact source,
+platform and unresolved-boundary scope; they do not establish current TODO
+visual acceptance or a new registry release.
+
+## Earlier Choice-cell candidate (2026-11-29)
+
+Both independently copied registry roots passed fifteen library tests and
+locked native and WebAssembly builds. The source trees remain identical.
+The new focused cases cover validated Priority commits, same-field draft
+reconciliation, unrelated draft preservation and clearing/reopening the
+application's current object without losing its pending draft.
+
+A separate local-source copy displayed a ready 1080 × 660 Light native
+window at 2× backing scale and Light/Dark desktop WebGPU frames at DPR1.
+Synthesized browser input committed and cancelled real Priority choices,
+retained pending Notes, exercised header settings hover/open/close, and
+repeated 24 → 0 → 24 search and Work/Open/Today completion → 0 without
+surviving cell editors. The complete DateTimePicker popup, including its
+Cancel/Apply footer, remained visible outside the 300px task pane; routed
+date selection, cancellation and application to the draft were observed.
+The startup error panel stayed hidden and no WebGPU errors were reported;
+the optional favicon request returned HTTP 404.
+
+These runtime observations depend on unpublished local framework corrections
+and do not qualify the immutable registry release. The corrected local App
+uses HAL-328 §21's residual semantic operation after structural Escape declines.
+Actual row Escape closed the task pane, and clicking the same row restored
+its pending Notes draft. Editor/popup Capture retained first precedence.
+Five focused App/session regressions cover the single callback, unchanged
+widget focus, structural precedence, no-state fallthrough and stale/foreign
+focus exclusion; this is not an application-global key handler.
+Browser DPR2 qualification remains open after an observed canvas/backing-scale
+mismatch. The natural-size popup fallback still cannot promise full visibility
+when neither side fits. Full native interaction, the previously reported
+Checkbox test failures, modal layering and maintainer visual acceptance remain
+separate open boundaries. Per-option Choice icons and DateTimePicker cell
+hosting are not delivered by this template.
+
+## Local typed date-cell candidate (2026-11-29)
+
+This successor is isolated from the copyable registry-pinned template sources.
+It requires the unpublished HAL-391 §14 framework implementation; the registry
+release does not contain `CellValue::DateTime`. Release and template admission
+are separate from this local qualification.
+
+Both local application structures have identical source and passed seventeen
+model/provider tests and native/WASM builds. Due cells mount the real
+DateTimePicker, using typed values and prepared urgency captions/colors.
+Explicit cell Apply updates only the committed due date and the same field of
+an existing draft. Cancel leaves committed data unchanged. The compact Bool
+column uses the Regular theme's 16-unit intrinsic mark width and a real Checkbox
+allocated to the complete 16 × 24 cell. The redundant in-content title is absent.
+
+A ready native Light window was observed at 1080 × 660 logical units. In the
+desktop WebGPU browser, synthesized routed input exercised date Cancel/Apply,
+provider reordering and updated counts, preservation of a pending Name draft,
+row Escape/reopen, Light/Dark popup rendering, Checkbox drag-out cancellation,
+and completion of a one-row filtered result to zero. Empty/restored results
+showed no obsolete editors. The five mounted DateTime owner tests cover all
+five typed modes, validation, immutable mode refusal, equal-value sync,
+prepared display, current identity, policy, retirement and offscreen custody.
+
+The browser observed no boot or GPU errors; its optional favicon request was
+404. An initial Checkbox witness hit the adjacent splitter and was not counted
+as a successful completion test. The corrected witness used the cell interior
+above the natural mark. The earlier DPR2 failure, full native interaction,
+modal layering, previously reported Checkbox test failures and maintainer visual
+acceptance remain outside this qualification. No release or wider platform
+conformance is claimed.
+
+## Earlier ordinary-form candidate (2026-11-29)
+
+Both independently copied roots passed twelve library tests, locked native and
+WebAssembly builds, and matching 0.2.127 Web export. Each resolved one local
+application and 350 registry packages. Their generated lockfile checksum is
+`02b6727e95c01b12030903fd51bce841d4c93066187c19e501c957ec6f2c01f2`;
+the registry archive identities remain those recorded below.
+The model, adapters and entry-point source are identical between templates.
+
+A separate qualification copy, with only its framework dependency changed
+to the canonical local source, displayed a fresh 1080 × 660 Light native
+window at 2× backing scale. Its desktop WebGPU canvas rendered Light, Dark,
+selected forms, pending drafts, empty results and a 960 × 600 layout.
+Synthesized browser input exercised Name, Project, Priority, Color,
+completion, estimate, tags and notes; Apply/Cancel, task association,
+confirmed header/menu sorting, combined filters and search were observed.
+The startup error panel stayed hidden, and no WebGPU errors were reported.
+The optional favicon request returned HTTP 404.
+
+That runtime copy includes the separately pending Bool-editor retirement
+correction. Search changed 24 rows to zero and back; Work/Open/Today completion
+changed one row to zero, without surviving completion editors. These results
+do not qualify a corrected registry release. The specialized list renders
+urgency icons and subdued completed rows; its provider tests
+cover snapshot identity, confirmed revisions, appearance invalidation and
+the existing registered icons. Native interaction, the modal layering
+limitation and maintainer visual acceptance remain open. No physical-input
+or wider platform qualification is claimed.
+
+## Earlier Task Planner verification (2026-11-29)
+
+The following receipts describe the preceding PropertyEditor-based candidate.
+They do not qualify the current ordinary form or its visual acceptance.
+
+The two independent copies each resolved one local package and 350 crates
+from crates.io. Both generated the same lockfile with SHA-256
+`02b6727e95c01b12030903fd51bce841d4c93066187c19e501c957ec6f2c01f2`.
+The Halcyon and WASM Winit archives matched the checksums recorded in the
+[registry qualification](getting-started.md#registry-qualification-2026-11-29).
+Both locked native builds, WebAssembly builds and Web exports succeeded.
+Eight model and provider tests passed in each copy. The provider test for
+an empty query result checks the order revision and the withdrawn edit
+capability, then verifies the restored order and a nonempty subset.
+
+The build host was an Apple Silicon Mac with macOS 27.2 and Rust and Cargo
+1.100.1. A fresh native 1080 × 660 window at 2× backing scale displayed
+the compact toolbar and the populated initial task in Light. An earlier
+single-crate run displayed both themes, and an earlier workspace run
+displayed a selected row, its completion and the Work filter in successor
+frames. A native dark capture of the current layout remains unverified.
+The desktop WebGPU runs presented 1080 × 660 canvases at DPR 1 on an Apple
+Metal adapter. Synthesized browser input exercised immediate combined
+filters, header and menu sorting, theme changes, and both splitters. The
+task list took over the inspector space when a search cleared selection.
+Reactivating the same task restored its draft. Apply and Cancel both
+removed the draft actions. At 960 × 600 the action group wrapped, and the
+inspector remained available. Earlier runs exercised task creation and
+deletion and row completion. Web export used the matching `wasm-bindgen`
+0.2.127 CLI. The startup error panel stayed hidden, and the browser
+reported no WebGPU errors. The optional favicon request returned HTTP 404.
+
+Full interaction and visual acceptance remains open. In Halcyon 0.272.0-beta,
+the ListView can retain interactive completion checkboxes from the previous
+result after the provider reaches zero rows. In the observed empty result,
+clicking a retained checkbox left the committed tasks unchanged. The New
+task form receives input, and its panel can show underlying list text.
+Coverage is limited to the observed browser interactions and
+native window receipts. Successful browser color editing, the full native
+interaction sequence, physical input, Linux, Windows, mobile, other browsers
+and shared-memory WASM remain outside this qualification.
+
+## Historical counter template verification (2026-11-29)
+
+The previous counter templates were built from fresh standalone copies with their own
+generated lockfiles. Cargo metadata confirmed that the single-crate copy
+had one local package. The workspace copy had two, with one app-to-domain
+dependency and a dependency-free domain. All external packages resolved
+from crates.io. Both builds used `halcyon-rs` 0.272.0-beta at the packaged
+revision in this guide's metadata, registry `winit` 0.30.12 on native and
+`halcyon-winit` 0.30.14 on WASM. The release archive checksums matched the
+[registry qualification](getting-started.md#registry-qualification-2026-11-29).
+
+| Independent build | Model test | Native and WASM builds | Fresh lockfile SHA-256 |
+| --- | --- | --- | --- |
+| Single crate | 1 passed | Linked native binary and Web export | `8bc290c3b19f7b373363a206bf6a4343c5316b3665101a5520c30c621adda3e6` |
+| Cargo workspace | 1 passed | Linked native binary and Web export | `7a76ea5fa76857f534ebb1e66854dbc2d57bc3600b470591e309a6d30f7b8112` |
+
+The build host was an Apple M4 Max Mac with macOS 27.2 (26B123),
+Rust and Cargo 1.100.0, and Xcode 27.2 (27B52). The native runs displayed
+the 440 × 320 logical window at 2× backing scale. Each showed count 0
+and a successor frame with count 1 after one window-local AppKit click.
+
+Both locked WASM builds used CMake 4.5.0 and a verified local copy of
+`wasm-bindgen` 0.2.127 for Web export. Python 3.9.6 served each app on
+its own loopback port. In a headless desktop WebGPU browser, the Apple Metal
+WebGPU adapter rendered both 440 × 320 canvases at DPR 1. Each showed the
+first ready screen, `hello λ`
+after a trusted keyboard sequence, **Option 2** after mouse selection,
+and count 1 after one Button click. The error panels stayed hidden and
+neither device reported WebGPU errors. Both browsers requested a favicon
+and received HTTP 404.
+
+This verifies the tested desktop paths with synthesized input. Native
+text and choice interaction, physical input, Linux and Windows runtime,
+mobile, other browsers and shared-memory WASM are outside this coverage.

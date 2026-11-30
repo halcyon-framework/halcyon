@@ -1,0 +1,523 @@
+use super::super::model::{Planner, ProjectId, SortField, Task, TaskId};
+use super::super::views::{mounted_mut, set_label};
+use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::event::FusedInputEvent;
+use halcyon::core::icon::IconId;
+use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
+use halcyon::core::widget::Widget;
+use halcyon::core::widget_tree::NodeId;
+use halcyon::model::dialog::DialogHandle;
+use halcyon::model::dropdown_menu::{DropdownMenuHandle, SelectionSink, dropdown_menu_handle};
+use halcyon::model::menu_item::{MenuItem, MenuItemId};
+use halcyon::model::selection_resolver::{CommittedValue, OptionId};
+use halcyon::prelude::{Button, Flex, Label, TextField};
+use halcyon::widgets::combo_box::ComboBox;
+use halcyon::widgets::dialog::{Dialog, DialogButton, DialogConfig};
+use halcyon::widgets::dropdown_menu::DropdownMenu;
+use halcyon::widgets::fixed_spacer::FixedSpacer;
+use halcyon::widgets::panel::Panel;
+use halcyon::widgets::tabular_view::intents::SortDirection;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+#[derive(Clone, Copy)]
+pub(super) enum MenuCommand {
+    Duplicate(TaskId),
+    SetCompleted(TaskId, bool),
+    Delete(TaskId),
+    Sort(SortField, SortDirection),
+}
+
+pub(super) struct PlannerMenu {
+    commands: Vec<(MenuItemId, MenuCommand)>,
+    handle: DropdownMenuHandle,
+    selection: SelectionSink,
+    prepared: Option<MenuFacts>,
+}
+
+#[derive(PartialEq, Eq)]
+enum MenuFacts {
+    Task(Option<(TaskId, bool, Option<String>)>),
+    Sort(SortField, SortDirection),
+}
+
+impl PlannerMenu {
+    pub(super) fn new() -> Self {
+        let (handle, selection) = dropdown_menu_handle();
+        Self {
+            commands: Vec::new(),
+            handle,
+            selection,
+            prepared: None,
+        }
+    }
+
+    pub(super) fn trigger(&self, caption: &str, disabled: bool) -> DropdownMenu {
+        let mut trigger = DropdownMenu::new(Rc::clone(&self.handle), caption).with_sdf_trigger();
+        trigger.set_disabled(disabled);
+        trigger
+    }
+
+    pub(super) fn prepare_task(
+        &mut self,
+        task: Option<&Task>,
+        multiple: bool,
+    ) -> Option<Vec<MenuItem>> {
+        if task.is_none() {
+            self.handle.borrow_mut().dismiss();
+        }
+        let facts = MenuFacts::Task(task.map(|task| {
+            (task.id, task.completed, multiple.then(|| task.title.clone()))
+        }));
+        if self.handle.borrow().is_open() || self.prepared.as_ref() == Some(&facts) {
+            return None;
+        }
+        self.prepared = Some(facts);
+        let Some(task) = task else {
+            self.commands.clear();
+            return Some(Vec::new());
+        };
+        let completion = if task.completed {
+            "Reopen"
+        } else {
+            "Mark completed"
+        };
+        let label = |verb: &str| {
+            if multiple {
+                format!("{verb} “{}”", task.title)
+            } else {
+                verb.into()
+            }
+        };
+        let commands = [
+            (100, label("Duplicate"), MenuCommand::Duplicate(task.id)),
+            (
+                101,
+                label(completion),
+                MenuCommand::SetCompleted(task.id, !task.completed),
+            ),
+            (102, label("Delete"), MenuCommand::Delete(task.id)),
+        ];
+        Some(self.prepare(&[&commands]))
+    }
+
+    pub(super) fn prepare_sort(
+        &mut self,
+        field: SortField,
+        direction: SortDirection,
+    ) -> Option<Vec<MenuItem>> {
+        let facts = MenuFacts::Sort(field, direction);
+        if self.handle.borrow().is_open() || self.prepared.as_ref() == Some(&facts) {
+            return None;
+        }
+        self.prepared = Some(facts);
+        let fields = SortField::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(index, choice)| {
+                (
+                    200 + index as MenuItemId,
+                    choice.name().into(),
+                    MenuCommand::Sort(choice, direction),
+                )
+            })
+            .collect::<Vec<_>>();
+        let directions = [
+            ("Ascending", SortDirection::Ascending),
+            ("Descending", SortDirection::Descending),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, choice))| {
+            (
+                210 + index as MenuItemId,
+                label.into(),
+                MenuCommand::Sort(field, choice),
+            )
+        })
+        .collect::<Vec<_>>();
+        let mut items = self.prepare(&[&fields, &directions]);
+        for item in &mut items {
+            if let MenuItem::ActionRow { id, icon, .. } = item {
+                let current = fields.iter().any(|(key, _, command)| {
+                    *key == *id
+                        && matches!(command, MenuCommand::Sort(choice, _) if *choice == field)
+                }) || directions.iter().any(|(key, _, command)| {
+                    *key == *id
+                        && matches!(command, MenuCommand::Sort(_, choice) if *choice == direction)
+                });
+                *icon = current.then_some(IconId::CHECK);
+            }
+        }
+        let split = fields.len();
+        let directions = items.split_off(split + 1);
+        items.truncate(split);
+        Some(vec![
+            MenuItem::ActionRow {
+                id: 220,
+                label: "Sort by".into(),
+                icon: None,
+                shortcut: None,
+                disabled: false,
+                submenu: Some(items),
+            },
+            MenuItem::ActionRow {
+                id: 221,
+                label: "Direction".into(),
+                icon: None,
+                shortcut: None,
+                disabled: false,
+                submenu: Some(directions),
+            },
+        ])
+    }
+
+    fn prepare(&mut self, groups: &[&[(MenuItemId, String, MenuCommand)]]) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        self.commands.clear();
+        for group in groups {
+            if !items.is_empty() {
+                items.push(MenuItem::Separator);
+            }
+            for (id, label, command) in *group {
+                items.push(MenuItem::ActionRow {
+                    id: *id,
+                    label: label.clone(),
+                    icon: None,
+                    shortcut: None,
+                    disabled: false,
+                    submenu: None,
+                });
+                self.commands.push((*id, *command));
+            }
+        }
+        items
+    }
+
+    pub(super) fn result(&self) -> Option<MenuCommand> {
+        let selected = self.selection.take()?;
+        self.commands
+            .iter()
+            .find_map(|(id, command)| (*id == selected).then_some(*command))
+    }
+
+    pub(super) fn dismiss(&mut self) {
+        self.handle.borrow_mut().dismiss();
+        self.selection.take();
+        self.commands.clear();
+        self.prepared = None;
+    }
+}
+
+pub(super) fn confirm_delete(cx: &mut ScreenContext<'_>, title: &str) -> DialogHandle {
+    let handle = DialogHandle::new();
+    cx.nav_open_modal(Box::new(Dialog::new(
+        DialogConfig {
+            title: "Delete task?".into(),
+            body: format!("Delete “{title}” from this planner?"),
+            buttons: vec![
+                DialogButton {
+                    label: "Cancel".into(),
+                    key: "cancel".into(),
+                    is_default: true,
+                    is_cancel: true,
+                },
+                DialogButton {
+                    label: "Delete".into(),
+                    key: "delete".into(),
+                    is_default: false,
+                    is_cancel: false,
+                },
+            ],
+            dismiss_on_escape: true,
+            dismiss_on_outside_click: true,
+        },
+        handle.clone(),
+    )));
+    handle
+}
+
+#[derive(Clone, Copy)]
+enum FormAction {
+    Create,
+    Cancel,
+}
+
+struct FormNodes {
+    name: NodeId,
+    project: NodeId,
+    error: NodeId,
+}
+
+pub(super) struct NewTask {
+    placeholder: Label,
+    rebuild: bool,
+    model: Rc<RefCell<Planner>>,
+    project: ProjectId,
+    form: Option<FormNodes>,
+    action: Rc<Cell<Option<FormAction>>>,
+    on_created: Box<dyn Fn(bool)>,
+}
+
+impl NewTask {
+    pub(super) fn new(model: Rc<RefCell<Planner>>, on_created: impl Fn(bool) + 'static) -> Self {
+        let project = model.borrow().filters().project.default_project();
+        Self {
+            placeholder: Label::new(""),
+            rebuild: true,
+            model,
+            project,
+            form: None,
+            action: Rc::new(Cell::new(None)),
+            on_created: Box::new(on_created),
+        }
+    }
+}
+
+impl Screen for NewTask {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        let root = cx.mount_child(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))));
+        let above = cx
+            .tree
+            .add_child(root, Box::new(FixedSpacer::vertical(0.0)), None, 0);
+        cx.tree.set_flex(above, FlexParams::flexible(1.0));
+        let row = cx.tree.add_child(root, Box::new(Flex::row()), None, 0);
+        let below = cx
+            .tree
+            .add_child(root, Box::new(FixedSpacer::vertical(0.0)), None, 0);
+        cx.tree.set_flex(below, FlexParams::flexible(1.0));
+        let leading = cx
+            .tree
+            .add_child(row, Box::new(FixedSpacer::horizontal(0.0)), None, 0);
+        cx.tree.set_flex(leading, FlexParams::flexible(1.0));
+        let panel = cx.tree.add_child(row, Box::new(Label::new("")), None, 0);
+        cx.tree.set_flex(panel, FlexParams::new(0.0, 1.0, 360.0));
+        let trailing = cx
+            .tree
+            .add_child(row, Box::new(FixedSpacer::horizontal(0.0)), None, 0);
+        cx.tree.set_flex(trailing, FlexParams::flexible(1.0));
+        let form = cx.tree.add_child(
+            panel,
+            Box::new(
+                Flex::column()
+                    .with_align_items(Alignment::Stretch)
+                    .with_spacing(12.0),
+            ),
+            None,
+            0,
+        );
+        let theme = &cx.app.theme;
+        cx.tree.replace_widget_only(
+            panel,
+            Box::new(
+                Panel::new(form)
+                    .with_padding(16.0)
+                    .with_background(theme.colors.surfaces.level3)
+                    .with_border(theme.colors.borders.strong, theme.borders.b1),
+            ),
+        );
+        cx.tree.add_child(
+            form,
+            Box::new(Label::new("New task").with_size(18.0)),
+            None,
+            0,
+        );
+        let fields = cx.tree.add_child(
+            form,
+            Box::new(Flex::column().with_align_items(Alignment::Stretch).with_spacing(8.0)),
+            None,
+            0,
+        );
+        let name_field = cx.tree.add_child(
+            fields,
+            Box::new(Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0)),
+            None,
+            0,
+        );
+        cx.tree
+            .add_child(name_field, Box::new(Label::new("Task name")), None, 0);
+        let name = cx.tree.add_child(
+            name_field,
+            Box::new(TextField::new().with_placeholder("Enter a task name")),
+            None,
+            0,
+        );
+        let project_field = cx.tree.add_child(
+            fields,
+            Box::new(Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0)),
+            None,
+            0,
+        );
+        cx.tree
+            .add_child(project_field, Box::new(Label::new("Project")), None, 0);
+        let mut choice = ComboBox::simple(ProjectId::ALL.map(|id| id.name().into()).to_vec());
+        choice.set_text_input_enabled(false);
+        choice
+            .set_display_selection(
+                Some(OptionId::from_raw(self.project as u64)),
+                self.project.name().into(),
+            )
+            .expect("initial project is a leaf option");
+        let project = cx.tree.add_child(project_field, Box::new(choice), None, 0);
+        let error = cx.tree.add_child(
+            fields,
+            Box::new(Label::new("").with_size(12.0).with_color(theme.colors.semantic.error)),
+            None,
+            0,
+        );
+        cx.tree.set_flex(error, FlexParams::fixed(18.0));
+        let buttons = cx.tree.add_child(
+            form,
+            Box::new(
+                Flex::row()
+                    .with_align_items(Alignment::Center)
+                    .with_spacing(8.0),
+            ),
+            None,
+            0,
+        );
+        let leading = cx
+            .tree
+            .add_child(buttons, Box::new(FixedSpacer::horizontal(0.0)), None, 0);
+        cx.tree.set_flex(leading, FlexParams::flexible(1.0));
+        for (title, action) in [
+            ("Cancel", FormAction::Cancel),
+            ("Create", FormAction::Create),
+        ] {
+            let pending = Rc::clone(&self.action);
+            let button = Button::with_text(title).on_click(move || pending.set(Some(action)));
+            cx.tree.add_child(buttons, Box::new(button), None, 0);
+        }
+        self.form = Some(FormNodes {
+            name,
+            project,
+            error,
+        });
+        &mut self.placeholder
+    }
+
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        false
+    }
+
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let (Some(form), Some(tree)) = (&self.form, cx.tree.as_deref_mut()) else {
+            return;
+        };
+        if let Some(CommittedValue::ExistingOption(id)) =
+            mounted_mut::<ComboBox>(tree, form.project).take_committed()
+            && let Some(project) = ProjectId::ALL.get(id.raw() as usize)
+        {
+            self.project = *project;
+        }
+        match self.action.take() {
+            Some(FormAction::Create) => {
+                let title = mounted_mut::<TextField>(tree, form.name).text().to_owned();
+                let mut model = self.model.borrow_mut();
+                match model.create(title, self.project) {
+                    Ok(id) => {
+                        (self.on_created)(model.contains_visible(id));
+                        drop(model);
+                        cx.nav_close_modal();
+                    }
+                    Err(error) => set_label(tree, form.error, error.into()),
+                }
+            }
+            Some(FormAction::Cancel) => cx.nav_close_modal(),
+            None => {}
+        }
+    }
+
+    fn mark_rebuild(&mut self) {
+        self.rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.rebuild)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::core::math::RectF;
+
+    #[test]
+    fn dropdown_task_commands_capture_identity_and_emit_once() {
+        let planner = Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap());
+        let mut menu = PlannerMenu::new();
+        let task = planner.task(TaskId(11)).unwrap();
+        let items = menu.prepare_task(Some(task), true).unwrap();
+        assert!(items.iter().all(|item| matches!(item,
+            MenuItem::ActionRow { label, .. } if label.contains(&task.title)
+        )));
+        menu.handle
+            .borrow_mut()
+            .show(RectF::new(10.0, 10.0, 80.0, 28.0), items);
+        assert!(menu.prepare_task(planner.task(TaskId(16)), true).is_none());
+        menu.handle.borrow_mut().select(100);
+        assert!(matches!(
+            menu.result(),
+            Some(MenuCommand::Duplicate(TaskId(11)))
+        ));
+        assert!(menu.result().is_none());
+        menu.prepare_task(None, false);
+        assert!(!menu.handle.borrow().is_open());
+        assert!(menu.commands.is_empty());
+    }
+
+    #[test]
+    fn dropdown_sort_uses_confirmed_facts_and_a_separate_sink() {
+        let mut task_menu = PlannerMenu::new();
+        let mut sort_menu = PlannerMenu::new();
+        let items = sort_menu
+            .prepare_sort(SortField::Due, SortDirection::Ascending)
+            .unwrap();
+        assert_eq!(items.len(), 2);
+        let current = items
+            .iter()
+            .flat_map(|item| match item {
+                MenuItem::ActionRow {
+                    submenu: Some(children),
+                    ..
+                } => children.as_slice(),
+                _ => &[],
+            })
+            .filter_map(|item| match item {
+                MenuItem::ActionRow {
+                    id,
+                    icon: Some(IconId::CHECK),
+                    ..
+                } => Some(*id),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(current, [202, 210]);
+        sort_menu
+            .handle
+            .borrow_mut()
+            .show(RectF::new(10.0, 10.0, 64.0, 28.0), items);
+        assert!(
+            sort_menu
+                .prepare_sort(SortField::Priority, SortDirection::Descending)
+                .is_none()
+        );
+        sort_menu
+            .handle
+            .borrow_mut()
+            .surface_mut()
+            .activate_index(1);
+        assert!(
+            sort_menu.result().is_none(),
+            "a navigation branch is not a sort command"
+        );
+        sort_menu.handle.borrow_mut().select(211);
+        assert!(matches!(
+            sort_menu.result(),
+            Some(MenuCommand::Sort(SortField::Due, SortDirection::Descending))
+        ));
+        assert!(task_menu.result().is_none());
+        task_menu.dismiss();
+        assert!(sort_menu.result().is_none());
+    }
+}
