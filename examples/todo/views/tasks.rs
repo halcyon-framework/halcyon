@@ -676,7 +676,7 @@ pub(crate) fn mount_task_list(
     let painter = TaskCellPainter {
         presentation: Rc::clone(&source.presentation),
     };
-    let mut list = ListView::new(source).with_leading_cell_edge_at_rest(false);
+    let mut list = ListView::new(source).with_exterior_edges(true);
     list.set_cell_painter(Box::new(painter));
     list.set_intent_policy(TabularIntentPolicy {
         activation_mode: ActivationMode::OnClick,

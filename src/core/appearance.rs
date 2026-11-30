@@ -324,6 +324,7 @@ pub(crate) struct ListViewCellEdgeDeclaration {
     pub body: crate::core::widget_tree::WidgetMountToken,
     pub header_height: f32,
     pub leading_cell_edge_at_rest: bool,
+    pub exterior_edges: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -386,6 +387,7 @@ pub(crate) struct ListViewCellEdgeProjection {
     pub scale_factor: f32,
     pub body_scroll: (f32, f32),
     pub boundary: Option<f32>,
+    pub exterior_body: Option<crate::core::math::RectF>,
     pub spans: Vec<ListViewHeaderEdgeSpan>,
     /// The portion of the focused row's top edge owned by the fixed header.
     pub row_cursor_at_header: Option<(f32, f32)>,

@@ -1248,10 +1248,45 @@ impl<'a> PaintContext<'a> {
         Some(projection)
     }
 
+    fn list_view_side_strokes(rect: RectF, width: f32) -> Vec<RectF> {
+        if rect.width <= 0.0 || rect.height <= 0.0 { return Vec::new(); }
+        if rect.width <= 2.0 * width { return vec![rect]; }
+        vec![
+            RectF::new(rect.x, rect.y, width, rect.height),
+            RectF::new(rect.right() - width, rect.y, width, rect.height),
+        ]
+    }
+
+    pub(crate) fn list_view_body_side_strokes(&self) -> Vec<RectF> {
+        let Some(projection) = self.prepared_list_view_cell_edges() else { return Vec::new(); };
+        let Some(mut rect) = projection.exterior_body else { return Vec::new(); };
+        rect.x += projection.body_scroll.0;
+        rect.y += projection.body_scroll.1;
+        Self::list_view_side_strokes(rect, self.one_px())
+    }
+
+    fn list_view_fixed_side_strokes(&self, rect: RectF) -> Vec<RectF> {
+        use crate::core::math::snap_to_physical;
+        let sx = self.current_node.map_or(0.0, |node| self.tree.cumulative_scroll_offset(node).0);
+        let left = snap_to_physical(rect.x - sx, self.scale_factor) + sx;
+        let right = snap_to_physical(rect.right() - sx, self.scale_factor) + sx;
+        Self::list_view_side_strokes(RectF::new(left, rect.y, right - left, rect.height), self.one_px())
+    }
+
+    pub(crate) fn paint_list_view_fixed_side_edges(&mut self, rect: RectF, layer: u32) {
+        self.paint_list_view_side_strokes(self.list_view_fixed_side_strokes(rect), layer);
+    }
+
+    pub(crate) fn paint_list_view_side_strokes(&mut self, strokes: Vec<RectF>, layer: u32) {
+        for stroke in strokes {
+            self.scene.push_rect(stroke, self.theme.colors.borders.subtle, layer, None);
+        }
+    }
+
     pub(crate) fn list_view_row_cursor(&self, row: RectF) -> Option<ListViewRowCursor> {
         use crate::core::math::snap_to_physical;
         let projection = self.prepared_list_view_cell_edges()?;
-        if projection.allocations.is_empty() { return None; }
+        if projection.allocations.is_empty() && projection.exterior_body.is_none() { return None; }
         let sf = self.scale_factor;
         let (sx, sy) = projection.body_scroll;
         // Match the existing snapped, one-logical-pixel BorderRect perimeter.
@@ -1273,9 +1308,10 @@ impl<'a> PaintContext<'a> {
             scroll: (sx, sy), scale: sf, sides })
     }
 
-    pub(crate) fn paint_list_view_row_cursor(&mut self, cursor: ListViewRowCursor) {
+    pub(crate) fn paint_list_view_row_cursor(&mut self, cursor: ListViewRowCursor, exterior: &mut Vec<RectF>) {
         for rect in cursor.sides.into_iter().flatten() {
             if rect.width > 0.0 && rect.height > 0.0 {
+                ListViewRowCursor::subtract(exterior, rect);
                 self.scene.push_rect(rect, self.theme.colors.borders.focus,
                     crate::core::paint::LAYER_FOCUS + 1, None);
             }
@@ -1296,7 +1332,7 @@ impl<'a> PaintContext<'a> {
     /// HAL391 §17.1: the fixed header is the sole common-boundary emitter.
     /// Its peer contribution is only the already admitted immutable partition.
     pub(crate) fn paint_list_view_header_boundary(&mut self,
-        body: Option<crate::utils::id::TreeWidgetId>, rect: RectF, layer: u32) {
+        body: Option<crate::utils::id::TreeWidgetId>, rect: RectF, layer: u32, exterior_edges: bool) {
         use crate::core::appearance::ListViewHeaderEdge as Edge;
         use crate::core::theme::ControlChromeState as State;
         let sf = self.scale_factor;
@@ -1311,6 +1347,7 @@ impl<'a> PaintContext<'a> {
                 && owner.and_then(|id| self.appearance.map(|a| a.for_owner(id)))
                     .is_some_and(|facts| p.window == facts.window() && p.domain == facts.interaction_domain()));
         let mut start = rect.x;
+        let mut sides = if exterior_edges { self.list_view_fixed_side_strokes(rect) } else { Vec::new() };
         let mut emit = |left: f32, right: f32, edge: Edge| {
             if right <= left { return; }
             let (width, color) = match edge {
@@ -1324,7 +1361,9 @@ impl<'a> PaintContext<'a> {
                     (width, chrome.border_color)
                 }
             };
-            self.scene.push_rect(RectF::new(left, boundary - width, right - left, width), color, layer, None);
+            let stroke = RectF::new(left, boundary - width, right - left, width);
+            ListViewRowCursor::subtract(&mut sides, stroke);
+            self.scene.push_rect(stroke, color, layer, None);
         };
         if let Some(projection) = projection {
             for span in &projection.spans {
@@ -1337,19 +1376,21 @@ impl<'a> PaintContext<'a> {
             }
         }
         emit(start, rect.right(), Edge::Cell(State::Idle));
+        self.paint_list_view_side_strokes(sides, layer);
     }
 
     pub(crate) fn paint_cell_editor_edges(
         &mut self,
         allocations: impl IntoIterator<Item = (u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>,
     ) {
-        self.paint_cell_editor_edges_with_row_cursor(allocations, None);
+        self.paint_cell_editor_edges_with_row_cursor(allocations, None, None);
     }
 
     pub(crate) fn paint_cell_editor_edges_with_row_cursor(
         &mut self,
         allocations: impl IntoIterator<Item = (u64, crate::model::tabular::column::ColumnId, RectF, bool, bool)>,
         mut cursor: Option<(&mut ListViewRowCursor, Option<RectF>)>,
+        mut exterior: Option<(&mut Vec<RectF>, Option<RectF>)>,
     ) {
         use crate::core::theme::ControlChromeState as State;
         let Some(owner) = self.current_node.and_then(|id| self.tree.widget_id_for_node(id)) else { return; };
@@ -1405,10 +1446,21 @@ impl<'a> PaintContext<'a> {
                     priority >= crate::core::appearance::cell_edge_priority(State::Focused),
                 ));
                 let layer = crate::core::paint::LAYER_FOCUS + 1;
-                if let Some(parts) = resolved {
-                    for part in parts { self.scene.push_rect(part, color, layer, None); }
-                } else {
-                    self.scene.push_rect(piece, color, layer, None);
+                let mut paint = |part: RectF| {
+                    if let Some((strokes, clip)) = exterior.as_mut() {
+                        let visible = match clip {
+                            Some(clip) => part.intersection(clip),
+                            None => Some(part),
+                        };
+                        if let Some(visible) = visible {
+                            ListViewRowCursor::subtract(strokes, visible);
+                        }
+                    }
+                    self.scene.push_rect(part, color, layer, None);
+                };
+                match resolved {
+                    Some(parts) => parts.into_iter().for_each(&mut paint),
+                    None => paint(piece),
                 }
             };
             let mut start = rect.x;

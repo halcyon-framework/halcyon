@@ -163,6 +163,7 @@ pub struct ListViewCore<S: DataSource> {
     pub body_widget_id: Option<TreeWidgetId>,
     pub(crate) cell_edge_declaration: Option<crate::core::appearance::ListViewCellEdgeDeclaration>,
     pub(crate) leading_cell_edge_at_rest: bool,
+    pub(crate) exterior_edges: bool,
 
     /// Horizontal scroll link for header/footer alignment with body scroll.
     pub horizontal_scroll_link: Option<HorizontalScrollLink>,
@@ -268,6 +269,7 @@ impl<S: DataSource> ListViewCore<S> {
             body_widget_id: None,
             cell_edge_declaration: None,
             leading_cell_edge_at_rest: true,
+            exterior_edges: false,
             horizontal_scroll_link: None,
             horizontal_scroll_freeze: None,
             intent_policy: TabularIntentPolicy::multi(),

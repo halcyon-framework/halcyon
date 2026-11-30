@@ -248,6 +248,11 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         let border_rect = RectF::new(rect.x, rect.y, rect.width, 1.0);
         cx.scene
             .push_rect(border_rect, cx.theme.colors.borders.default, 1, None);
+        if core.exterior_edges {
+            cx.paint_list_view_fixed_side_edges(
+                RectF::new(rect.x, border_rect.bottom(), rect.width, rect.height - border_rect.height), 1,
+            );
+        }
 
         // Phase 3: Hovered/active separators (above border).
         // ---- Scrollable hovered/active: clip to scrollable area ----

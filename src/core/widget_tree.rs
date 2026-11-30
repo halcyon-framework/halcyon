@@ -1102,6 +1102,16 @@ impl WidgetTree {
                 }).collect();
             let (sx, sy) = body_geometry.cumulative_scroll;
             let (hx, hy) = header_geometry.cumulative_scroll;
+            let exterior_body = (|| {
+                if !declaration.exterior_edges { return None; }
+                let viewport = self.own_presentation_geometry(scroll, sf)?;
+                let vy = viewport.cumulative_scroll.1;
+                let left = snap_to_physical(header_geometry.rect.x - hx, sf);
+                let right = snap_to_physical(header_geometry.rect.right() - hx, sf);
+                let top = snap_to_physical(viewport.rect.y - vy, sf).max(body_geometry.clip.y);
+                let bottom = snap_to_physical(viewport.rect.bottom() - vy, sf).min(body_geometry.clip.bottom());
+                (right > left && bottom > top).then_some(RectF::new(left, top, right - left, bottom - top))
+            })();
             let boundary = snap_to_physical(header_geometry.rect.y + declaration.header_height, sf) - hy;
             let left = body_geometry.clip.x.max(header_geometry.clip.x)
                 .max(header_geometry.rect.x - hx);
@@ -1183,7 +1193,7 @@ impl WidgetTree {
             self.list_view_cell_edges.insert(*consumer, ListViewCellEdgeProjection {
                 declaration: input.declaration, window: body_facts.window(),
                 domain: body_facts.interaction_domain(), scale_factor: sf,
-                body_scroll: (sx, sy), boundary: admitted.then_some(boundary), spans,
+                body_scroll: (sx, sy), boundary: admitted.then_some(boundary), exterior_body, spans,
                 row_cursor_at_header,
                 allocations: input.allocations, leading_idle_spans, row_hovered_editors, display_only_dates,
             });

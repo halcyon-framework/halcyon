@@ -862,6 +862,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
         }
 
+        let mut exterior = cx.list_view_body_side_strokes();
         let mut row_cursor = focused_row_rect.and_then(|row| {
             let cursor = cx.list_view_row_cursor(row);
             if cursor.is_none() {
@@ -870,6 +871,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             cursor
         });
         let Some(column_layout) = column_layout else {
+            cx.paint_list_view_side_strokes(exterior, LAYER_FOCUS);
             return;
         };
         let pinned_width = column_layout.pinned_width();
@@ -997,7 +999,8 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             }
 
             cx.paint_cell_editor_edges_with_row_cursor(cell_edges.iter().copied(),
-                row_cursor.as_mut().map(|cursor| (cursor, Some(scrollable_clip))));
+                row_cursor.as_mut().map(|cursor| (cursor, Some(scrollable_clip))),
+                Some((&mut exterior, Some(scrollable_clip))));
             cx.scene.end_clip(); // End scrollable clip
         }
 
@@ -1102,8 +1105,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
 
         cx.paint_cell_editor_edges_with_row_cursor(pinned_cell_edges.iter().copied(),
-            row_cursor.as_mut().map(|cursor| (cursor, None)));
-        if let Some(cursor) = row_cursor { cx.paint_list_view_row_cursor(cursor); }
+            row_cursor.as_mut().map(|cursor| (cursor, None)), Some((&mut exterior, None)));
+        if let Some(cursor) = row_cursor { cx.paint_list_view_row_cursor(cursor, &mut exterior); }
+        cx.paint_list_view_side_strokes(exterior, LAYER_FOCUS);
 
         // =====================================================================
         // Separators: scrollable in clip, pinned outside

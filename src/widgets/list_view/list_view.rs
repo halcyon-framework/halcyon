@@ -305,6 +305,13 @@ impl<S: DataSource> ListView<S> {
         self
     }
 
+    /// Show the viewport's left and right edges. Coincident cell and row
+    /// cues own their portions of the body boundary.
+    pub fn with_exterior_edges(self, visible: bool) -> Self {
+        self.core.borrow_mut().exterior_edges = visible;
+        self
+    }
+
     /// Add a column with title and width. Returns the ColumnId.
     pub fn add_column(&mut self, title: &str, width: f32) -> ColumnId {
         self.core.borrow_mut().add_column(title, width)
@@ -2373,7 +2380,7 @@ impl<S: DataSource> ListView<S> {
         }
 
         cx.paint_list_view_header_boundary(core.body_widget_id,
-            RectF::new(rect.x, rect.y, rect.width, self.header_height), HEADER_SEPARATOR_LAYER);
+            header_rect, HEADER_SEPARATOR_LAYER, core.exterior_edges);
 
         cx.scene.end_clip();
     }
@@ -2700,6 +2707,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 body: cx.tree.concrete_mount(cx.tree.node(body)?.id)?,
                 header_height: self.header_height,
                 leading_cell_edge_at_rest: self.core.borrow().leading_cell_edge_at_rest,
+                exterior_edges: self.core.borrow().exterior_edges,
             })
         })();
         self.core.borrow_mut().cell_edge_declaration = cell_edge_declaration;
