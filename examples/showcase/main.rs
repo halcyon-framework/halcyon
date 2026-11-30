@@ -1045,7 +1045,7 @@ impl ShowcaseScreen {
                 .with_border(Color::TRANSPARENT, 0.0)
         );
 
-        // slot 1: header row — breadcrumbs (left) + theme toggle (top-right corner)
+        // slot 1: header row — breadcrumbs, tab hint, and theme toggle
         let mut header = Flex::row()
             .with_spacing(8.0)
             .with_align_items(Alignment::Center)
@@ -1067,11 +1067,14 @@ impl ShowcaseScreen {
         cx.tree
             .add_child(header_row, Box::new(breadcrumbs), None, 0);
 
-        // Flexible spacer pushes the theme toggle to the top-right corner.
-        let header_spacer = cx
-            .tree
-            .add_child(header_row, Box::new(FlexSpacer::new()), None, 1);
-        cx.tree.set_flex(header_spacer, FlexParams::flexible(1.0));
+        // Use the spacer's slot without reserving the caption's full width.
+        let tab_hint = cx.tree.add_child(
+            header_row,
+            Box::new(Label::new("Scroll over the tabs to see more.").with_size(11.0)),
+            None,
+            1,
+        );
+        cx.tree.set_flex(tab_hint, FlexParams::new(1.0, 1.0, 1.0));
 
         // Theme toggle, top-right: the Switch owns its "Dark" label on the leading
         // (left) side (SPEC-HAL-208A), so clicking the label toggles. The Switch
