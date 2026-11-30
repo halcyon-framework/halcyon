@@ -357,6 +357,15 @@ pub(crate) fn encode_draw_commands_for_scope<'a>(
         scope,0..draw_data.draw_commands.len());
 }
 
+pub(crate) fn admitted_command_range(
+    range: &Range<usize>,
+    admitted: &Range<usize>,
+) -> Option<Range<usize>> {
+    let start = range.start.max(admitted.start);
+    let end = range.end.min(admitted.end);
+    (start < end).then_some(start..end)
+}
+
 /// HAL385: path/text coalescing is bounded by the immutable segment range.
 pub(crate) fn encode_draw_commands_range_for_scope<'a>(
     pass:&mut wgpu::RenderPass<'a>, constants:FrameConstants,
@@ -364,9 +373,9 @@ pub(crate) fn encode_draw_commands_range_for_scope<'a>(
     buffers:PipelineBuffers<'a>, scope:PassDrawScope, range:std::ops::Range<usize>,
 ) {
     for admitted in draw_data.draw_ranges.for_scope(scope) {
-    let start = range.start.max(admitted.start);
-    let end = range.end.min(admitted.end);
-    if start >= end { continue; }
+    let Some(admitted) = admitted_command_range(&range, admitted) else { continue; };
+    let start = admitted.start;
+    let end = admitted.end;
     let mut state = PipelineDispatchState::default();
     let mut command_index = start;
     while command_index < end {

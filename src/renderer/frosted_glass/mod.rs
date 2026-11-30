@@ -3,6 +3,7 @@
 pub(crate) mod backing;
 mod graph;
 pub(crate) mod parameters;
+pub(crate) mod prefix;
 
 pub(crate) use backing::{EncodedTargetCommands, FrostPool};
 pub(crate) use graph::FrostedSurfacePlan;

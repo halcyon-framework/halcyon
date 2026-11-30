@@ -111,6 +111,8 @@ pub(super) enum PhysicalRole {
     Horizontal(usize),
     Filtered(usize),
     Bloom(usize),
+    CheckpointSource,
+    CheckpointDestination,
     Terminal,
 }
 
@@ -279,6 +281,28 @@ impl FrostedSurfacePlan {
         size: (u32, u32),
         format: wgpu::TextureFormat,
     ) -> Result<Self, Refusal> {
+        Self::with_prefix(draw_plan, commands, occurrences, bloom, size, format, None)
+    }
+
+    pub fn with_prefix<P: crate::compositor::Contract>(
+        draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
+        commands: &[SurfaceDrawCommand],
+        mut occurrences: Vec<Occurrence>,
+        bloom: Option<BloomPlan>,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+        prefix: Option<super::prefix::PrefixAction>,
+    ) -> Result<Self, Refusal> {
+        use super::prefix::PrefixAction;
+        if let Some(action) = prefix {
+            let end = action.cutoff();
+            if bloom.is_some() || end == 0 || end > commands.len()
+                || !matches!(commands[end - 1], SurfaceDrawCommand::FrostedGlass { .. })
+                || commands[..end].iter().any(|c| !c.in_main_underlay())
+                || commands[end..].iter().any(|c| matches!(c, SurfaceDrawCommand::FrostedGlass { .. }))
+            { return Err(Refusal::InvalidTarget); }
+            if matches!(action, PrefixAction::Restore(_)) { occurrences.clear(); }
+        }
         let overflow = Refusal::ResourceBudget { required_bytes: u64::MAX, limit_bytes: super::PLAN_BUDGET };
         // Batching sorts primitives by draw key. Group ties use their original
         // ordinals while retaining the original plan's occurrence indices.
@@ -301,8 +325,22 @@ impl FrostedSurfacePlan {
         let mut previous = None;
         let mut version = None;
         let mut segment = 0usize;
+        let mut prefix_copies = 0;
+        if matches!(prefix, Some(PrefixAction::Restore(_))) {
+            let source = attachment(&mut b, format, size);
+            roles.insert(source, PhysicalRole::CheckpointSource);
+            let destination = attachment(&mut b, format, size);
+            roles.insert(destination, PhysicalRole::Accumulator);
+            previous = Some(b.add_pass(RenderPassNode::new("frost_prefix_restore", Box::new(CopySnapshot {
+                source, destination, roi: [0, 0, size.0, size.1],
+            })).read(ResourceRef::Attachment(source)).write(ResourceRef::Attachment(destination))));
+            version = Some(destination);
+            prefix_copies += 1;
+        }
         for scope in [PassDrawScope::MainUnderlay, PassDrawScope::Overlay] {
-            let mut start = 0;
+            let mut start = if scope == PassDrawScope::MainUnderlay {
+                match prefix { Some(PrefixAction::Restore(end)) => end, _ => 0 }
+            } else { 0 };
             let markers: Vec<_> = commands
                 .iter()
                 .enumerate()
@@ -434,6 +472,15 @@ impl FrostedSurfacePlan {
                     ),
                 );
                 version = Some(replaced);
+                if prefix == Some(PrefixAction::Capture(at + 1)) {
+                    let destination = attachment(&mut b, format, size);
+                    roles.insert(destination, PhysicalRole::CheckpointDestination);
+                    previous = Some(b.add_pass(RenderPassNode::new("frost_prefix_capture", Box::new(CopySnapshot {
+                        source: replaced, destination, roi: [0, 0, size.0, size.1],
+                    })).read(ResourceRef::Attachment(replaced)).write(ResourceRef::Attachment(destination))
+                        .depends_on(previous.unwrap())));
+                    prefix_copies += 1;
+                }
                 }
                 if blooms {
                     let selected = bloom.as_ref().expect("qualified Bloom marker");
@@ -507,7 +554,7 @@ impl FrostedSurfacePlan {
         let topology = b.build(draw_plan).map_err(Refusal::Graph)?;
         // Every pass is in the unique dependency chain. Aliasing A never changes
         // graph writer identity or introduces a future-writer dependency cycle.
-        if topology.passes_in_order().count() != segment + (occurrences.len() + usize::from(bloom.is_some())) * 4 + 1 {
+        if topology.passes_in_order().count() != segment + (occurrences.len() + usize::from(bloom.is_some())) * 4 + 1 + prefix_copies {
             return Err(Refusal::Graph(GraphError::DuplicatePassName {
                 name: "frost chain",
             }));
@@ -560,7 +607,7 @@ fn validate_alias_order(
     occurrence_slots: &[usize],
 ) -> Result<(), GraphError> {
     let mut lifetimes: HashMap<_, Option<(usize, usize)>> = roles.iter()
-        .filter(|(_, role)| !matches!(role, PhysicalRole::Bloom(_) | PhysicalRole::Terminal))
+        .filter(|(_, role)| !matches!(role, PhysicalRole::Bloom(_) | PhysicalRole::Terminal | PhysicalRole::CheckpointSource))
         .map(|(&handle, _)| (handle, None))
         .collect();
     for (index, pass) in topology.passes_in_order().enumerate() {
@@ -577,6 +624,9 @@ fn validate_alias_order(
             }
         }
         for resource in &pass.writes {
+            if let ResourceRef::Attachment(handle) = resource
+                && roles.get(handle) == Some(&PhysicalRole::CheckpointSource)
+            { return Err(GraphError::CycleDetected { path: vec!["HAL385 immutable checkpoint source"] }); }
             if let ResourceRef::Attachment(handle) = resource
                 && let Some(lifetime) = lifetimes.get_mut(handle)
                 && lifetime.replace((index, index)).is_some()
@@ -614,6 +664,19 @@ fn validate_alias_order(
 mod tests {
     use super::*;
     use crate::renderer::render_graph::RenderPassNodeId;
+
+    #[test]
+    fn frosted_normal_segment_admission_intersects_the_selected_range() {
+        use crate::renderer::render_graph::passes::pipeline_dispatch::admitted_command_range;
+
+        assert_eq!(admitted_command_range(&(0..0), &(0..4)), None);
+        assert_eq!(admitted_command_range(&(0..4), &(4..8)), None);
+        assert_eq!(admitted_command_range(&(4..8), &(0..4)), None);
+        assert_eq!(admitted_command_range(&(2..6), &(0..4)), Some(2..4));
+        assert_eq!(admitted_command_range(&(2..6), &(4..8)), Some(4..6));
+        assert_eq!(admitted_command_range(&(0..8), &(2..6)), Some(2..6));
+        assert_eq!(admitted_command_range(&(2..6), &(0..8)), Some(2..6));
+    }
 
     #[test]
     fn frosted_glass_scratch_groups_preserve_cost_and_break_ties_in_occurrence_order() {
@@ -676,6 +739,17 @@ impl PassExecutor for NormalSegment {
         let view = c.resources.get_attachment(self.output).ok_or(
             PassExecutionError::missing_attachment(c.pass_name, self.output),
         )?;
+        if !self.clear
+            && !c.draw_data.draw_ranges.for_scope(self.scope).any(|admitted| {
+                super::super::render_graph::passes::pipeline_dispatch::admitted_command_range(
+                    &self.range,
+                    admitted,
+                )
+                .is_some()
+            })
+        {
+            return Ok(());
+        }
         let color = c.constants.clear_color;
         let mut p = c.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(c.pass_name),

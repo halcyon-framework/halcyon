@@ -137,6 +137,7 @@ pub(crate) fn mapped_test_pixel_bytes(
 
 #[allow(dead_code)] // Explicit resource capability; canonical App invocation is not wired.
 mod sdf_image_reservation;
+mod optical_prefix;
 pub(super) use sdf_image_reservation::{SdfReservationError, SdfTextureReservation};
 mod sdf_material_staging;
 pub(crate) use sdf_material_staging::{SdfMaterialFrameInput, SdfMaterialStaging};
@@ -739,6 +740,8 @@ enum ImageBatchRefusal {
 }
 
 struct ImageTextureEntry {
+    // Only the private CPU upload ingress owns texels without an external writer.
+    private_cpu_upload: bool,
     /// Owned texture handle. Some when renderer owns the texture
     /// (register_image_texture / register_image_rgba8_srgb).
     /// None when texture is externally owned (register_image_from_view).
@@ -2629,6 +2632,7 @@ impl WgpuRenderer {
         physical_size: (u32, u32),
         scale_factor: f32,
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
+        self.frosted_glass.retire_prefix(surface_id);
         self.multi_targets
             .register_headless(surface_id, physical_size, scale_factor)
     }
@@ -5721,6 +5725,7 @@ impl WgpuRenderer {
 
     fn insert_image_entry(&mut self, texture_id: u64, entry: ImageTextureEntry) {
         self.assert_unprotected_image_mutation(texture_id, "image entry insertion");
+        self.frosted_glass.invalidate_prefix_image(texture_id);
         if let Some(previous) = self.image_textures.insert(texture_id, entry) {
             self.invalidate_compile_preparation();
             previous.revoke(crate::renderer::image_binding::ImageBindingFailure::Replaced);
@@ -5755,6 +5760,7 @@ impl WgpuRenderer {
         self.insert_image_entry(
             texture_id,
             ImageTextureEntry {
+                private_cpu_upload: false,
                 _texture: Some(texture),
                 view,
                 sampling: ImageSampling::Linear,
@@ -5788,6 +5794,7 @@ impl WgpuRenderer {
         self.insert_image_entry(
             texture_id,
             ImageTextureEntry {
+                private_cpu_upload: false,
                 _texture: None,
                 view,
                 sampling: ImageSampling::Linear,
@@ -5817,6 +5824,7 @@ impl WgpuRenderer {
         self.insert_image_entry(
             texture_id,
             ImageTextureEntry {
+                private_cpu_upload: false,
                 _texture: None,
                 view,
                 sampling: ImageSampling::Nearest,
@@ -6029,6 +6037,7 @@ impl WgpuRenderer {
     /// Safe to call even if texture_id is not currently registered (no-op).
     pub fn unregister_image(&mut self, texture_id: u64) {
         self.assert_unprotected_image_mutation(texture_id, "unregistration");
+        self.frosted_glass.invalidate_prefix_image(texture_id);
         if let Some(entry) = self.image_textures.remove(&texture_id) {
             self.invalidate_compile_preparation();
             entry.revoke(crate::renderer::image_binding::ImageBindingFailure::Unregistered);
@@ -6100,6 +6109,7 @@ impl WgpuRenderer {
             },
         );
         self.register_image_texture(texture_id, texture);
+        self.image_textures.get_mut(&texture_id).expect("private uploaded image").private_cpu_upload = true;
     }
 
     fn normalize_straight_srgb_rgba8(rgba: &[u8]) -> Vec<u8> {
@@ -6650,6 +6660,7 @@ impl WgpuRenderer {
 
         // Invalidate glyph atlas - all glyphs are scale-dependent
         self.invalidate_compile_preparation();
+        self.frosted_glass.retire_prefix(surface_id);
         self.glyph_atlas.clear(&self.queue);
 
         // SPEC-HAL-081B: Per-surface text_bind_groups need recreation (atlas cleared).
@@ -6682,7 +6693,7 @@ impl WgpuRenderer {
         frame: &FrameBatches,
         logical_width: f32,
         logical_height: f32,
-    ) -> std::collections::HashMap<u64, u32> {
+    ) -> (std::collections::HashMap<u64, u32>, Vec<u8>) {
         use std::collections::HashMap;
 
         let mut clip_offsets: HashMap<u64, u32> = HashMap::new();
@@ -6771,7 +6782,7 @@ impl WgpuRenderer {
             self.stage_buffer_upload(self.rounded_clip_buffer.clone(), 0, &clip_data);
         }
 
-        clip_offsets
+        (clip_offsets, clip_data)
     }
 
     // ========================================================================
@@ -7002,6 +7013,7 @@ impl WgpuRenderer {
     ) -> Result<(), crate::renderer::render_target::RenderTargetError> {
         self.invalidate_compile_preparation();
         // Build configuration (renderer is the single authority).
+        self.frosted_glass.retire_prefix(surface_id);
         let config = window_surface_configuration(
             self.surface_format,
             physical_size,
@@ -7061,6 +7073,7 @@ impl WgpuRenderer {
         self.multi_targets
             .observe_size_px(surface_id, physical_size)?;
         self.invalidate_compile_preparation();
+        self.frosted_glass.retire_prefix(surface_id);
         if physical_size.0 == 0 || physical_size.1 == 0 {
             return Ok(());
         }
@@ -7422,6 +7435,7 @@ impl WgpuRenderer {
 
         // SPEC-HAL-163: Build per-surface compiled data
         let mut surface_data: HashMap<SurfaceId, SurfaceCompiledData> = HashMap::new();
+        let mut prepared_clip_bytes = Vec::new();
 
         // Build target descriptors for each base surface in the snapshot.
         // INV-MT-003: Only base surfaces are in the snapshot - enforced by type system
@@ -7813,8 +7827,12 @@ impl WgpuRenderer {
                     .count();
 
                 // Prepare rounded clips for this surface
-                let rounded_clip_offsets =
+                let (rounded_clip_offsets, clip_bytes) =
                     self.prepare_rounded_clips(&frame_batches, logical_w, logical_h);
+                // Each upload starts at zero in the existing shared buffer.
+                // Preserve the exact final bytes, including a prior longer tail.
+                prepared_clip_bytes.resize(prepared_clip_bytes.len().max(clip_bytes.len()), 0);
+                prepared_clip_bytes[..clip_bytes.len()].copy_from_slice(&clip_bytes);
 
                 // Convert clear color
                 let clear_color = wgpu::Color {
@@ -8126,6 +8144,9 @@ impl WgpuRenderer {
             frosted_glass::{self, FrostedGlassCompileRefusal as Refusal},
         };
         let mut frosted_surfaces = HashMap::new();
+        let mut prefix_actions = HashMap::new();
+        let device_lifetime = self.gpu_resources().observe_device_lifetime();
+        self.frosted_glass.observe_device(device_lifetime);
         let mut optical_bytes = 0_u64;
         for target in &target_descriptors {
             let id = target.surface_id;
@@ -8172,6 +8193,8 @@ impl WgpuRenderer {
                     _ => true,
                 });
             }
+            // Ineffective markers have now been removed: close the actual final schedule.
+            surface.draw_ranges = crate::renderer::compiled_draw_plan::SurfaceDrawRanges::compile(&surface.draw_commands);
             let bloom = if let Some(source) = &scene.bloom {
                 Some(BloomPlan::qualify(source, scene, surface, target, self.surface_format,
                     &self.adapter, &self.device.limits(), self.rounded_clip_aa_radius)
@@ -8194,14 +8217,89 @@ impl WgpuRenderer {
             let plan = frosted_glass::FrostedSurfacePlan::new(
                 draw_plan, &surface.draw_commands, occurrences, bloom, target.physical_size, self.surface_format,
             ).map_err(&optical_error)?;
-            optical_bytes = optical_bytes.checked_add(plan.minimum_bytes).unwrap_or(u64::MAX);
+            let scene_key = draw_plan.surface_stack.iter().find(|s| s.id == id).map(|s| s.scene_key).unwrap_or(0);
+            let witness = self.optical_prefix_witness(scene_key, scene, surface, target, &plan.occurrences,
+                &optical_prefix::PrefixGeometry {
+                    rects: &all_vertices, rect_indices: &all_indices,
+                    images: &all_image_vertices, image_indices: &all_image_indices,
+                    gradients: &all_gradient_vertices, gradient_indices: &all_gradient_indices,
+                    sdfs: &all_sdf_rect_vertices, sdf_indices: &all_sdf_rect_indices,
+                    clips: &prepared_clip_bytes, gradient_params: &gradient_params,
+                });
+            if let Some(action) = self.frosted_glass.select_prefix(id, witness) { prefix_actions.insert(id, action); }
+            frosted_surfaces.insert(id, plan);
+        }
+        self.frosted_glass.close_prefix_selection(&frosted_surfaces.keys().copied().collect::<Vec<_>>());
+        // Keep every ordinary plan/minimum until the optional replacement has
+        // passed both complete-plan and actual resident-custody admission.
+        use frosted_glass::prefix::PrefixAction;
+        for target in &target_descriptors {
+            let id = target.surface_id;
+            let Some(plan) = frosted_surfaces.get(&id) else { continue; };
+            optical_bytes = optical_bytes.saturating_add(plan.minimum_bytes);
             if optical_bytes > frosted_glass::PLAN_BUDGET {
-                return Err(optical_error(Refusal::ResourceBudget {
+                if let Some(source) = draw_plan.surface_data[&id].bloom.as_ref() {
+                    return Err(source.error(BloomCompileRefusal::ResourceBudget {
+                        required_bytes: optical_bytes, limit_bytes: frosted_glass::PLAN_BUDGET,
+                    }));
+                }
+                return Err(frosted_glass::error(id, None, Refusal::ResourceBudget {
                     required_bytes: optical_bytes, limit_bytes: frosted_glass::PLAN_BUDGET,
                 }));
             }
-            frosted_surfaces.insert(id, plan);
         }
+        let mut backing_minimum = optical_bytes;
+        let mut checkpoint_bytes = 0_u64;
+        let mut selected_prefixes = Vec::new();
+        for target in &target_descriptors {
+            let id = target.surface_id;
+            if let Some(action @ PrefixAction::Restore(_)) = prefix_actions.get(&id).copied() {
+                let surface = &surface_data[&id];
+                let plan = frosted_glass::FrostedSurfacePlan::with_prefix(draw_plan, &surface.draw_commands,
+                    Vec::new(), None, target.physical_size, self.surface_format, Some(action))
+                    .map_err(|reason| frosted_glass::error(id, None, reason))?;
+                let proposed_backing = backing_minimum - frosted_surfaces[&id].minimum_bytes + plan.minimum_bytes;
+                let proposed_checkpoints = checkpoint_bytes + self.frosted_glass.prefix_charge(id);
+                selected_prefixes.push(id);
+                let resident = self.frosted_glass.prefix_resident_floor(&selected_prefixes);
+                if frosted_glass::prefix::prefix_admission(proposed_backing, proposed_checkpoints, resident)
+                    && self.frosted_glass.activate_prefix(id, action)
+                {
+                    backing_minimum = proposed_backing;
+                    checkpoint_bytes = proposed_checkpoints;
+                    frosted_surfaces.insert(id, plan);
+                } else {
+                    selected_prefixes.pop();
+                    self.frosted_glass.decline_prefix(id);
+                }
+            }
+        }
+        for target in &target_descriptors {
+            let id = target.surface_id;
+            if let Some(action @ PrefixAction::Capture(_)) = prefix_actions.get(&id).copied() {
+                let charge = self.frosted_glass.prefix_charge(id);
+                selected_prefixes.push(id);
+                let resident = self.frosted_glass.prefix_resident_floor(&selected_prefixes);
+                if !frosted_glass::prefix::prefix_admission(backing_minimum, checkpoint_bytes + charge, resident) {
+                    selected_prefixes.pop();
+                    self.frosted_glass.decline_prefix(id);
+                    continue;
+                }
+                let old = &frosted_surfaces[&id];
+                let surface = &surface_data[&id];
+                let plan = frosted_glass::FrostedSurfacePlan::with_prefix(draw_plan, &surface.draw_commands,
+                    old.occurrences.clone(), None, target.physical_size, self.surface_format, Some(action))
+                    .map_err(|reason| frosted_glass::error(id, None, reason))?;
+                if self.frosted_glass.activate_prefix(id, action) {
+                    frosted_surfaces.insert(id, plan);
+                    checkpoint_bytes += charge;
+                } else {
+                    selected_prefixes.pop();
+                    self.frosted_glass.decline_prefix(id);
+                }
+            }
+        }
+        optical_bytes = backing_minimum + checkpoint_bytes;
         #[cfg(target_arch = "wasm32")]
         if !frosted_surfaces.is_empty() {
             self.preparation_gate = Some(crate::renderer::RendererPreparationIdentity::new(preparation.clone()));
@@ -8209,7 +8307,7 @@ impl WgpuRenderer {
         // Each selection may spend only the capacity left beyond all other
         // targets' required backing and the headroom already committed.
         let mut optical_headroom = frosted_glass::PLAN_BUDGET - optical_bytes;
-        let mut remaining_optical_minimum = optical_bytes;
+        let mut remaining_optical_minimum = backing_minimum;
         for target in &target_descriptors {
             if let Some(plan)=frosted_surfaces.get(&target.surface_id) {
                 remaining_optical_minimum -= plan.minimum_bytes;
@@ -8227,6 +8325,7 @@ impl WgpuRenderer {
                 }
             }
         }
+        self.frosted_glass.reserve_prefix_candidates(&self.device, optical_headroom);
 
         // ========================================================================
         // SPEC-HAL-163: TRANSITIONAL COMPATIBILITY LAYER
@@ -9069,13 +9168,18 @@ impl WgpuRenderer {
         -> Result<crate::renderer::RendererCompileOutcome<crate::renderer::MultiTargetDrawPlan>, crate::renderer::RendererCompileError> {
         use crate::renderer::RendererCompileOutcome as Outcome;
         let Some(plan) = candidate else {
+            self.frosted_glass.close_prefix_selection(&[]);
             return Ok(Outcome::NoTargets);
         };
         let Some(identity) = self.preparation_gate.clone() else {
+            self.frosted_glass.admit_prefix_observations();
             return Ok(Outcome::Ready(plan));
         };
         match identity.qualification() {
-            Ok(true) => Ok(Outcome::Ready(plan)),
+            Ok(true) => {
+                self.frosted_glass.admit_prefix_observations();
+                Ok(Outcome::Ready(plan))
+            },
             Ok(false) => {
                 self.suspended_compile = Some(SuspendedCompile::Multi(plan));
                 Ok(Outcome::Pending(identity))
@@ -9091,10 +9195,14 @@ impl WgpuRenderer {
         -> Result<crate::renderer::RendererCompileOutcome<SdfCompiledFrame>, crate::renderer::RendererCompileError> {
         use crate::renderer::RendererCompileOutcome as Outcome;
         let Some(identity) = self.preparation_gate.clone() else {
+            self.frosted_glass.admit_prefix_observations();
             return Ok(Outcome::Ready(frame));
         };
         match identity.qualification() {
-            Ok(true) => Ok(Outcome::Ready(frame)),
+            Ok(true) => {
+                self.frosted_glass.admit_prefix_observations();
+                Ok(Outcome::Ready(frame))
+            },
             Ok(false) => {
                 self.suspended_compile = Some(SuspendedCompile::Sdf(frame));
                 Ok(Outcome::Pending(identity))
@@ -9143,7 +9251,10 @@ impl WgpuRenderer {
         }
         match identity.qualification() {
             Ok(false) => Ok(None),
-            Ok(true) => Ok(self.suspended_compile.take()),
+            Ok(true) => {
+                self.frosted_glass.admit_prefix_observations();
+                Ok(self.suspended_compile.take())
+            },
             Err(error) => {
                 self.invalidate_compile_preparation();
                 Err(error)

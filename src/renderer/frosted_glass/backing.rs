@@ -12,6 +12,7 @@ use std::{
         atomic::{AtomicU8, Ordering},
     },
 };
+mod retained;
 
 const FREE: u8 = 0;
 const PREPARED: u8 = 1;
@@ -26,31 +27,37 @@ const SUBMISSION_UNCERTAIN: u8 = 7;
 /// automatic output Drop cannot certify disposal of a moved-out raw command.
 pub(crate) struct FrostUse {
     state: Arc<AtomicU8>,
+    additional: Vec<Arc<AtomicU8>>,
 }
 impl FrostUse {
+    fn states(&self) -> impl Iterator<Item = &Arc<AtomicU8>> {
+        std::iter::once(&self.state).chain(&self.additional)
+    }
     fn cancel_encoded(self) {
-        let _ =
-            self.state
-                .compare_exchange(ENCODED, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
+        for state in self.states() {
+            let _ = state.compare_exchange(ENCODED, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
+        }
     }
     fn begin_submission(&self) {
-        assert_eq!(
-            self.state.swap(SUBMISSION_UNCERTAIN, Ordering::AcqRel),
+        for state in self.states() { assert_eq!(
+            state.swap(SUBMISSION_UNCERTAIN, Ordering::AcqRel),
             ENCODED,
             "INV-385-CUSTODY: exact encoded command must be submitted once"
-        );
+        ); }
     }
     fn submitted(self, queue: &wgpu::Queue) {
-        assert_eq!(
-            self.state.swap(SUBMITTED, Ordering::AcqRel),
+        for state in self.states() { assert_eq!(
+            state.swap(SUBMITTED, Ordering::AcqRel),
             SUBMISSION_UNCERTAIN,
             "INV-385-CUSTODY: completion belongs to the actual queue handoff"
-        );
-        let state = self.state.clone();
-        crate::renderer::on_submitted_work_done(queue, move || state.store(COMPLETE, Ordering::Release));
+        ); }
+        let states: Vec<_> = self.states().cloned().collect();
+        crate::renderer::on_submitted_work_done(queue, move || {
+            for state in states { state.store(COMPLETE, Ordering::Release); }
+        });
     }
     fn export(self) {
-        self.state.store(UNCONFIRMED, Ordering::Release);
+        for state in self.states() { state.store(UNCONFIRMED, Ordering::Release); }
     }
 }
 
@@ -156,9 +163,9 @@ impl Drop for EncodedTargetCommands {
 }
 impl Drop for FrostUse {
     fn drop(&mut self) {
-        let _ =
-            self.state
-                .compare_exchange(ENCODED, UNCONFIRMED, Ordering::AcqRel, Ordering::Acquire);
+        for state in self.states() {
+            let _ = state.compare_exchange(ENCODED, UNCONFIRMED, Ordering::AcqRel, Ordering::Acquire);
+        }
     }
 }
 
@@ -412,10 +419,17 @@ pub(crate) struct FrostPool {
     pipelines: Option<Arc<FrostedPipelines>>,
     bloom_pipelines: Option<Arc<crate::renderer::bloom::pipelines::BloomPipelines>>,
     pipeline_fault: Arc<std::sync::atomic::AtomicBool>,
+    retained: Vec<retained::RetainedPrefix>,
+    prepared_prefix: HashMap<SurfaceId, retained::PreparedPrefix>,
+    observations: HashMap<SurfaceId, (Arc<super::prefix::PrefixWitness>, u8)>,
+    current_observations: HashMap<SurfaceId, (Arc<super::prefix::PrefixWitness>, bool)>,
+    unavailable_prefix: HashMap<SurfaceId, Arc<super::prefix::PrefixWitness>>,
+    device_lifetime: Option<crate::renderer::wgpu_renderer::DeviceLifetimeObservation>,
     pub allocations: u64,
 }
 impl FrostPool {
     pub fn begin_preparation(&mut self) {
+        self.cancel_prefix_preparation();
         // A superseded browser scope cannot qualify new bindings for another
         // generation. Ready entries retain the pipelines that built their groups.
         if self.prepared.values().any(|&index|
@@ -436,6 +450,7 @@ impl FrostPool {
         self.maintain();
     }
     pub fn maintain(&mut self) {
+        self.maintain_prefixes();
         if self.pipeline_fault.swap(false, Ordering::AcqRel) {
             self.pipelines = None;
             self.bloom_pipelines = None;
@@ -449,7 +464,8 @@ impl FrostPool {
         }
     }
     pub fn resident_bytes(&self) -> u64 {
-        resident_charge(self.entries.iter())
+        resident_charge(self.entries.iter()).checked_add(self.prefix_resident_bytes())
+            .expect("HAL385 retained storage is admitted within resident budget")
     }
     #[cfg(test)]
     pub(crate) fn state_counts(&self) -> [usize; 8] {
@@ -478,6 +494,7 @@ impl FrostPool {
         }).collect())
     }
     pub fn retire_surface(&mut self, surface: SurfaceId) {
+        self.retire_prefix(surface);
         if let Some(index) = self.prepared.remove(&surface) {
             let _ = self.entries[index].state.compare_exchange(
                 PREPARED,
@@ -558,9 +575,7 @@ impl FrostPool {
             });
         }
         self.maintain();
-        let occupied = resident_charge(
-            self.entries.iter().filter(|b| b.state.load(Ordering::Acquire) != FREE),
-        );
+        let occupied = self.prefix_resident_floor(&[]);
         // Earlier surfaces may spend optional capacity only after leaving the
         // later surfaces' minimum charge available. Exact admission/refusal
         // still follows the existing per-target order.
@@ -586,6 +601,7 @@ impl FrostPool {
         } else {
             let (capacity, bytes) = allocation_capacity(plan, dimension_limit, capacity_limit);
             if self.resident_bytes().checked_add(bytes).is_none_or(|total| total > super::RESIDENT_BUDGET) {
+                self.evict_idle_prefixes();
                 // Only free backing is evictable. Never wait or reclaim encoded,
                 // submitted or unconfirmed work to make a budget appear smaller.
                 for i in (0..self.entries.len()).rev() {
@@ -661,7 +677,8 @@ impl FrostPool {
                 plan.format,
                 wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST,
             );
             let scratch = scratch_capacity.iter().map(|extent| {
                 [
@@ -771,6 +788,10 @@ impl FrostPool {
                     let bloom = b.bloom.as_ref().expect("matched Bloom backing");
                     (&bloom.textures[i], &bloom.views[i])
                 }
+                PhysicalRole::CheckpointSource | PhysicalRole::CheckpointDestination => {
+                    let selected = self.prepared_prefix.get(&surface).expect("qualified checkpoint binding");
+                    (&selected.texture, &selected.view)
+                }
                 PhysicalRole::Terminal => continue,
             };
             textures.insert(handle, texture.clone());
@@ -831,6 +852,13 @@ impl FrostPool {
             return None;
         }
         let frozen = b.frozen.as_ref()?;
+        if self.prepared_prefix.contains_key(&surface) && !self.healthy() { return None; }
+        if b.state.load(Ordering::Acquire) != PREPARED { return None; }
+        let mut additional = Vec::new();
+        if let Some(prefix) = self.prepared_prefix.get(&surface) {
+            prefix.state.compare_exchange(PREPARED, ENCODED, Ordering::AcqRel, Ordering::Acquire).ok()?;
+            additional.push(prefix.state.clone());
+        }
         b.state
             .compare_exchange(PREPARED, ENCODED, Ordering::AcqRel, Ordering::Acquire)
             .ok()?;
@@ -846,6 +874,7 @@ impl FrostPool {
         });
         Some(FrostUse {
             state: b.state.clone(),
+            additional,
         })
     }
 }
@@ -873,17 +902,20 @@ mod tests {
         let state = Arc::new(AtomicU8::new(ENCODED));
         drop(FrostUse {
             state: state.clone(),
+            additional: Vec::new(),
         });
         assert_eq!(state.load(Ordering::Acquire), UNCONFIRMED);
         let state = Arc::new(AtomicU8::new(ENCODED));
         FrostUse {
             state: state.clone(),
+            additional: Vec::new(),
         }
         .cancel_encoded();
         assert_eq!(state.load(Ordering::Acquire), CANCELLED);
         let state = Arc::new(AtomicU8::new(SUBMITTED));
         drop(FrostUse {
             state: state.clone(),
+            additional: Vec::new(),
         });
         assert_eq!(
             state.load(Ordering::Acquire),
@@ -979,9 +1011,9 @@ mod tests {
             CANCELLED,
             "wrong queue disposes only the held original without submission"
         );
-        let warm = renderer.frosted_pool_for_test();
+        let mut warm = renderer.frosted_pool_for_test();
         assert_eq!(warm.0, 1);
-        for _ in 0..4 {
+        for frame in 0..8 {
             let compiled = renderer
                 .compile_multi(&plan)
                 .unwrap()
@@ -990,6 +1022,14 @@ mod tests {
                 .encode_compiled_target_for_test(&compiled, surface, &view)
                 .unwrap();
             let state = command.frost_use.as_ref().unwrap().state.clone();
+            let retained_uses = command.frost_use.as_ref().unwrap().additional.clone();
+            if frame == 2 {
+                assert_eq!(retained_uses.len(), 1, "actual checkpoint producer");
+                drop(command);
+                assert_eq!(state.load(Ordering::Acquire), CANCELLED);
+                for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), CANCELLED); }
+                continue;
+            }
             renderer.submit_compiled_target_for_test(command);
             gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             assert_eq!(
@@ -997,11 +1037,10 @@ mod tests {
                 COMPLETE,
                 "only actual original queue completion"
             );
-            assert_eq!(
-                renderer.frosted_pool_for_test(),
-                warm,
-                "warmed completed real backing allocations stabilize"
-            );
+            for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), COMPLETE); }
+            let current = renderer.frosted_pool_for_test();
+            if frame < 5 { warm = current; }
+            else { assert_eq!(current, warm, "completed scratch and retained content stabilize"); }
         }
         let compiled = renderer
             .compile_multi(&plan)
@@ -1011,12 +1050,14 @@ mod tests {
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .unwrap();
         let state = command.frost_use.as_ref().unwrap().state.clone();
+        let retained_uses = command.frost_use.as_ref().unwrap().additional.clone();
         drop(command);
         assert_eq!(
             state.load(Ordering::Acquire),
             CANCELLED,
             "sealed abandonment disposes the original before cancellation"
         );
+        for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), CANCELLED); }
         renderer.frosted_pool_for_test();
         let compiled = renderer
             .compile_multi(&plan)
@@ -1026,6 +1067,7 @@ mod tests {
             .encode_compiled_target_for_test(&compiled, surface, &view)
             .unwrap();
         let state = command.frost_use.as_ref().unwrap().state.clone();
+        let retained_uses = command.frost_use.as_ref().unwrap().additional.clone();
         // Exercise the exact production handoff transition without inventing a
         // fake completion. Uncertain cleanup remains charged even if this test
         // can deliberately discard a still-local command afterward.
@@ -1033,6 +1075,7 @@ mod tests {
         assert_eq!(state.load(Ordering::Acquire), SUBMISSION_UNCERTAIN);
         drop(uncertain);
         assert_eq!(state.load(Ordering::Acquire), SUBMISSION_UNCERTAIN);
+        for usage in retained_uses { assert_eq!(usage.load(Ordering::Acquire), SUBMISSION_UNCERTAIN); }
         let next = renderer
             .compile_multi(&plan)
             .unwrap()

@@ -595,6 +595,7 @@ impl WgpuRenderer {
         match self.image_textures.entry(reservation.texture_id) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(ImageTextureEntry {
+                    private_cpu_upload: false,
                     _texture: None,
                     view: front.view,
                     sampling: if front.nearest {

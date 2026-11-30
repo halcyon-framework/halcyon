@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **Frosted Glass execution** — Preserve initial clears, skip empty accumulator passes, and reuse an exact stable optical prefix only after its original queue command completes, within the existing memory budgets.
 - **Compact readouts at fractional scale** — Fit captions and values to the assigned content regions so snapped borders and fills no longer trigger premature truncation.
 - **TODO panel chrome** — Restore the task list's single-pixel viewport edges and use a compact Inspector group with a separate Notes section inside the scrolling pane.
 - **Divider visibility** — Draw separators above GroupBox fills so the lines remain visible.

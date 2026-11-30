@@ -3457,6 +3457,83 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
 
 #[cfg(target_os="macos")]
 #[test]
+fn frosted_glass_retained_prefix_exact_pixels_suffix_and_source_changes_on_metal() {
+    use crate::core::paint::{Color as PaintColor, FrostedGlassAppearance, RoundedCorners};
+    let evidence = std::env::temp_dir().join(format!("hal385-retained-{}-{}", std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    std::fs::create_dir_all(&evidence).unwrap();
+    for scale in [1.0_f32, 2.0] {
+        let (mut renderer, compositor, id) = setup_with_size_and_scale(64, 48, scale).expect("actual Metal");
+        assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+        let image = [220, 20, 80, 255, 10, 180, 230, 255, 30, 230, 60, 255, 240, 190, 10, 255];
+        renderer.register_image_rgba8_srgb(385_014, 2, 2, &image);
+        let scene = |shift: f32, suffix: Color| {
+            let mut s = SceneBuilder::new();
+            s.push_rect(RectF::new(0.0, 0.0, 64.0, 48.0), Color::from_linear(0.1, 0.2, 0.3, 1.0), 0, None);
+            s.push_image(RectF::new(shift, 0.0, 64.0, 48.0), 385_014, RectF::new(0.0, 0.0, 1.0, 1.0), Color::WHITE, 1, None);
+            for (rect, z) in [(RectF::new(3.0, 4.0, 38.0, 31.0), 10), (RectF::new(23.0, 12.0, 35.0, 29.0), 11)] {
+                s.push_frosted_glass(rect, RoundedCorners::uniform(3.0),
+                    &FrostedGlassAppearance::try_new(2.0, PaintColor::from_linear(0.2, 0.15, 0.1, 0.5), 0.7).unwrap(), z, None).unwrap();
+            }
+            s.push_rect(RectF::new(10.0, 15.0, 18.0, 12.0), suffix, 20, None);
+            s.build()
+        };
+        let compile = |renderer: &mut WgpuRenderer, scene| {
+            let plan = DrawPlanBuilder::new().build_multi(&HashMap::from([(id, scene)]),
+                compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0).unwrap();
+            renderer.compile_multi(&plan).unwrap().expect_ready("qualified current optical target")
+        };
+        let names = |compiled: &crate::renderer::MultiTargetDrawPlan| {
+            compiled.frosted_surfaces[&id].topology.passes_in_order().map(|p| p.name).collect::<Vec<_>>()
+        };
+        let mut original = None;
+        for frame in 0..7 {
+            let compiled = compile(&mut renderer, scene(0.0, Color::WHITE));
+            let passes = names(&compiled);
+            if frame <= 2 { assert!(!passes.contains(&"frost_prefix_restore")); }
+            if frame == 3 { assert!(passes.contains(&"frost_prefix_capture"), "{passes:?}"); }
+            if frame >= 4 {
+                assert!(passes.contains(&"frost_prefix_restore"), "{passes:?}");
+                assert!(!passes.iter().any(|p| p.starts_with("frost_horizontal") || p.starts_with("frost_vertical") || p.starts_with("frost_replace")));
+            }
+            let pixels = read_compiled_surface(&mut renderer, &compiled, id).unwrap();
+            if frame == 0 || frame == 4 {
+                std::fs::write(evidence.join(format!("dpr{scale}-frame{frame}.rgba")), &pixels).unwrap();
+            }
+            if let Some(expected) = &original { assert_eq!(expected, &pixels, "exact checkpoint pixels at DPR{scale}"); }
+            else { original = Some(pixels); }
+        }
+        let compiled = compile(&mut renderer, scene(0.0, Color::BLACK));
+        assert!(names(&compiled).contains(&"frost_prefix_restore"), "suffix changes do not invalidate prefix");
+        let changed_suffix = read_compiled_surface(&mut renderer, &compiled, id).unwrap();
+        renderer.register_image_rgba8_srgb(385_014, 2, 2, &image);
+        let ordinary = compile(&mut renderer, scene(0.0, Color::BLACK));
+        assert!(!names(&ordinary).contains(&"frost_prefix_restore"), "same bytes in a new source generation are a miss");
+        assert_eq!(changed_suffix, read_compiled_surface(&mut renderer, &ordinary, id).unwrap());
+        let moved = compile(&mut renderer, scene(2.0, Color::BLACK));
+        assert!(!names(&moved).contains(&"frost_prefix_restore"));
+        assert_ne!(changed_suffix, read_compiled_surface(&mut renderer, &moved, id).unwrap());
+        let gpu = renderer.gpu_resources();
+        let external = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("HAL385 externally writable source rejection"),
+            size: wgpu::Extent3d { width: 2, height: 2, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+        });
+        renderer.register_image_texture(385_014, external.clone());
+        for _ in 0..5 {
+            let compiled = compile(&mut renderer, scene(0.0, Color::WHITE));
+            assert!(!names(&compiled).iter().any(|p| p.starts_with("frost_prefix_")), "ownership transfer does not certify immutable texels");
+            let _ = read_compiled_surface(&mut renderer, &compiled, id).unwrap();
+        }
+        println!("HAL385_METAL retained prefix DPR={scale}: exact ordinary/capture/hit RGBA; changing suffix; source generation/geometry misses; pool={:?}", renderer.frosted_pool_for_test());
+    }
+    println!("HAL385_RETAINED raw RGBA evidence={}", evidence.display());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn frosted_glass_real_metal_current_prefix_gaussian_and_replacement_1x_2x() {
     use crate::core::paint::{Color as PaintColor,FrostedGlassAppearance,RoundedCorners as Corners};
     use crate::core::text_engine::TextEngine;
@@ -3596,6 +3673,42 @@ fn frosted_glass_real_metal_current_prefix_gaussian_and_replacement_1x_2x() {
         }
         assert!(cores>0,"actual native font produced sharp opaque foreground ink");
         println!("HAL385_METAL sharp_foreground DPR={scale} opaque_core_pixels={cores}");
+
+        let clear = Color::from_linear(0.08, 0.15, 0.23, 1.0);
+        let mut empty = SceneBuilder::new().build();
+        empty.clear_color = clear;
+        let base = render_scene_at_scale(&mut renderer, &compositor, id, empty, scale);
+        let mut expected: Vec<_> = base.chunks_exact(4).map(|pixel| [
+            frost_decode(pixel[0] as f64 / 255.0),
+            frost_decode(pixel[1] as f64 / 255.0),
+            frost_decode(pixel[2] as f64 / 255.0),
+            pixel[3] as f64 / 255.0,
+        ]).collect();
+        frost_cpu_oracle(&mut expected, width, height, scale, first_rect, corners, &first);
+        let overlay = RectF::new(50.0, 2.0, 12.0, 4.0);
+        let mut scene = SceneBuilder::new();
+        scene.push_frosted_glass(first_rect, corners, &first, 10, None).unwrap();
+        scene.push_rect(overlay, Color::from_linear(0.0, 1.0, 0.0, 1.0),
+            crate::core::paint::LAYER_OVERLAY, None);
+        let mut scene = scene.build();
+        scene.clear_color = clear;
+        let actual = render_scene_at_scale(&mut renderer, &compositor, id, scene, scale);
+        for y in 0..height {
+            for x in 0..width {
+                let index = y * width + x;
+                let in_overlay = overlay.contains(Point::new(
+                    (x as f32 + 0.5) / scale, (y as f32 + 0.5) / scale,
+                ));
+                let expected = if in_overlay { [0.0, 1.0, 0.0, 1.0] } else { expected[index] };
+                for channel in 0..4 {
+                    let value = if channel == 3 { expected[channel] } else { frost_encode(expected[channel]) };
+                    let code = (value.clamp(0.0, 1.0) * 255.0).round() as i16;
+                    assert!((i16::from(actual[index * 4 + channel]) - code).abs() <= 2,
+                        "empty initial clear and nonempty Overlay DPR={scale} pixel=({x},{y}) channel={channel}");
+                }
+            }
+        }
+        println!("HAL385_METAL empty_initial_clear_and_nonempty_overlay DPR={scale}");
     }
     println!("HAL385_METAL evidence={}",evidence.display());
 }
@@ -3868,7 +3981,8 @@ fn frosted_glass_raw_command_replacement_retains_unconfirmed_backing() {
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert_eq!(renderer.frosted_pool_states_for_test()[6],1,"late actual raw completion cannot reauthenticate an exported lease");
     let final_plan=renderer.compile_multi(&plan).unwrap().expect_ready("native Compile must be ready");
-    assert_eq!(renderer.frosted_pool_for_test(),after);
+    assert_eq!(renderer.frosted_pool_for_test(),(after.0 + 1, after.1 + 4 * 40 * 32),
+        "the two admitted ordinary observations may reserve only one distinct checkpoint; exported scratch remains charged");
     assert_eq!(renderer.frosted_pool_states_for_test()[6],1);
     let exported_then_dropped=renderer.encode_compiled_target_for_test(&final_plan,id,&target.create_view(&Default::default())).unwrap().into_raw();
     drop(exported_then_dropped);
