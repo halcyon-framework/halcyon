@@ -91,6 +91,39 @@ not a release schedule or a commitment to deliver particular features.
 - Improve API documentation, troubleshooting guidance, and the practical
   examples alongside the existing architectural documentation.
 
+### Repository-backed documentation workspace
+
+Develop a wiki-like documentation workspace on the Halcyon website, built
+with Halcyon itself. It should be a useful application for developers and
+readers, not merely a demonstration. Its direction follows
+[the project philosophy](PHILOSOPHY.md).
+
+- Use the actual public Halcyon repository documents as the content source:
+  guides, specifications, and related project material. Display a known
+  repository revision without maintaining parallel editable copies.
+- Reuse the existing [read-only Markdown viewer](docs/specs/SPEC-HAL-390-Native-Markdown-Viewer.md)
+  and extend it where needed for faithful document presentation, selectable
+  text, ordinary copying, and native and browser reading ergonomics.
+- Provide a navigable document tree, section outlines, corpus-wide search,
+  stable document and section addressing, and working internal links.
+- Understand the guide metadata defined by
+  [HAL-309](docs/specs/SPEC-HAL-309-Documentation-System.md), the existing
+  specification references, and the planned structured SPEC metadata. Use
+  those relationships for navigation, backlinks, dependency exploration,
+  and explicit visibility of document status, authority, and revision.
+  Derived indexes do not replace the original documents or create a second
+  canonical registry. Preserve existing reference meanings during any
+  metadata migration and report unresolved references rather than guessing.
+- Explore version-aware annotations, discussions, and commenting in a later
+  development stage. Keep collaboration state separate from the source
+  documents and do not confuse discussion with adopted specification authority.
+
+The full workspace, semantic navigation, search, and collaboration facilities
+are planned application capabilities. They are not part of the currently
+delivered Markdown viewer. Their design and implementation will follow the
+applicable framework contracts without turning the UI framework into a
+documentation-specific engine.
+
 ## Further development
 
 - Improve the completeness and consistency of existing widgets, layouts,

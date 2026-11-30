@@ -8,6 +8,16 @@ Halcyon is designed for native and browser applications, from ordinary interface
 
 [Website](https://halcyon-framework.org/) · [Live Showcase](https://halcyon-framework.org/showcase) · [Documentation](docs/guide/index.md) · [crates.io](https://crates.io/crates/halcyon-rs)
 
+## Rust beyond systems programming
+
+**The software people use every day deserves the same engineering attention as the systems running underneath it.**
+
+Halcyon is intended to make Rust a practical choice for everyday application development, from small personal tools to complex enterprise workspaces. This includes content management systems (CMS), ERP and CRM applications, administrative interfaces, interactive websites, document and knowledge systems, analytical tools, and ZeroUI or agent-oriented applications that need rich visual presentation when appropriate.
+
+Tables, trees, forms, editors, menus, navigation, text selection, and predictable interaction are just as important to this direction as advanced GPU rendering. The aim is not to deliver ready-made business systems, but to give application developers a coherent UI foundation on which to build them.
+
+Read [PHILOSOPHY.md](PHILOSOPHY.md) for the reasoning behind this application focus and the broader opportunity for Rust.
+
 <table>
   <tr>
     <td align="center" valign="top" width="33%">
@@ -41,6 +51,7 @@ Import windowing types through `halcyon::winit` to use the framework's windowing
 
 - [Getting started](docs/guide/getting-started.md)
 - [Documentation index](docs/guide/index.md)
+- [Project philosophy](PHILOSOPHY.md)
 - [Design philosophy and architectural rationale](docs/guide/design-rationale.md)
 - [Roadmap](ROADMAP.md)
 - [Web Showcase](examples/web_showcase/README.md)
