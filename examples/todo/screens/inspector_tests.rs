@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Task;
+use super::super::super::model::Task;
 use halcyon::core::app::{UiThreadConfig, spawn_ui_thread};
 use halcyon::core::event::{
     KeyCode, KeyState, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice, RawButtonState,
