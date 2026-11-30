@@ -301,10 +301,17 @@ pub(crate) struct Planner {
 
 impl Planner {
     pub(crate) fn new(today: NaiveDate) -> Self {
+        let tasks: BTreeMap<_, _> = fixtures::tasks(today).map(|task| (task.id, task)).collect();
+        let next_id = tasks
+            .keys()
+            .next_back()
+            .map_or(0, |id| id.0)
+            .checked_add(1)
+            .expect("task identity exhausted");
         Self {
-            tasks: fixtures::tasks(today).map(|task| (task.id, task)).collect(),
+            tasks,
             drafts: BTreeMap::new(),
-            next_id: 25,
+            next_id,
             filters: Filters::default(),
             today,
             current: None,
@@ -725,12 +732,13 @@ mod tests {
         assert_eq!(
             planner.counts(),
             Counts {
-                total: 24,
+                total: 72,
                 today: 6,
                 overdue: 2,
-                completed: 10
+                completed: 28
             }
         );
+        assert_eq!(planner.ordered_ids(&[]).len(), 72);
         assert_eq!(planner.current(), None);
         planner.filter(|f| f.project = ProjectScope::Group(ProjectGroup::Work));
         planner.filter(|f| f.status = StatusFilter::Open);
@@ -813,11 +821,11 @@ mod tests {
         planner.filter(|f| f.status = StatusFilter::Completed);
         assert_eq!(planner.current(), None);
         assert!(planner.has_draft(id));
-        assert_eq!(planner.counts().completed, 10);
+        assert_eq!(planner.counts().completed, 28);
         planner.complete(id, true);
         assert_eq!(planner.draft(id).unwrap().notes, "Draft notes");
         assert!(planner.draft(id).unwrap().completed);
-        assert_eq!(planner.counts().completed, 11);
+        assert_eq!(planner.counts().completed, 29);
         planner.filter(|f| f.status = StatusFilter::All);
         planner.select(id);
         assert_eq!(planner.current(), Some(id));
@@ -833,7 +841,7 @@ mod tests {
         let first = planner
             .create("New reading".into(), ProjectId::Rust)
             .unwrap();
-        assert_eq!(first, TaskId(25));
+        assert_eq!(first, TaskId(73));
         assert_eq!(planner.current(), Some(first));
         let task = planner.task(first).unwrap();
         assert_eq!(
@@ -848,15 +856,15 @@ mod tests {
         assert!(!task.completed && task.tags.is_empty() && task.notes.is_empty());
         planner.complete(first, true);
         let copy = planner.duplicate(first).unwrap();
-        assert_eq!(copy, TaskId(26));
+        assert_eq!(copy, TaskId(74));
         assert_ne!(copy, first);
         assert_eq!(planner.task(copy).unwrap().title, "New reading (copy)");
         assert!(!planner.task(copy).unwrap().completed);
-        assert_eq!(planner.counts().progress(), 11.0 / 26.0);
+        assert_eq!(planner.counts().progress(), 29.0 / 74.0);
         planner.edit(copy, Edit::Notes("Only this draft".into()));
         assert!(planner.delete(copy));
         assert!(!planner.has_draft(copy));
         assert!(planner.task(first).is_some());
-        assert_eq!(planner.counts().progress(), 11.0 / 25.0);
+        assert_eq!(planner.counts().progress(), 29.0 / 73.0);
     }
 }

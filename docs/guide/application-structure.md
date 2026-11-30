@@ -88,7 +88,7 @@ the normal leave/unmount lifecycle. See the [concrete source seam](../../example
 
 ## Model, provider and draft flow
 
-The 24 fixtures have stable TaskId and ProjectId values, and civil due dates
+The 72 fixtures have stable TaskId and ProjectId values, and civil due dates
 relative to the local date at launch. NodeId identifies mounted widgets,
 separately from domain identity. TreeView focus testimony selects project scope;
 ListView focus/activation identifies the exact task to edit. The initial screen

@@ -891,6 +891,7 @@ mod tests {
         let model = Rc::new(RefCell::new(Planner::new(
             NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(),
         )));
+        let initial_count = model.borrow().counts().total;
         let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
         let initial = Rc::clone(&source.presentation.borrow());
         source.project(None);
@@ -904,7 +905,7 @@ mod tests {
         );
         assert!(source.presentation.borrow().rows.is_empty());
         assert!(source.cells.is_empty());
-        assert_eq!(initial.rows.len(), 24);
+        assert_eq!(initial.rows.len(), initial_count);
 
         model
             .borrow_mut()
@@ -948,10 +949,11 @@ mod tests {
         let model = Rc::new(RefCell::new(Planner::new(
             NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(),
         )));
+        let initial_counts = model.borrow().counts();
         let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
         let first = RowId::from_raw(9);
         let initial_revision = source.order_revision();
-        assert!(matches!(source.extent(), Extent::Exact(24)));
+        assert!(matches!(source.extent(), Extent::Exact(count) if count == initial_counts.total));
         assert!(source.capabilities(first, DONE).editable);
 
         model.borrow_mut().filter(|f| f.query = "asdasd".into());
@@ -969,14 +971,14 @@ mod tests {
         assert_eq!(source.read_cell(first, DONE), ValueState::Missing);
         assert!(!source.capabilities(first, DONE).editable);
         assert!(!source.commit_cell(first, DONE, CellValue::Bool(false)));
-        assert_eq!(model.borrow().counts().completed, 10);
+        assert_eq!(model.borrow().counts().completed, initial_counts.completed);
 
         model.borrow_mut().filter(|f| f.query.clear());
         assert_eq!(
             source.drain_invalidation_events(),
             [DataInvalidationEvent::BaseOrderReplaced]
         );
-        assert!(matches!(source.extent(), Extent::Exact(24)));
+        assert!(matches!(source.extent(), Extent::Exact(count) if count == initial_counts.total));
         assert_ne!(source.order_revision(), empty_revision);
         assert!(source.capabilities(first, DONE).editable);
         assert!(model.borrow().current().is_none());
