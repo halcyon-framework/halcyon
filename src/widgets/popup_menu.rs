@@ -20,6 +20,11 @@ pub struct PopupMenu {
 }
 
 impl PopupMenu {
+    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
+        self.overlay.prepare(text, theme, self.controller.borrow().surface(), (owner.x, owner.y), POPUP_MIN_WIDTH, owner, viewport)
+    }
+    pub(crate) fn window_menu_open(&self) -> bool { self.overlay.window_popup_open(self.controller.borrow().surface()) }
+
     pub fn new(controller: PopupMenuHandle) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -84,12 +89,10 @@ impl Widget for PopupMenu {
             }
             _ => {
                 let mut ctrl = self.controller.borrow_mut();
-                let consumed = self
-                    .overlay
-                    .handle_event(ctrl.surface_mut(), event, false)
-                    .unwrap_or(false);
-                if consumed {
-                    cx.invalidate_layout();
+                let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, false);
+                let consumed = reply.unwrap_or(false);
+                if changed {
+                    cx.invalidate_paint();
                 }
                 consumed
             }

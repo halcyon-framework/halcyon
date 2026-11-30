@@ -157,6 +157,14 @@ pub struct MenuBar {
 }
 
 impl MenuBar {
+    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
+        let cell = self.open_title.and_then(|index| self.title_rects.get(index));
+        let anchor = cell.map_or((owner.x, owner.y), |cell| (owner.x + cell.x, owner.bottom()));
+        let min_width = cell.map_or(POPUP_MIN_WIDTH, |cell| cell.width.max(POPUP_MIN_WIDTH));
+        self.overlay.prepare(text, theme, &self.surface, anchor, min_width, owner, viewport)
+    }
+    pub(crate) fn window_menu_open(&self) -> bool { self.overlay.window_popup_open(&self.surface) }
+
     pub fn new(mailbox: Rc<RefCell<MenuBarMailbox>>) -> Self {
         let sink: Rc<Cell<Option<MenuItemId>>> = Rc::new(Cell::new(None));
         Self {
@@ -316,17 +324,7 @@ impl MenuBar {
     /// True when (widget-local) point lies inside the open popup. Popup origin
     /// is the anchor this widget paints with: (open cell x, bar height).
     fn point_in_open_popup(&self, x: f32, y: f32) -> bool {
-        let Some(idx) = self.open_title else {
-            return false;
-        };
-        let Some(cell) = self.title_rects.get(idx) else {
-            return false;
-        };
-        let px = cell.x;
-        let py = self.bar_height;
-        let w = self.overlay.cached_popup_width();
-        let h = self.overlay.cached_popup_height();
-        x >= px && x < px + w && y >= py && y < py + h
+        self.open_title.is_some() && self.overlay.contains_local_point((x, y))
     }
 
     /// Pointer hover bookkeeping. Returns true when the hovered title changed.
@@ -570,6 +568,13 @@ impl Widget for MenuBar {
                         return false;
                     }
                     if self.policy.horizontal_traversal {
+                        let cascade = self.surface.level_count() > 1 || self.surface.items().iter()
+                            .any(|item| matches!(item, crate::model::menu_item::MenuItem::ActionRow { submenu: Some(_), .. }));
+                        if cascade && matches!(ke.key_code, KeyCode::Left | KeyCode::Right) {
+                            let (_, changed) = self.overlay.handle_event_observed(cx, &mut self.surface, event, true);
+                            if changed { cx.invalidate_paint(); }
+                            return true;
+                        }
                         match ke.key_code {
                             KeyCode::Left => {
                                 self.traverse(-1);
@@ -588,10 +593,11 @@ impl Widget for MenuBar {
             }
 
             // ---- Delegate everything else to the overlay (INV-D1) ----
-            if let Some(consumed) = self.overlay.handle_event(&mut self.surface, event, true) {
+            let (reply, changed) = self.overlay.handle_event_observed(cx, &mut self.surface, event, true);
+            if let Some(consumed) = reply {
                 self.reconcile_after_overlay();
-                if consumed {
-                    cx.invalidate_layout();
+                if changed {
+                    cx.invalidate_paint();
                 }
                 return consumed;
             }

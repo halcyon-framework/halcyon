@@ -652,6 +652,7 @@ pub struct WidgetTree {
     custom_render_participant_nodes: Vec<NodeId>,
     /// Retained consumers of the Plot-owned market presentation projection.
     aligned_order_book_nodes: Vec<NodeId>,
+    menu_surface_nodes: Vec<NodeId>,
     /// SPEC-HAL-131C: Input projection snapshots for virtualizing containers.
     /// INV-PROJECTION-SNAPSHOT-1: Computed during layout_tree(), read-only after.
     /// Maps container NodeId -> InputProjection for all registered virtualizing containers.
@@ -915,6 +916,23 @@ impl WidgetTree {
     }
 
     /// HAL391: current mount + framework appearance, prepared before Paint only.
+    pub(crate) fn prepare_menu_surface_projections(&mut self, root: NodeId,
+        theme: &crate::core::theme::Theme, text: &mut dyn crate::core::text_engine::TextEngine,
+        interpolated: &crate::core::layout_transition::InterpolatedVisualRects) {
+        let Some(viewport) = self.get_rect(root) else { return; };
+        for index in 0..self.menu_surface_nodes.len() {
+            let id = self.menu_surface_nodes[index];
+            let Some(node) = self.node(id) else { continue; };
+            if !self.is_descendant_or_same(id, root) || node.last_constraints.is_none() { continue; }
+            let rect = interpolated.get(&node.id).copied().unwrap_or(node.absolute_paint_rect);
+            let scroll = self.cumulative_scroll_offset(id);
+            let owner = RectF::new(rect.x - scroll.0, rect.y - scroll.1, rect.width, rect.height);
+            if crate::widgets::menu_surface::prepare_widget(node.widget.as_ref(), text, theme, owner, viewport) {
+                self.mark_paint_dirty(id);
+            }
+        }
+    }
+
     pub(crate) fn prepare_cell_edges(
         &mut self,
         root: NodeId,
@@ -1214,7 +1232,9 @@ impl WidgetTree {
             .widget
             .as_any()
             .downcast_ref::<crate::widgets::button::Button>()
-            .and_then(|button| button.sdf_request_snapshot());
+            .and_then(|button| button.sdf_request_snapshot())
+            .or_else(|| node.widget.as_any().downcast_ref::<crate::widgets::dropdown_menu::DropdownMenu>()
+                .and_then(|menu| menu.sdf_request_snapshot()));
         let Some(request) = request else {
             self.remove_button_sdf_request(owner);
             return;
@@ -1531,6 +1551,7 @@ impl WidgetTree {
             scroll_intent_admission: Default::default(),
             custom_render_participant_nodes: Vec::new(),
             aligned_order_book_nodes: Vec::new(),
+            menu_surface_nodes: Vec::new(),
             input_projections: HashMap::new(),
             layout_transition_store: LayoutTransitionStore::new(),
             authority_registry: AuthorityRegistry::new(),
@@ -1675,6 +1696,7 @@ impl WidgetTree {
             self.custom_render_participant_nodes.push(node_id);
         }
         self.index_aligned_order_book(node_id);
+        self.index_menu_surface(node_id);
 
         // SPEC-HAL-190: Register authority if widget provides one
         if let Some(node) = self.nodes[node_id.0].as_ref() {
@@ -1762,6 +1784,7 @@ impl WidgetTree {
             self.custom_render_participant_nodes.push(node_id);
         }
         self.index_aligned_order_book(node_id);
+        self.index_menu_surface(node_id);
 
         // SPEC-HAL-190: Register authority if widget provides one
         if let Some(node) = self.nodes[node_id.0].as_ref() {
@@ -1860,6 +1883,7 @@ impl WidgetTree {
             self.custom_render_participant_nodes
                 .retain(|&id| id != current_id);
             self.aligned_order_book_nodes.retain(|&id| id != current_id);
+            self.menu_surface_nodes.retain(|&id| id != current_id);
 
             // SPEC-HAL-190: Unregister authority from registry
             self.authority_registry.unregister(current_id);
@@ -1919,6 +1943,15 @@ impl WidgetTree {
                 .is::<crate::widgets::aligned_order_book::AlignedOrderBook>()
         }) {
             self.aligned_order_book_nodes.push(node_id);
+        }
+    }
+
+    fn index_menu_surface(&mut self, node_id: NodeId) {
+        if self.nodes[node_id.0]
+            .as_ref()
+            .is_some_and(|node| crate::widgets::menu_surface::is_host(node.widget.as_ref()))
+        {
+            self.menu_surface_nodes.push(node_id);
         }
     }
 
@@ -4278,6 +4311,8 @@ impl WidgetTree {
         self.aligned_order_book_nodes
             .retain(|&registered| registered != node_id);
         self.index_aligned_order_book(node_id);
+        self.menu_surface_nodes.retain(|&id| id != node_id);
+        self.index_menu_surface(node_id);
         self.assemble_composite_editor(node_id);
         self.index_pending_text_handoff(node_id);
     }
@@ -6831,6 +6866,33 @@ mod tests {
     }
 
     /// SPEC-HAL-088 Stage 5: Scroll container emits clip node with viewport rect.
+    #[test]
+    fn menu_surface_typed_mount_index_tracks_replacement_removal_and_slot_reuse() {
+        use crate::widgets::{dropdown_menu::DropdownMenu, label::Label};
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("Root")), None, 0);
+        for _ in 0..32 {
+            tree.add_child(root, Box::new(Label::new("Non-menu")), None, 0);
+        }
+        assert!(tree.menu_surface_nodes.is_empty());
+        let (handle, _) = crate::model::dropdown_menu::dropdown_menu_handle();
+        let menu = tree.add_child(root, Box::new(DropdownMenu::new(handle.clone(), "Menu")), None, 0);
+        assert_eq!(tree.menu_surface_nodes, vec![menu]);
+        tree.replace_widget_only(menu, Box::new(Label::new("Replacement")));
+        assert!(tree.menu_surface_nodes.is_empty());
+        tree.replace_widget_only(menu, Box::new(DropdownMenu::new(handle.clone(), "Again")));
+        assert_eq!(tree.menu_surface_nodes, vec![menu]);
+        tree.remove_node(menu);
+        assert!(tree.menu_surface_nodes.is_empty());
+        let reused = tree.add_child(root, Box::new(Label::new("Reused slot")), None, 0);
+        assert_eq!(menu, reused);
+        assert!(tree.menu_surface_nodes.is_empty());
+        tree.replace_widget_only(root, Box::new(DropdownMenu::new(handle, "Root menu")));
+        assert_eq!(tree.menu_surface_nodes, vec![root]);
+        tree.remove_node(root);
+        assert!(tree.menu_surface_nodes.is_empty());
+    }
+
     #[test]
     fn test_SPEC088_clip_node_for_scroll_container() {
         let _guard = LayoutAuthorityGuard::enter();

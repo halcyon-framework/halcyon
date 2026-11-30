@@ -27,6 +27,15 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
+    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
+        let ctrl = self.controller.borrow();
+        let anchor = ctrl.anchor().map_or((owner.x, owner.y), |anchor| anchor.origin());
+        let changed = self.overlay.prepare(text, theme, ctrl.surface(), anchor, POPUP_MIN_WIDTH, owner, viewport);
+        if let Some(sink) = &self.popup_rect_sink { sink.set(self.overlay.chain_bounds()); }
+        changed
+    }
+    pub(crate) fn window_menu_open(&self) -> bool { self.overlay.window_popup_open(self.controller.borrow().surface()) }
+
     pub fn new(controller: ContextMenuHandle) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -102,17 +111,6 @@ impl Widget for ContextMenu {
         };
         let (anchor_x, anchor_y) = anchor.origin();
 
-        if let Some(sink) = &self.popup_rect_sink {
-            let rect = MenuSurfaceOverlay::compute_popup_rect(
-                cx.text_engine,
-                cx.theme,
-                ctrl.surface(),
-                (anchor_x, anchor_y),
-                POPUP_MIN_WIDTH,
-            );
-            sink.set(rect);
-        }
-
         // ContextMenu uses popup_rect as owner_abs_rect (None → overlay computes from popup).
         // Widget rect passed for coordinate offset computation.
         self.overlay.paint(
@@ -136,13 +134,10 @@ impl Widget for ContextMenu {
 
         // ContextMenu routes all events (any button dismisses outside popup).
         let mut ctrl = self.controller.borrow_mut();
-        let previous_highlight = ctrl.surface().highlighted_index();
-        let consumed = self
-            .overlay
-            .handle_event(ctrl.surface_mut(), event, false)
-            .unwrap_or(false);
-        if consumed || previous_highlight != ctrl.surface().highlighted_index() {
-            cx.invalidate_layout();
+        let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, false);
+        let consumed = reply.unwrap_or(false);
+        if changed {
+            cx.invalidate_paint();
         }
         consumed
     }
@@ -220,6 +215,8 @@ impl Screen for ContextMenuScreen {
             KeyCode::Up => {
                 self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_highlight(false))
             }
+            KeyCode::Right => self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_right()),
+            KeyCode::Left => self.update_menu_with(|ctrl| ctrl.surface_mut().navigate_left()),
             KeyCode::Enter | KeyCode::Space => {
                 let selected =
                     self.update_menu_with(|ctrl| ctrl.surface_mut().select_highlighted());

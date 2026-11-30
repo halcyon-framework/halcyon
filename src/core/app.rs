@@ -4334,6 +4334,7 @@ fn prepare_scene_paint(
         // TransitionAuthorityGuard drops here - before paint begins
     };
     retained_cache.qualify_sdf_requests_after_layout(widget_tree, root, custom_render_target);
+    widget_tree.prepare_menu_surface_projections(root, theme, text_engine, &interpolated_rects);
     widget_tree.prepare_cell_edges(root, appearance.as_ref());
     let custom_render_outcome = custom_render_target
         .map_or_else(
@@ -5623,7 +5624,7 @@ struct RetainedWidgetScene {
     key_widget_map: HashMap<SceneNodeKey, u64>,
 }
 
-// Closed DateTimePicker contribution. It is not a generic unclipped overlay
+// Closed DateTimePicker/shared MenuSurface contribution. It is not a generic unclipped overlay
 // export or a MAIN-affordance member. Original popup Z and input owner survive.
 #[derive(Clone)]
 struct DateTimeWindowPopup {
@@ -5632,7 +5633,7 @@ struct DateTimeWindowPopup {
 }
 
 fn date_time_window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
-    widget
+    crate::widgets::menu_surface::window_popup_open(widget) || widget
         .as_any()
         .downcast_ref::<crate::widgets::date_time_picker::DateTimePicker>()
         .is_some_and(|picker| picker.window_popup_open())

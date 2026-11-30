@@ -6,6 +6,8 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **Cascading menus** — Realize nested MenuSurface declarations as a single owner-qualified session with prepared geometry, position-aware branch disclosure, keyboard navigation, first-exit pointer disarm and once-only leaf emission. Preserve flat menu hosts.
+- **DropdownMenu trigger and Capture** — Use the existing keyboard Capture lifecycle and deferred availability, registered caret, and opt-in V3 SDF trigger with independent open/hover cues and existing material custody.
 - **App modal composition** — Preserve complete modal-subtree ordering above the base screen across rendering pipelines, with owner-qualified window popups and compile-owned continuation ranges. Existing local Z values and input ownership remain unchanged.
 - **Low-level composition compatibility** — RetainedFragmentNode, DrawBatchKey and PathDraw carry internal modal-order metadata and can no longer be constructed by external struct literals. Use the existing scene builder and batch/path construction APIs.
 - **ListView header and selection** — Keep column settings visible on header hover or while open, reserve their existing header paint and input region, and expose the reducer-owned selected-row count without changing selection semantics.

@@ -203,7 +203,7 @@ pub(crate) struct ButtonSdfRequestSnapshot {
 }
 
 #[derive(Default)]
-struct ButtonSdfRequestState {
+pub(crate) struct ButtonSdfRequestState {
     prospective: Option<ButtonSdfRestingProfile>,
     published: Option<ButtonSdfRestingProfile>,
     published_basis: Option<ChampagneV4Basis>,
@@ -250,13 +250,24 @@ impl ButtonSdfRequestState {
         prepared_style_controls: bool,
         facts: ButtonAppearanceFacts,
     ) -> Result<(), ButtonSdfRequestError> {
+        self.publish_inputs(prepared_style_controls, facts.enabled, facts.pressed, facts.hovered)
+    }
+
+    /// Closed additional V3 consumer: no Button appearance facts or selector.
+    pub(crate) fn publish_v3(&mut self, enabled: bool, dark: bool) -> Result<(), ButtonSdfRequestError> {
+        self.request(Some(if dark { ButtonSdfRestingProfile::DarkV3 } else { ButtonSdfRestingProfile::LightV3 }))?;
+        self.publish_inputs(false, enabled, false, false)
+    }
+
+    fn publish_inputs(&mut self, prepared_style_controls: bool, enabled: bool, physical_pressed: bool, hovered_input: bool)
+        -> Result<(), ButtonSdfRequestError> {
         let champagne = self.prospective == Some(ButtonSdfRestingProfile::ChampagneV4);
-        let basis = champagne.then_some(if facts.enabled {
+        let basis = champagne.then_some(if enabled {
             ChampagneV4Basis::Enabled
         } else {
             ChampagneV4Basis::Disabled
         });
-        let suppressed = prepared_style_controls || (!facts.enabled && !champagne);
+        let suppressed = prepared_style_controls || (!enabled && !champagne);
         let stable_basis = self
             .prospective
             .is_some_and(ButtonSdfRestingProfile::uses_basis_revision)
@@ -267,12 +278,12 @@ impl ButtonSdfRequestState {
             && (self.prospective != self.published
                 || suppressed != self.suppressed
                 || basis != self.published_basis);
-        let pressed = !suppressed && facts.enabled
+        let pressed = !suppressed && enabled
             && self
                 .prospective
                 .is_some_and(ButtonSdfRestingProfile::follows_press)
-            && facts.pressed;
-        let hovered = !suppressed && champagne && facts.enabled && facts.hovered;
+            && physical_pressed;
+        let hovered = !suppressed && champagne && enabled && hovered_input;
         let interaction_changed =
             pressed != self.published_pressed || hovered != self.published_hovered;
         if !self.pending && !interaction_changed && !basis_changed {
@@ -317,7 +328,7 @@ impl ButtonSdfRequestState {
         Ok(())
     }
 
-    fn snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
+    pub(crate) fn snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
         if self.suppressed {
             return None;
         }

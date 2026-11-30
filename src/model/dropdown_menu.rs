@@ -43,6 +43,15 @@ impl DropdownMenuController {
         self.surface.dismiss();
     }
 
+    /// Capture teardown follows a successful leaf emission too. That emission
+    /// already retired the surface and must survive until its consumer reads it.
+    pub(crate) fn retire_capture(&mut self) {
+        self.anchor_rect = None;
+        if self.surface.is_open() {
+            self.surface.dismiss();
+        }
+    }
+
     /// Emit selection to external sink, then dismiss. Zero retention.
     pub fn select(&mut self, id: MenuItemId) {
         self.surface.select_id(id);

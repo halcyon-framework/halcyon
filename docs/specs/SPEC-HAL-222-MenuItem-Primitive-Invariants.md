@@ -242,3 +242,7 @@ Those are layered elsewhere.
 - Safe to reuse everywhere
 
 This SPEC locks MenuItem as a **pure action primitive**.
+
+## Scoped declarative hierarchy clarification — 2026-11-29
+
+The existing public MenuItem::ActionRow.submenu: Option<Vec<MenuItem>> is inert declaration data supplied by the menu consumer, not child-widget ownership, recursive rendered composition, runtime menu state or a second interaction authority. Preserve that public data shape. HAL-223's admitted shared orchestration alone interprets a nonempty submenu declaration as a navigation branch; branch activation does not emit its id to the external action sink, and disabled branches cannot open. Only a qualified enabled leaf emits its actual existing MenuItemId once. Empty declarations do not create a fake active submenu; reject them as unavailable branches rather than silently executing the parent action. This narrowly reconciles §§1/A1/E1/E2 with the existing data declaration and HAL-223's separate surfaces; all other inertness and explicit activation law survives.

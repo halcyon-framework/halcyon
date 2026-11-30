@@ -6,6 +6,9 @@ use crate::runtime::binding_registry::BindingRegistry;
 #[path = "sdf_button_v4_gpu_tests.rs"]
 mod champagne_v4;
 
+#[path = "dropdown_sdf_gpu_tests.rs"]
+mod dropdown_menu;
+
 struct ReferenceETrial {
     renderer: WgpuRenderer,
     compositor: Compositor,
@@ -139,15 +142,9 @@ impl ReferenceETrial {
     }
 
     fn request(&self) -> crate::widgets::button::ButtonSdfRequestSnapshot {
-        self.tree
-            .node(self.button)
-            .unwrap()
-            .widget
-            .as_any()
-            .downcast_ref::<Button>()
-            .unwrap()
-            .sdf_request_snapshot()
-            .unwrap()
+        let widget = self.tree.node(self.button).unwrap().widget.as_any();
+        if let Some(button) = widget.downcast_ref::<Button>() { return button.sdf_request_snapshot().unwrap(); }
+        widget.downcast_ref::<crate::widgets::dropdown_menu::DropdownMenu>().unwrap().sdf_request_snapshot().unwrap()
     }
 
     fn image(&self) -> crate::core::widget::ButtonSdfPaintInput {

@@ -23,6 +23,15 @@ pub struct MenuSurface {
     items: Vec<MenuItem>,
     highlighted_index: Option<usize>,
     selection_sink: Rc<Cell<Option<MenuItemId>>>,
+    chain: Vec<MenuLevel>,
+    revision: u64,
+    session: u64,
+    visual_revision: u64,
+}
+
+struct MenuLevel {
+    parent_index: usize,
+    highlighted: Option<usize>,
 }
 
 impl MenuSurface {
@@ -32,16 +41,23 @@ impl MenuSurface {
             items: Vec::new(),
             highlighted_index: None,
             selection_sink,
+            chain: Vec::new(),
+            revision: 0,
+            session: 0,
+            visual_revision: 0,
         }
     }
 
     /// Open with the given items. Previous state fully replaced.
     /// Selection sink cleared — no stale intent from prior lifetime.
     pub fn show(&mut self, items: Vec<MenuItem>) {
+        self.session = self.session.checked_add(1).expect("menu session exhausted");
         self.selection_sink.set(None);
         self.items = items;
         self.highlighted_index = None;
         self.open = true;
+        self.chain.clear();
+        self.bump_revision();
     }
 
     /// Close and fully reset. Items cleared, no state survives.
@@ -51,47 +67,38 @@ impl MenuSurface {
         self.items.clear();
         self.highlighted_index = None;
         self.selection_sink.set(None);
+        self.chain.clear();
+        self.bump_revision();
     }
 
     /// Emit specific id to external sink, then dismiss. Zero retention.
     /// Dismiss runs first (clears sink), then sink is written — emitted value survives
     /// for consumer to read. Next show() clears stale intent (INV-C2).
     pub fn select_id(&mut self, id: MenuItemId) {
+        if !self.open || !(0..self.level_count()).any(|level| self.items_at_level(level).iter().any(|item|
+            matches!(item, MenuItem::ActionRow { id: actual, disabled: false, submenu: None, .. } if *actual == id))) {
+            return;
+        }
         self.dismiss();
         self.selection_sink.set(Some(id));
     }
 
     /// Select the currently highlighted item (if any). Used by keyboard Enter/Space.
     pub fn select_highlighted(&mut self) {
-        if let Some(idx) = self.highlighted_index {
-            if let Some(MenuItem::ActionRow {
-                id,
-                disabled: false,
-                ..
-            }) = self.items.get(idx)
-            {
-                let id = *id;
-                self.select_id(id);
-            }
+        let level = self.chain.len();
+        if let Some(index) = self.highlighted_at_level(level) {
+            self.activate_at_level(level, index);
         }
     }
 
     /// Activate item at the given index. Used by overlay after hit-testing.
     pub fn activate_index(&mut self, index: usize) {
-        if let Some(MenuItem::ActionRow {
-            id,
-            disabled: false,
-            ..
-        }) = self.items.get(index)
-        {
-            let id = *id;
-            self.select_id(id);
-        }
+        self.activate_at_level(0, index);
     }
 
     /// Set highlighted index directly. Used by overlay after pointer hit-testing.
     pub fn set_highlighted(&mut self, index: Option<usize>) {
-        self.highlighted_index = index;
+        self.set_level_highlight(0, index);
     }
 
     pub fn is_open(&self) -> bool {
@@ -108,11 +115,13 @@ impl MenuSurface {
 
     /// Navigate highlight forward (Down) or backward (Up), wrapping, skipping separators.
     pub fn navigate_highlight(&mut self, forward: bool) {
-        let len = self.items.len();
+        let level = self.chain.len();
+        let items = self.items_at_level(level);
+        let len = items.len();
         if len == 0 {
             return;
         }
-        let start = match self.highlighted_index {
+        let start = match self.highlighted_at_level(level) {
             Some(i) => {
                 if forward {
                     (i + 1) % len
@@ -134,16 +143,178 @@ impl MenuSurface {
             } else {
                 (start + len - step) % len
             };
-            if matches!(
-                self.items[idx],
-                MenuItem::ActionRow {
-                    disabled: false,
-                    ..
-                }
-            ) {
-                self.highlighted_index = Some(idx);
+            if Self::enabled(&items[idx]) {
+                self.set_level_highlight(level, Some(idx));
                 return;
             }
+        }
+    }
+
+    fn enabled(item: &MenuItem) -> bool {
+        matches!(item, MenuItem::ActionRow { disabled: false, submenu, .. }
+            if submenu.as_ref().is_none_or(|items| !items.is_empty()))
+    }
+    fn bump_revision(&mut self) {
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .expect("menu session revision exhausted");
+        self.bump_visual();
+    }
+    fn bump_visual(&mut self) {
+        self.visual_revision = self
+            .visual_revision
+            .checked_add(1)
+            .expect("menu visual revision exhausted");
+    }
+    pub(crate) fn visual_revision(&self) -> u64 {
+        self.visual_revision
+    }
+    pub(crate) fn projection_revision(&self) -> u64 {
+        self.revision
+    }
+    pub(crate) fn session(&self) -> u64 {
+        self.session
+    }
+    pub(crate) fn clear_hover(&mut self) {
+        self.set_level_highlight(self.chain.len(), None);
+    }
+    pub(crate) fn level_count(&self) -> usize {
+        if self.open { self.chain.len() + 1 } else { 0 }
+    }
+    pub(crate) fn parent_index(&self, level: usize) -> Option<usize> {
+        self.chain
+            .get(level.checked_sub(1)?)
+            .map(|level| level.parent_index)
+    }
+    pub(crate) fn items_at_level(&self, level: usize) -> &[MenuItem] {
+        let mut items = self.items.as_slice();
+        for child in self.chain.iter().take(level) {
+            let Some(MenuItem::ActionRow {
+                submenu: Some(next),
+                disabled: false,
+                ..
+            }) = items.get(child.parent_index)
+            else {
+                return &[];
+            };
+            items = next;
+        }
+        if level > self.chain.len() { &[] } else { items }
+    }
+    pub(crate) fn highlighted_at_level(&self, level: usize) -> Option<usize> {
+        if level == 0 {
+            self.highlighted_index
+        } else {
+            self.chain
+                .get(level - 1)
+                .and_then(|child| child.highlighted)
+        }
+    }
+    fn set_level_highlight(&mut self, level: usize, index: Option<usize>) {
+        if self.highlighted_at_level(level) == index {
+            return;
+        }
+        if level == 0 {
+            self.highlighted_index = index;
+        } else if let Some(child) = self.chain.get_mut(level - 1) {
+            child.highlighted = index;
+        }
+        self.bump_visual();
+    }
+    fn truncate_after(&mut self, level: usize) {
+        if self.chain.len() > level {
+            self.chain.truncate(level);
+            self.bump_revision();
+        }
+    }
+    fn open_branch(&mut self, level: usize, index: usize, focus: bool) {
+        let Some(MenuItem::ActionRow {
+            disabled: false,
+            submenu: Some(items),
+            ..
+        }) = self.items_at_level(level).get(index)
+        else {
+            return;
+        };
+        if items.is_empty() {
+            return;
+        }
+        let first = focus
+            .then(|| items.iter().position(Self::enabled))
+            .flatten();
+        if self
+            .chain
+            .get(level)
+            .is_some_and(|child| child.parent_index == index)
+        {
+            if focus {
+                self.truncate_after(level + 1);
+                self.set_level_highlight(level + 1, first);
+            }
+            return;
+        }
+        self.chain.truncate(level);
+        self.chain.push(MenuLevel {
+            parent_index: index,
+            highlighted: first,
+        });
+        self.bump_revision();
+    }
+    pub(crate) fn hover_at_level(&mut self, level: usize, index: Option<usize>) {
+        if level >= self.level_count() {
+            return;
+        }
+        let enabled = index.filter(|index| {
+            self.items_at_level(level)
+                .get(*index)
+                .is_some_and(Self::enabled)
+        });
+        self.set_level_highlight(level, enabled);
+        if let Some(index) = enabled {
+            if matches!(self.items_at_level(level).get(index), Some(MenuItem::ActionRow { submenu: Some(items), .. }) if !items.is_empty())
+            {
+                self.open_branch(level, index, false);
+                return;
+            }
+        }
+        self.truncate_after(level);
+    }
+    pub(crate) fn activate_at_level(&mut self, level: usize, index: usize) {
+        if !self.open {
+            return;
+        }
+        let Some(item) = self.items_at_level(level).get(index) else {
+            return;
+        };
+        if !Self::enabled(item) {
+            return;
+        }
+        match item {
+            MenuItem::ActionRow {
+                id, submenu: None, ..
+            } => {
+                let id = *id;
+                self.select_id(id);
+            }
+            MenuItem::ActionRow {
+                submenu: Some(_), ..
+            } => {
+                self.set_level_highlight(level, Some(index));
+                self.open_branch(level, index, true);
+            }
+            MenuItem::Separator => {}
+        }
+    }
+    pub(crate) fn navigate_right(&mut self) {
+        let level = self.chain.len();
+        if let Some(index) = self.highlighted_at_level(level) {
+            self.open_branch(level, index, true);
+        }
+    }
+    pub(crate) fn navigate_left(&mut self) {
+        if self.chain.pop().is_some() {
+            self.bump_revision();
         }
     }
 }

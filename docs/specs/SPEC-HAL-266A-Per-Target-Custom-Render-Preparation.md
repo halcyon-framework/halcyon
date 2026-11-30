@@ -1267,3 +1267,7 @@ publication and existing wake/custody boundaries are unchanged. Theme, density
 or Button population does not certify readiness or admit another target, scale
 or caller. No late Update, preparation in Paint, or universal-default activation
 is authorized. The remaining default-family proposal and its hold are unchanged.
+
+## Closed additional V3 consumer — 2026-11-29
+
+The binding DropdownMenu SDF trigger addition in HAL-012 narrowly extends the existing Button V3 material consumer admission to the actual mounted opt-in DropdownMenu. All existing Button SDF phase, target, placement, request, exact K/C/G, current eligibility, admission, publication, pending/replacement and retirement requirements apply unchanged to that owner. Use the same closed WidgetTree capture and canonical App preparation/paint path, private renderer source, resource registry and exact lifetime. No new participant scan, phase, surface, device, public custom producer, generalized consumer admission or relaxed proof. Default absence remains structurally absent.

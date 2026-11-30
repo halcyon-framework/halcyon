@@ -78,6 +78,18 @@ pub struct Breadcrumbs {
 }
 
 impl Breadcrumbs {
+    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
+        let Some(controller) = &self.dropdown_controller else { return false; };
+        let index = self.crumbs.iter().position(|(id, _, _)| Some(*id) == self.current_crumb)
+            .or_else(|| self.crumbs.len().checked_sub(1));
+        let cell = index.and_then(|index| self.crumb_rects.get(index));
+        let current = cell.map_or(owner, |cell| RectF::new(owner.x + cell.x, owner.y + cell.y, cell.width, cell.height));
+        self.overlay.prepare(text, theme, controller.borrow().surface(),
+            (current.x, current.bottom()), current.width.max(120.0), owner, viewport)
+    }
+    pub(crate) fn window_menu_open(&self) -> bool { self.dropdown_controller.as_ref().is_some_and(|controller|
+        self.overlay.window_popup_open(controller.borrow().surface())) }
+
     pub fn new(sink: BreadcrumbsSink) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -397,7 +409,9 @@ impl Widget for Breadcrumbs {
         if dropdown_open {
             if let Some(ref controller) = self.dropdown_controller {
                 let mut ctrl = controller.borrow_mut();
-                if let Some(consumed) = self.overlay.handle_event(ctrl.surface_mut(), event, true) {
+                let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, true);
+                if let Some(consumed) = reply {
+                    if changed { cx.invalidate_paint(); }
                     drop(ctrl);
                     // Bridge dropdown selection to BreadcrumbsSink (INV-D3: no breadcrumb state mutation)
                     self.bridge_dropdown_selection();

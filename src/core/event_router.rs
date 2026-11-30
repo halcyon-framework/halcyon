@@ -5350,7 +5350,20 @@ impl EventRouter {
                     false
                 }
             }
-            ActionId::ACTIVATE => self.activate_focused_widget(tree, domain_state, animation),
+            ActionId::ACTIVATE => {
+                let command_menu = focused_id.and_then(|owner| tree.find_node_by_widget_id(owner))
+                    .and_then(|node| tree.node(node)).is_some_and(|node|
+                        node.widget.as_any().is::<crate::widgets::dropdown_menu::DropdownMenu>());
+                if command_menu {
+                    let eligible = domain_state.ui_interaction_policy() == crate::core::event::UiInteractionPolicy::NavigationAndCapture
+                        && domain_state.keyboard_mode == KeyboardAuthorityMode::Navigation
+                        && focused_id.zip(root).is_some_and(|(owner, root)| tree.is_descendant_of_node(owner, root));
+                    if !eligible { return false; }
+                    self.handle_engine_action(tree, ActionId::ENTER_WIDGET, root, domain_state, text_engine, animation)
+                } else {
+                    self.activate_focused_widget(tree, domain_state, animation)
+                }
+            }
             ActionId::EXIT_SCOPE => self.handle_escape(tree, domain_state),
             ActionId::ENTER_WIDGET => {
                 let Some(focused_id) = domain_state.focus_manager.focused() else {

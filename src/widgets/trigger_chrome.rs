@@ -9,11 +9,12 @@
 // INV-225-A5: Deterministic output.
 // INV-225-A6: Zero references to ComboBox, DropdownMenu, MenuSurface, MenuItem.
 
+use crate::core::icon::{IconId, IconSize};
 use crate::core::math::RectF;
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::PaintContext;
 
-const LAYER_FOCUS: u32 = 5;
+const LAYER_FOCUS: u32 = LAYER_CONTENT + 4;
 
 /// Visual flags for trigger chrome rendering.
 /// All flags are explicit inputs — never inferred from widget state.
@@ -65,7 +66,7 @@ pub fn paint_trigger_chrome(
         rect,
         cx.theme.colors.borders.default,
         1.0,
-        LAYER_CONTENT,
+        LAYER_CONTENT + 1,
         None,
     );
 
@@ -73,30 +74,46 @@ pub fn paint_trigger_chrome(
     let label_run = cx.text_engine.shape(label, font_size);
     let label_x = rect.x + padding_x;
     let label_y = rect.y + (rect.height - label_run.height) / 2.0;
+    let caret_width = if adornments.caret {
+        IconSize::S.logical_px() + padding_x * 2.0
+    } else {
+        0.0
+    };
+    cx.scene.begin_clip(
+        RectF::new(
+            rect.x,
+            rect.y,
+            (rect.width - caret_width).max(0.0),
+            rect.height,
+        ),
+        None,
+    );
     cx.scene.push_text_with_backgrounds(
         &label_run,
         label_x,
         label_y,
         content_color,
         vec![],
-        LAYER_CONTENT + 1,
+        LAYER_CONTENT + 2,
         None,
     );
+    cx.scene.end_clip();
 
     // Caret adornment
     if adornments.caret {
-        let caret_run = cx.text_engine.shape("\u{25BE}", font_size);
-        let caret_x = rect.x + rect.width - padding_x - caret_run.width;
-        let caret_y = rect.y + (rect.height - caret_run.height) / 2.0;
-        cx.scene.push_text_with_backgrounds(
-            &caret_run,
-            caret_x,
-            caret_y,
-            content_color,
-            vec![],
-            LAYER_CONTENT + 1,
-            None,
-        );
+        if let Some(icon) = cx.icon_registry.get(IconId::CHEVRON_DOWN) {
+            let size = IconSize::S.logical_px();
+            cx.scene.begin_clip(rect, None);
+            cx.scene.push_icon(
+                icon,
+                rect.x + rect.width - padding_x - size,
+                rect.y + (rect.height - size) * 0.5,
+                size,
+                content_color,
+                LAYER_CONTENT + 3,
+            );
+            cx.scene.end_clip();
+        }
     }
 
     // Focus ring

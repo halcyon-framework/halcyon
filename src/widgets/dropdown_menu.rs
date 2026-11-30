@@ -3,16 +3,20 @@
 // Trigger is button-like (label + caret). Popup delegates to MenuSurface (SPEC-HAL-223).
 // No value display, no selection memory. Emits action to external sink.
 
-use std::cell::Cell;
-
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::icon::{IconId, IconSize};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::paint::{Color, RoundedCorners};
+use crate::core::scene_identity::SceneNodeKey;
+use crate::core::widget::{
+    EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
+};
 use crate::core::widget_tree::NodeId;
 use crate::model::dropdown_menu::DropdownMenuHandle;
 use crate::model::menu_item::MenuItem;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
+use crate::widgets::button::{ButtonSdfRequestSnapshot, ButtonSdfRequestState};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
 use crate::widgets::trigger_chrome::{
     TriggerChromeAdornments, TriggerChromeFlags, paint_trigger_chrome,
@@ -30,11 +34,20 @@ pub struct DropdownMenu {
     focused: bool,
     hovered: bool,
     overlay: MenuSurfaceOverlay,
-    /// Cached trigger rect from paint (absolute coords) for open_menu().
-    cached_trigger_rect: Cell<RectF>,
+    sdf_trigger: bool,
+    sdf_request: ButtonSdfRequestState,
 }
 
 impl DropdownMenu {
+    pub(crate) fn prepare_menu_surface(&self, text: &mut dyn crate::core::text_engine::TextEngine, theme: &crate::core::theme::Theme, owner: RectF, viewport: RectF) -> bool {
+        self.overlay.prepare_dropdown(text, theme, self.controller.borrow().surface(),
+            owner.width.max(POPUP_MIN_WIDTH), owner, viewport)
+    }
+
+    pub(crate) fn window_menu_open(&self) -> bool {
+        self.overlay.window_popup_open(self.controller.borrow().surface())
+    }
+
     pub fn new(controller: DropdownMenuHandle, label: &str) -> Self {
         Self {
             id: WidgetInternalId::new(),
@@ -45,22 +58,170 @@ impl DropdownMenu {
             focused: false,
             hovered: false,
             overlay: MenuSurfaceOverlay::new(),
-            cached_trigger_rect: Cell::new(RectF::new(0.0, 0.0, 0.0, 0.0)),
+            sdf_trigger: false,
+            sdf_request: Default::default(),
         }
     }
 
     pub fn set_actions(&mut self, actions: Vec<MenuItem>) {
+        if self.controller.borrow().is_open() {
+            self.dismiss();
+        }
         self.actions = actions;
     }
 
     pub fn set_disabled(&mut self, disabled: bool) {
         self.disabled = disabled;
+        if disabled {
+            self.dismiss();
+        }
     }
 
-    fn open_menu(&mut self) {
-        let trigger_rect = self.cached_trigger_rect.get();
-        let items: Vec<MenuItem> = self.actions.clone();
-        self.controller.borrow_mut().show(trigger_rect, items);
+    pub(crate) fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// Opt in to the existing theme-following V3 command-trigger material.
+    pub fn with_sdf_trigger(mut self) -> Self {
+        self.sdf_trigger = true;
+        self
+    }
+
+    pub(crate) fn sdf_request_snapshot(&self) -> Option<ButtonSdfRequestSnapshot> {
+        self.sdf_trigger
+            .then(|| self.sdf_request.snapshot())
+            .flatten()
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        self.disabled = !enabled;
+        if !enabled {
+            self.dismiss();
+        }
+    }
+
+    fn dismiss(&mut self) {
+        self.controller.borrow_mut().retire_capture();
+        self.overlay.reset_press();
+    }
+
+    fn paint_sdf_trigger(&self, cx: &mut PaintContext, rect: RectF) {
+        let request = self.sdf_request_snapshot();
+        let material = request
+            .and_then(|request| cx.button_sdf_material(request.revision))
+            .filter(|input| input.key.metrics().final_logical_rect == rect)
+            .and_then(|input| input.image.as_ref())
+            .cloned();
+        let scale = cx.scale_factor;
+        let open = self.controller.borrow().is_open();
+        let enabled = !self.disabled;
+        let content = if enabled {
+            cx.theme.colors.controls.text
+        } else {
+            cx.theme.colors.typography.muted
+        };
+        let key = SceneNodeKey::from(self.id.0);
+        if let Some(image) = &material {
+            cx.scene.push_admitted_image(
+                image.coverage,
+                &image.binding,
+                image.uv,
+                Color::from_hex(0xffffff),
+                0,
+                Some(key),
+            );
+        } else {
+            // Ordinary pending/disabled presentation is never claimed as V3 Ready.
+            cx.scene.push_rounded_rect(
+                rect,
+                cx.theme.colors.controls.background,
+                RoundedCorners::uniform(3.0),
+                0,
+                Some(key),
+            );
+        }
+        let trailing = rect.width.min(22.0).max(0.0);
+        let seam = crate::core::math::snap_to_physical(rect.x + rect.width - trailing, scale);
+        cx.scene
+            .begin_clip(rect, Some(RoundedCorners::uniform(3.0)));
+        if rect.width > trailing && rect.height > 12.0 {
+            cx.scene.push_rect(
+                RectF::new(seam, rect.y + 6.0, 1.0 / scale, rect.height - 12.0),
+                cx.theme.colors.borders.subtle,
+                1,
+                None,
+            );
+        }
+        let label_rect = RectF::new(rect.x, rect.y, (seam - rect.x).max(0.0), rect.height);
+        cx.scene.begin_clip(label_rect, None);
+        let run = cx
+            .text_engine
+            .shape(&self.label, cx.theme.typography.font_size);
+        cx.scene.push_text_with_backgrounds(
+            &run,
+            label_rect.x + (label_rect.width - run.width) * 0.5,
+            rect.y + (rect.height - run.height) * 0.5,
+            content,
+            vec![],
+            2,
+            None,
+        );
+        cx.scene.end_clip();
+        let caret_rect = RectF::new(
+            seam,
+            rect.y,
+            (rect.x + rect.width - seam).max(0.0),
+            rect.height,
+        );
+        cx.scene.begin_clip(caret_rect, None);
+        if let Some(icon) = cx.icon_registry.get(IconId::CHEVRON_DOWN) {
+            let size = IconSize::S.logical_px();
+            let color = if enabled && open {
+                cx.theme.colors.accents.primary
+            } else {
+                content
+            };
+            cx.scene.push_icon(
+                icon,
+                caret_rect.x + (caret_rect.width - size) * 0.5,
+                rect.y + (rect.height - size) * 0.5,
+                size,
+                color,
+                3,
+            );
+        }
+        cx.scene.end_clip();
+        cx.scene.end_clip();
+        let border = if enabled && open {
+            Some(cx.theme.colors.accents.primary)
+        } else if enabled && self.hovered {
+            Some(cx.theme.colors.controls.border_hover)
+        } else if material.is_none() {
+            Some(cx.theme.colors.controls.border)
+        } else {
+            None
+        };
+        if let Some(color) = border {
+            cx.scene.push_border_rounded_rect(
+                rect,
+                color,
+                1.0 / scale,
+                RoundedCorners::uniform(3.0),
+                4,
+                None,
+            );
+        }
+        if enabled && cx.has_focus_cue() {
+            let (color, width) = cx.theme.control_border(true, false, false);
+            cx.scene.push_border_rounded_rect(
+                rect,
+                color,
+                width,
+                RoundedCorners::uniform(3.0),
+                5,
+                None,
+            );
+        }
     }
 }
 
@@ -74,6 +235,8 @@ impl WidgetDowncast for DropdownMenu {
 }
 
 impl Widget for DropdownMenu {
+    fn on_unmount(&mut self) { self.dismiss(); }
+
     fn on_mount(&mut self) {
         self.hovered = false;
     }
@@ -93,8 +256,10 @@ impl Widget for DropdownMenu {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        // Cache trigger rect for open_menu() and handle_event offset
-        self.cached_trigger_rect.set(rect);
+        if self.sdf_trigger {
+            self.paint_sdf_trigger(cx, rect);
+            return;
+        }
 
         paint_trigger_chrome(
             cx,
@@ -110,6 +275,23 @@ impl Widget for DropdownMenu {
             },
             &TriggerChromeAdornments { caret: true },
         );
+    }
+
+    fn update(&mut self, _: f32, cx: &mut UpdateContext) {
+        if self.sdf_trigger
+            && let Some(theme) = cx.theme()
+        {
+            let before = self.sdf_request.snapshot();
+            if let Err(error) = self.sdf_request.publish_v3(!self.disabled, theme.is_dark()) {
+                tracing::error!(
+                    ?error,
+                    "DropdownMenu V3 request refused; prior publication retained"
+                );
+            }
+            if self.sdf_request.snapshot() != before {
+                cx.invalidate_paint();
+            }
+        }
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
@@ -144,9 +326,13 @@ impl Widget for DropdownMenu {
         if is_open {
             // Popup open: delegate all events to overlay (with keyboard navigation enabled).
             let mut ctrl = self.controller.borrow_mut();
-            if let Some(consumed) = self.overlay.handle_event(ctrl.surface_mut(), event, true) {
-                if consumed {
-                    cx.invalidate_layout();
+            let (reply, changed) = self.overlay.handle_event_observed(cx, ctrl.surface_mut(), event, true);
+            if let Some(consumed) = reply {
+                if changed {
+                    cx.invalidate_paint();
+                }
+                if !ctrl.is_open() {
+                    cx.release_keyboard_capture();
                 }
                 return consumed;
             }
@@ -157,13 +343,13 @@ impl Widget for DropdownMenu {
         match event {
             Event::Pointer(pe) if pe.kind == PointerEventKind::Down && !is_open => {
                 if pe.button == Some(PointerButton::Primary) {
-                    self.open_menu();
+                    cx.request_keyboard_capture();
                     return true;
                 }
             }
             Event::Key(ke) if ke.is_down && !is_open => match ke.key_code {
                 KeyCode::Enter | KeyCode::Space | KeyCode::Down => {
-                    self.open_menu();
+                    cx.request_keyboard_capture();
                     return true;
                 }
                 _ => {}
@@ -201,9 +387,34 @@ impl Widget for DropdownMenu {
 
     fn on_blur(&mut self, _cx: &mut EventContext) {
         self.focused = false;
-        if self.controller.borrow().is_open() {
-            self.controller.borrow_mut().dismiss();
+        self.overlay.cancel_pointer_press(_cx);
+        self.dismiss();
+        _cx.invalidate_paint();
+    }
+
+    fn capture_eligible(&self) -> bool {
+        !self.disabled
+    }
+
+    fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        if self.disabled {
+            cx.release_keyboard_capture();
+            return;
         }
+        let Some(anchor) = cx.widget_viewport_rect() else {
+            cx.release_keyboard_capture();
+            return;
+        };
+        self.controller
+            .borrow_mut()
+            .show(anchor, self.actions.clone());
+        cx.invalidate_paint();
+    }
+
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        self.overlay.cancel_pointer_press(cx);
+        self.dismiss();
+        cx.invalidate_paint();
     }
 
     fn accepts_keyboard_activation(&self) -> bool {
@@ -211,12 +422,9 @@ impl Widget for DropdownMenu {
     }
 
     fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        if self.disabled {
-            return;
-        }
-        if !self.controller.borrow().is_open() {
-            self.open_menu();
-            cx.invalidate_paint();
+        // Category-E entry is the sole opening authority (including Space).
+        if !self.disabled {
+            cx.request_keyboard_capture();
         }
     }
 
@@ -341,7 +549,7 @@ mod tests {
             let borders = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index != 5 => Some((
+                    SceneNode::BorderRect(border) if border.z_index != LAYER_CONTENT + 4 => Some((
                         border.rect,
                         border.fill_color,
                         border.border_color,
@@ -354,6 +562,10 @@ mod tests {
                 .collect::<Vec<_>>();
             let labels = nodes
                 .iter()
+                .flat_map(|node| match node {
+                    SceneNode::Clip(clip) => clip.children.iter(),
+                    _ => std::slice::from_ref(node).iter(),
+                })
                 .filter_map(|node| match node {
                     SceneNode::Text(text) => Some((
                         text.text.clone(),
@@ -378,7 +590,7 @@ mod tests {
         assert_eq!(resting.1[0].2, theme.colors.borders.default.into());
         assert_eq!(
             (resting.1[0].3, resting.1[0].4, resting.1[0].5),
-            (1.0, 0.0, LAYER_CONTENT)
+            (1.0, 0.0, LAYER_CONTENT + 1)
         );
         assert_eq!(resting.1[0].1.a, 0.0);
         assert_eq!(
@@ -387,8 +599,11 @@ mod tests {
                 .iter()
                 .map(|text| text.0.to_string())
                 .collect::<Vec<_>>(),
-            vec!["Actions".to_string(), "\u{25BE}".to_string()]
+            vec!["Actions".to_string()]
         );
+        assert!(previous.iter().any(|node| matches!(node,
+            SceneNode::Clip(clip) if clip.children.iter().any(|child| matches!(child, SceneNode::Path(_)))
+        )), "registered vector caret inside its clip, no shaped glyph");
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let disabled_fragment = harness.local_fragment(disabled_owner).unwrap();
@@ -400,7 +615,7 @@ mod tests {
         assert!(
             disabled_fragment
                 .iter()
-                .all(|node| !matches!(node, SceneNode::BorderRect(border) if border.z_index == 5))
+                .all(|node| !matches!(node, SceneNode::BorderRect(border) if border.z_index == LAYER_CONTENT + 4))
         );
         let translate = |source: RectF| {
             RectF::new(
@@ -433,7 +648,7 @@ mod tests {
                 ))
                 .collect::<Vec<_>>()
         );
-        assert_eq!(disabled_snapshot.2.len(), 2);
+        assert_eq!(disabled_snapshot.2.len(), 1);
         for (disabled, enabled) in disabled_snapshot.2.iter().zip(&resting.2) {
             assert_eq!(disabled.0, enabled.0);
             assert_eq!(
@@ -469,7 +684,7 @@ mod tests {
             let rings = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index == 5 => Some(border),
+                    SceneNode::BorderRect(border) if border.z_index == LAYER_CONTENT + 4 => Some(border),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -493,7 +708,7 @@ mod tests {
                     ),
                     (0.0, 0.0, 0.0, 0.0)
                 );
-                assert_eq!(ring.z_index, 5);
+                assert_eq!(ring.z_index, LAYER_CONTENT + 4);
             }
             assert_eq!(ordinary(nodes), resting);
         };
@@ -520,7 +735,7 @@ mod tests {
             assert!(disabled.disabled && !disabled.focused);
             assert!(!disabled.focusable() && !disabled.accepts_keyboard_activation());
             assert!(!disabled.needs_update() && !disabled.needs_animation());
-            assert_eq!(disabled.cached_trigger_rect.get(), disabled_rect);
+            assert_eq!(tree.get_absolute_paint_rect(disabled_node), Some(disabled_rect));
             assert_eq!(disabled.label, "Actions");
             assert!(Rc::ptr_eq(&disabled.controller, &disabled_controller));
             let [
@@ -545,9 +760,9 @@ mod tests {
             let value = menu(tree, node);
             assert_eq!(value.label, "Actions");
             assert!(!value.disabled);
-            assert_eq!(value.cached_trigger_rect.get(), rect);
+            assert_eq!(tree.get_absolute_paint_rect(node), Some(rect));
             assert!(Rc::ptr_eq(&value.controller, &controller));
-            assert!(!value.capture_eligible());
+            assert!(value.capture_eligible());
             assert!(value.paints_own_focus_indicator());
             assert!(!value.needs_update() && !value.needs_animation());
             let [
@@ -684,7 +899,7 @@ mod tests {
             nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index == 5 => Some((
+                    SceneNode::BorderRect(border) if border.z_index == LAYER_CONTENT + 4 => Some((
                         border.rect,
                         border.fill_color,
                         border.border_color,
@@ -789,13 +1004,11 @@ mod tests {
             navigation_domains.primary_state_mut(),
             &mut bindings,
         );
-        assert_eq!(
-            navigation_domains.primary_state().hovered_widget,
-            Some(disabled_owner)
-        );
+        assert_eq!(navigation_domains.primary_state().hovered_widget, None);
         let disabled_enter = frame!(&navigation_domains);
-        assert!(disabled_enter.scene_built && !disabled_enter.needs_next_frame);
+        assert!(!disabled_enter.scene_built && !disabled_enter.visual_changed && !disabled_enter.needs_next_frame);
         let disabled_enter_fragment = harness.local_fragment(disabled_owner).unwrap();
+        assert!(Arc::ptr_eq(&disabled_fragment, &disabled_enter_fragment));
         assert_eq!(ordinary(&disabled_enter_fragment), disabled_snapshot);
         assert!(focus_borders(&disabled_enter_fragment).is_empty());
         assert!(Arc::ptr_eq(

@@ -7,6 +7,7 @@ use crate::widgets::{
     button::Button, combo_box::ComboBox, text_area::TextArea, text_edit::TextEdit,
     text_field::TextField,
     readout::{LabelValueReadout, StatusBadge},
+    dropdown_menu::DropdownMenu,
     date_time_picker::DateTimePicker,
 };
 
@@ -45,6 +46,9 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
     let any = widget.as_any();
     if let Some(picker) = any.downcast_ref::<DateTimePicker>() {
         return Some(EffectiveWidgetAvailability { enabled: picker.is_enabled(), read_only: None });
+    }
+    if let Some(menu) = any.downcast_ref::<DropdownMenu>() {
+        return Some(EffectiveWidgetAvailability { enabled: !menu.is_disabled(), read_only: None });
     }
     if let Some(value) = any.downcast_ref::<LabelValueReadout>() {
         return Some(EffectiveWidgetAvailability { enabled: value.is_enabled(), read_only: None });
@@ -86,6 +90,8 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
     if let Some(picker) = widget.as_any_mut().downcast_mut::<DateTimePicker>() {
         picker.apply_availability_policy(policy.enabled);
+    } else if let Some(menu) = widget.as_any_mut().downcast_mut::<DropdownMenu>() {
+        menu.apply_availability_policy(policy.enabled);
     } else if let Some(value) = widget.as_any_mut().downcast_mut::<LabelValueReadout>() {
         value.apply_availability_policy(policy.enabled);
     } else if let Some(value) = widget.as_any_mut().downcast_mut::<StatusBadge>() {
