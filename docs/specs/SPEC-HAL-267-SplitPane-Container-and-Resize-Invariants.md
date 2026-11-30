@@ -355,39 +355,56 @@ coverage and prove visible idle output in both orientations, unchanged geometry
 and hit eligibility, and existing hover/drag/keyboard behavior. The ordinary
 Workbench must visibly retain its dividers after the pointer leaves them.
 
-## 17. Compact gutter — 2026-11-30
+## 17. Compact gutter — corrected disposition, 2026-11-30
 
-**Status: Binding scoped addition under the maintainer's direction.**
-Admit a construction-time, per-instance
-\`SplitPane::with_compact_gutter(bool)\` option, independent of the
-existing divider visibility policy. The default false preserves the
-established three-logical-unit layout gutter and every existing consumer.
-True selects a one-logical-unit layout gutter: the existing one-unit
-visible handle occupies that entire gutter, with no unpainted shoulders
-between the handle and either adjacent panel.
+**Status: Binding scoped correction under the maintainer's direction.**
+The existing, not yet published, construction-time per-instance
+SplitPane::with_compact_gutter(bool) remains independent of divider
+visibility. False preserves the established three-logical-unit layout
+gutter and its existing visible handle recipe. True selects **zero
+allocated gutter**: the two panel allocations meet at one shared boundary.
+This replaces the initially qualified one-unit compact allocation.
+The earlier native evidence remains historical: reducing the gap to one
+unit did not remove the intervening parent-background strip.
 
-Use one SplitPane-owned effective gutter extent consistently for bounded
+Use the same SplitPane-owned gutter extent consistently in bounded
 partitioning, unbounded minimum measurement, ratio/minimum clamping,
-child placement, drag delta conversion, reset/keyboard calculations,
-handle geometry, and centered hit-band calculation. Keep the existing
-nine-logical-unit hit band in both choices and orientations, clipped
-to the actual allocated axis as before. Keep the visual handle width,
-appearance tokens and focus presentation unchanged. Do not infer
-gutter policy from child types, neighboring borders, visibility,
-theme, pointer state or application identity.
+child placement, drag delta conversion, reset and keyboard calculations.
+In compact mode there is no independently allocated strip, not even while
+hovered, focused or dragged. The two panels partition the available axis
+without overlap or uncovered space. Center the existing nine-logical-unit
+hit band on their common boundary, clipped to the actual split extent.
+Keep the existing resize/capture transactions, min/ratio semantics and
+both orientations.
 
-Section 16 remains binding: visibility never changes layout. The
-compact choice is a separate stable allocation input; an interaction
-must not expand the gutter or move either pane solely to reveal the
-handle. Preserve the existing input/resize transaction, cancellation,
-ratio ownership, normal clipping and retained invalidation. No new
-mounted policy setter, overlay handle, negative margin, compensating
-paint strip, or independent child geometry authority.
+The compact divider is the existing SplitPane-owned decorative interaction
+affordance at the shared boundary, no longer a separately allocated
+panel. Keep its one-logical-unit visual width, theme state colors and
+genuine focus presentation. Snap its visual bounds to the physical grid,
+constrain its finite paint to the actual SplitPane rect and compose it
+above the owned panel content through the existing ordinary local
+post-child/main composition mechanisms, below independent popup/modal
+presentation. The owner does not paint an idle filler, copy a neighbor's
+colors, modify a child's border, or introduce a new hit-test child.
+Use the existing explicit closed ordering mechanisms where needed; no
+global overlay promotion, renderer rank hack, new composition service or
+unqualified foreign-content interleaving is admitted. Default-mode paint
+and allocation stay unchanged. OnInteraction still means no divider
+paint at rest, visible during the existing hover/drag/focus states.
+Always remains available.
 
-For ordinary supported extents, both panel allocations and the gutter
-exactly partition the split axis. Verify the compact geometry and
-visible/hidden handle using the existing owner tests in both axes,
-including minimum-constrained allocation, hover/drag/focus/leave,
-and exact default preservation. Test the actual selecting consumer's
-composed seam at coherent physical scale; do not change a legitimate
-panel edge merely to conceal a gap.
+Compact hover may be observed through normal ancestor Capture routing
+while a descendant is the actual hover target. Retire that observation
+on exiting the owned subtree via the existing EventRouter::update_hover
+ancestor retirement path, using the same narrow owner-specific pattern
+as ScrollArea rail and ListView row hover. Preserve the ordinary
+on_hover_leave correction for a directly hovered owner. Changed hover
+facts invalidate the actual owner; equal states are no-ops. Do not
+manufacture focus, capture or an additional hover owner or scan the tree.
+
+Verify zero-gutter exact partition, unchanged default geometry, nine-unit
+hit coverage, hover/leave including direct jumps outside the subtree,
+drag/release/reset/keyboard, and visible affordance composition in both
+axes. Neither revealing nor hiding the handle may change layout. Keep
+all independent child input and actual popup behavior. No new public API
+or runtime policy setter is needed.

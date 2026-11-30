@@ -6919,7 +6919,11 @@ impl RetainedPaintEnvironment<'_> {
                 nodes: overlay.clone(),
             });
         } else {
-            builder.push_retained_fragment(overlay.clone());
+            let member = self.tree.compact_split_affordance_member(node_id);
+            if member.is_some() {
+                overlay_eligibility.assert_exportable();
+            }
+            builder.push_control_subtree_fragment(overlay.clone(), member);
         }
 
         let composed = Arc::<[SceneNode]>::from(builder.build().root);
@@ -7512,7 +7516,15 @@ fn paint_node(node_id: NodeId, cx: &mut PaintContext, ancestor_dirty: bool) {
     // Pass tree-managed widget_id (node.id) for scene nodes that need hit-test routing
     if let Some(node) = cx.tree.node(node_id) {
         let tree_widget_id = node.id;
+        let member = cx.tree.compact_split_affordance_member(node_id);
+        if let Some(member) = member {
+            cx.scene.begin_control_subtree_member(member);
+            cx.set_current_node(node_id);
+        }
         node.widget.paint_overlay(cx, abs_rect, tree_widget_id);
+        if member.is_some() {
+            cx.scene.end_control_subtree_member();
+        }
     }
 }
 

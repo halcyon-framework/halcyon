@@ -241,6 +241,7 @@ fn build_wired_scroll_split() -> (WidgetTree, NodeId, [NodeId; 2], [NodeId; 2]) 
 
 fn paint_split_root(tree: &mut WidgetTree, root: NodeId) -> SceneGraph {
     let root_rect = RectF::new(0.0, 0.0, WORKBENCH_REPRO_WIDTH, 240.0);
+    let owner = tree.widget_id_for_node(root).unwrap();
     let (widget, children, stored_rect) = tree.take_widget(root).unwrap();
 
     let mut scene = crate::core::scene::SceneBuilder::new();
@@ -270,6 +271,7 @@ fn paint_split_root(tree: &mut WidgetTree, root: NodeId) -> SceneGraph {
         );
         let _paint = PaintAuthorityGuard::enter();
         widget.paint(&mut cx, root_rect, &children);
+        widget.paint_overlay(&mut cx, root_rect, owner);
     }
 
     let graph = scene.build();
@@ -540,7 +542,7 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
     use SplitPaneDividerVisibility::{Always, OnInteraction};
 
     let theme = Theme::default();
-    for (compact, gutter) in [(false, HANDLE_THICKNESS), (true, 1.0)] {
+    for (compact, gutter) in [(false, HANDLE_THICKNESS), (true, 0.0)] {
         for axis in [Axis::Horizontal, Axis::Vertical] {
             let mut allocations = None;
             for divider_visibility in [OnInteraction, Always] {
@@ -578,21 +580,21 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
                 let (gutter, line, center) = match axis {
                     Axis::Horizontal => (
                         back.x - front.right(),
-                        RectF::new(front.right() + (gutter - 1.0) * 0.5, 0.0, 1.0, 240.0),
+                        RectF::new((front.right() + (gutter - 1.0) * 0.5).round(), 0.0, 1.0, 240.0),
                         front.right() + gutter * 0.5,
                     ),
                     Axis::Vertical => (
                         back.y - front.bottom(),
                         RectF::new(
                             0.0,
-                            front.bottom() + (gutter - 1.0) * 0.5,
+                            (front.bottom() + (gutter - 1.0) * 0.5).round(),
                             WORKBENCH_REPRO_WIDTH,
                             1.0,
                         ),
                         front.bottom() + gutter * 0.5,
                     ),
                 };
-                assert_eq!(gutter, if compact { 1.0 } else { HANDLE_THICKNESS });
+                assert_eq!(gutter, if compact { 0.0 } else { HANDLE_THICKNESS });
                 let at = |offset, kind| {
                     let along = center + offset;
                     let pos = match axis {
@@ -604,7 +606,13 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
                 let assert_paint =
                     |tree: &mut WidgetTree, color: Option<crate::core::paint::Color>| {
                         let graph = paint_split_root(tree, root);
-                        match (color, graph.root.as_slice()) {
+                        let nodes = if compact && !graph.root.is_empty() {
+                            let SceneNode::Clip(clip) = &graph.root[0] else {
+                                panic!("compact divider must be clipped to its owner")
+                            };
+                            clip.children.as_slice()
+                        } else { graph.root.as_slice() };
+                        match (color, nodes) {
                             (Some(color), [SceneNode::RoundedRect(bar)]) => {
                                 assert_eq!(bar.rect, line);
                                 assert_eq!(bar.color, color.into());
@@ -659,7 +667,7 @@ fn split_pane_divider_visibility_changes_only_paint_admission() {
 #[test]
 fn split_pane_compact_gutter_preserves_minimum_partition_and_measurement() {
     for axis in [Axis::Horizontal, Axis::Vertical] {
-        for (compact, gutter) in [(false, HANDLE_THICKNESS), (true, 1.0)] {
+        for (compact, gutter) in [(false, HANDLE_THICKNESS), (true, 0.0)] {
             let mut tree = WidgetTree::new();
             let split = match axis {
                 Axis::Horizontal => SplitPane::horizontal(NodeId(0), NodeId(0)),
@@ -759,11 +767,15 @@ mod explicit_focus {
 
     impl Fixture {
         fn new() -> Self {
+            Self::with_compact_gutter(false)
+        }
+
+        fn with_compact_gutter(compact: bool) -> Self {
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()), None, 0);
             let split = tree.add_child(
                 root,
-                Box::new(SplitPane::horizontal(NodeId(0), NodeId(0))),
+                Box::new(SplitPane::horizontal(NodeId(0), NodeId(0)).with_compact_gutter(compact)),
                 None,
                 0,
             );
@@ -937,6 +949,32 @@ mod explicit_focus {
             );
             self.frame();
         }
+    }
+
+    #[test]
+    fn split_pane_compact_hover_retires_from_actual_child_targets() {
+        let mut f = Fixture::with_compact_gutter(true);
+        let boundary = f.tree.get_absolute_paint_rect(f.leading).unwrap().right();
+        let move_to = |f: &mut Fixture, p: Point| {
+            let time = f.next_time();
+            f.raw(RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+                position: p, delta: (0.0, 0.0),
+            });
+            f.frame();
+        };
+        for outside in [f.center(f.field), f.center(f.leading)] {
+            move_to(&mut f, Point::new(boundary - 2.0, 50.0));
+            assert_eq!(f.domains.primary_state().hovered_widget, Some(f.owner(f.leading)));
+            assert!(!paint_split_root(&mut f.tree, f.split).root.is_empty());
+            move_to(&mut f, outside);
+            assert!(paint_split_root(&mut f.tree, f.split).root.is_empty());
+        }
+        move_to(&mut f, Point::new(boundary + 2.0, 50.0));
+        assert!(!paint_split_root(&mut f.tree, f.split).root.is_empty());
+        f.router.update_hover(&mut f.tree, None, None, f.domains.primary_state_mut());
+        f.frame();
+        assert!(paint_split_root(&mut f.tree, f.split).root.is_empty());
     }
 
     #[test]

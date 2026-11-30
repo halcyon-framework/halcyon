@@ -443,29 +443,35 @@ JC's latest TODO screenshot exposes different horizontal inset, baseline and gri
 
 The read-only DateTime cell belongs to the same neutral shared grid as its editable neighbor: include its actual realized qualified cell allocation as a display-only neutral segment contributor to the existing ListView consumer-owned physical edge resolver, with current prepared readable/unredacted typed date presentation and non-editable operation policy, no manufactured editor mount or appearance facts. Merge coincident boundaries once with the existing live editor contributions, preserving higher priority actual active edges, header/body and leading-edge dispositions, clipping, separator ownership and existing genuine cursor/selection cues. Use existing subtle idle grid strokes, not a separately painted input border, covering fill, new interaction state or fake control. Row tint and subdued text remain visible. Keep other static cells and standalone controls unchanged; denied/redacted or stale data do not qualify. Reuse the current bounded preparation and owner invalidation path, no extra phase, peer paint read, layout shift or generic registry. Verify adjacent completed/open cells, consecutive completed cells, complete/reopen transition, selected/hovered rows, both themes, ordinary native GPU pixels and exact shared baseline/inset, absence of double edges and continued non-editability. Targeted preservation only. No new application behavior or scope expansion.
 
-## 21. Compact TODO split seams — 2026-11-30
+## 21. Abutting TODO split seams — corrected disposition, 2026-11-30
 
-JC rejects the persistent heavy divider and pale intervening strip at the
-TODO project's TreeView / task ListView junction, and the narrow pale strip
-between the ListView and the task/inspector divider. These are actual marked
-application seams, not the previously retired widget diagnostic outlines.
+JC's requirement is **no visible parent-background gap between adjacent
+panels**, not merely a thinner divider. The qualified one-unit compact
+result still has at the aligned TreeView/ListView header seam Light RGB
+223,223,223 / 247,247,247 / 223,223,223, and Dark RGB
+40,42,48 / 32,32,32 / 40,42,48. At 2x the intervening strip occupies two
+physical pixels. The latest marked screenshots identify that same
+discontinuity at the left header junction and the unwanted interruption
+at the right ListView/inspector junction. This is a remaining defect, not
+an accepted gutter aesthetic.
 
-Select the existing SplitPaneDividerVisibility::OnInteraction policy under
-HAL-267 section 16 for the outer project/task SplitPane, superseding the
-earlier TODO Always selection in section 17.2 only for that instance.
-The inner task/inspector SplitPane retains Always. Both TODO splits select
-the new compact gutter of HAL-267 section 17, leaving no vacant shoulders
-around a visible handle. The hidden outer handle retains its minimal
-one-logical-unit allocation at rest. Preserve existing ratio/minimum
-inputs, resize/reset/cancellation, nine-unit input band and focus
-ownership. All other SplitPane consumers retain their established
-policies and metrics. Preserve the existing ListView leading-cell edge
-policy, genuine outer borders and accepted single-owner row cursor.
+Both actual TODO splits use the corrected zero-allocation compact option
+of HAL-267 section 17. Both select existing OnInteraction: no independent
+resting splitter line, reveal the actual affordance on hover, drag or
+existing genuine focus. The ordinary ListView exterior border and
+legitimate panel edges remain controlling; do not add a duplicate
+resting line or paint a compensating strip. This supersedes the prior
+one-unit compact and inner Always selection. The application does not
+select changed defaults for any other SplitPane consumer.
 
-Verify both actual mounted seams, including header/body alignment,
-in Light/Dark and idle/hover/drag/leave, with coherent pixel evidence.
-The compact option removes the excess allocated shoulder, not arbitrary
-neighboring borders. If a further independent geometry defect is
-reproduced, record its exact owner and pixels for Primary disposition.
-No padding mask, child-specific compensating paint, changes to other
-separators, or global renderer/theme adjustment.
+Acceptance is the actual assembled native and installed browser TODO:
+the two panel rectangles meet at exactly one boundary; every physical
+pixel at the idle aligned header seam belongs to the adjoining header
+surfaces and their genuine shared edge, with no intervening parent
+background. The right seam must likewise have no allocated blank strip
+or duplicate divider line. Cover actual header and body, light/dark,
+coherent 1x/2x, fractional edge placement where relevant, and ordinary
+hover/drag/leave. Preserve real resizing, retained identities, all
+existing cell/header/row edge ownership, completed field availability,
+draft actions and text placement. Do not substitute a measurement of a
+smaller blank gutter for this visible acceptance criterion.

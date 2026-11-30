@@ -7,11 +7,11 @@ use crate::core::event::{
     CursorIcon, Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
 };
 use crate::core::layout::{Axis, Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
+use crate::core::math::{snap_to_physical, RectF, Size};
 use crate::core::style::{DecorationStack, DecorationState, FocusStyle};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::utils::id::WidgetInternalId;
+use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 /// Layout gap between panels.
 const HANDLE_THICKNESS: f32 = 3.0;
@@ -135,13 +135,21 @@ impl SplitPane {
         self
     }
 
-    /// Use a one-logical-unit gutter instead of the default three units.
+    /// Make the panels meet without the default three-logical-unit gutter.
     ///
     /// SPEC-HAL-267 section 17: this construction-time allocation choice is
     /// independent of divider visibility and preserves the nine-unit hit band.
     pub fn with_compact_gutter(mut self, compact: bool) -> Self {
         self.compact_gutter = compact;
         self
+    }
+
+    pub(crate) fn uses_compact_gutter(&self) -> bool {
+        self.compact_gutter
+    }
+
+    pub(crate) fn clear_handle_hover(&mut self) -> bool {
+        std::mem::take(&mut self.handle_hovered)
     }
 
     pub fn initial_ratio(mut self, ratio: f32) -> Self {
@@ -176,7 +184,7 @@ impl SplitPane {
 
     fn gutter_thickness(&self) -> f32 {
         if self.compact_gutter {
-            HANDLE_VISUAL_THICKNESS
+            0.0
         } else {
             HANDLE_THICKNESS
         }
@@ -355,6 +363,7 @@ impl SplitPane {
                     true
                 } else if !in_zone && self.handle_hovered {
                     self.handle_hovered = false;
+                    cx.invalidate_paint();
                     false
                 } else {
                     false
@@ -422,6 +431,97 @@ impl SplitPane {
                 true
             }
             _ => false,
+        }
+    }
+
+    fn paint_divider(&self, cx: &mut PaintContext, rect: RectF) {
+        let leading = self.leading_size();
+
+        let visual_offset = if self.compact_gutter {
+            -HANDLE_VISUAL_THICKNESS * 0.5
+        } else {
+            ((self.gutter_thickness() - HANDLE_VISUAL_THICKNESS) / 2.0).floor()
+        };
+        let handle_rect = match self.orientation {
+            Axis::Horizontal => RectF::new(
+                rect.x + leading + visual_offset,
+                rect.y,
+                HANDLE_VISUAL_THICKNESS,
+                rect.height,
+            ),
+            Axis::Vertical => RectF::new(
+                rect.x,
+                rect.y + leading + visual_offset,
+                rect.width,
+                HANDLE_VISUAL_THICKNESS,
+            ),
+        };
+
+        let handle_rect = if self.compact_gutter {
+            let scale = cx.scale_factor;
+            let x = snap_to_physical(handle_rect.x, scale);
+            let y = snap_to_physical(handle_rect.y, scale);
+            let right = snap_to_physical(handle_rect.right(), scale);
+            let bottom = snap_to_physical(handle_rect.bottom(), scale);
+            RectF::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+        } else {
+            handle_rect
+        };
+
+        // Consume focus animation
+        {
+            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
+            if let Some(handle) = self.focus_anim.get() {
+                if let Some(value) = cx.get_animation::<f32>(handle) {
+                    self.focus_t.set(value);
+                } else {
+                    self.focus_anim.set(None);
+                }
+            }
+        }
+
+        let focus_val = self.focus_t.get();
+        let active_or_discoverable =
+            self.drag_state.is_some() || self.handle_hovered || focus_val > 0.001;
+        if self.interaction_policy.divider_visibility == SplitPaneDividerVisibility::OnInteraction
+            && !active_or_discoverable
+        {
+            return;
+        }
+
+        // Pick color based on state — follows border color progression.
+        let color = if self.drag_state.is_some() {
+            cx.theme.colors.accents.primary
+        } else if self.handle_hovered {
+            cx.theme.colors.borders.strong
+        } else {
+            cx.theme.colors.borders.default
+        };
+
+        // Build decoration stack
+        let mut stack = DecorationStack::background(color, 0.0);
+        if focus_val > 0.001 {
+            let fr = &cx.theme.focus_ring;
+            stack = stack.with_focus(FocusStyle::shadow_ring(
+                fr.spread,
+                fr.softness,
+                cx.theme.colors.borders.focus.with_alpha(fr.alpha),
+                0.0,
+            ));
+        }
+
+        let state = DecorationState {
+            focused: false,
+            focus_t: focus_val,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        if self.compact_gutter {
+            cx.scene.begin_clip(rect, None);
+        }
+        stack.paint(cx.scene, handle_rect, state, 2);
+        if self.compact_gutter {
+            cx.scene.end_clip();
         }
     }
 }
@@ -613,73 +713,15 @@ impl Widget for SplitPane {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
-        let leading = self.leading_size();
-
-        let visual_offset = ((self.gutter_thickness() - HANDLE_VISUAL_THICKNESS) / 2.0).floor();
-        let handle_rect = match self.orientation {
-            Axis::Horizontal => RectF::new(
-                rect.x + leading + visual_offset,
-                rect.y,
-                HANDLE_VISUAL_THICKNESS,
-                rect.height,
-            ),
-            Axis::Vertical => RectF::new(
-                rect.x,
-                rect.y + leading + visual_offset,
-                rect.width,
-                HANDLE_VISUAL_THICKNESS,
-            ),
-        };
-
-        // Consume focus animation
-        {
-            let _allow = crate::core::rect_authority::AllowPaintMutationGuard::enter();
-            if let Some(handle) = self.focus_anim.get() {
-                if let Some(value) = cx.get_animation::<f32>(handle) {
-                    self.focus_t.set(value);
-                } else {
-                    self.focus_anim.set(None);
-                }
-            }
+        if !self.compact_gutter {
+            self.paint_divider(cx, rect);
         }
+    }
 
-        let focus_val = self.focus_t.get();
-        let active_or_discoverable =
-            self.drag_state.is_some() || self.handle_hovered || focus_val > 0.001;
-        if self.interaction_policy.divider_visibility == SplitPaneDividerVisibility::OnInteraction
-            && !active_or_discoverable
-        {
-            return;
+    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, _widget_id: TreeWidgetId) {
+        if self.compact_gutter {
+            self.paint_divider(cx, rect);
         }
-
-        // Pick color based on state — follows border color progression.
-        let color = if self.drag_state.is_some() {
-            cx.theme.colors.accents.primary
-        } else if self.handle_hovered {
-            cx.theme.colors.borders.strong
-        } else {
-            cx.theme.colors.borders.default
-        };
-
-        // Build decoration stack
-        let mut stack = DecorationStack::background(color, 0.0);
-        if focus_val > 0.001 {
-            let fr = &cx.theme.focus_ring;
-            stack = stack.with_focus(FocusStyle::shadow_ring(
-                fr.spread,
-                fr.softness,
-                cx.theme.colors.borders.focus.with_alpha(fr.alpha),
-                0.0,
-            ));
-        }
-
-        let state = DecorationState {
-            focused: false,
-            focus_t: focus_val,
-            hover_t: 0.0,
-            draw_hover: false,
-        };
-        stack.paint(cx.scene, handle_rect, state, 2);
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
@@ -783,7 +825,7 @@ impl Widget for SplitPane {
     }
 
     fn on_hover_leave(&mut self, _cx: &mut EventContext) {
-        self.handle_hovered = false;
+        self.clear_handle_hover();
     }
 
     fn on_mount(&mut self) {

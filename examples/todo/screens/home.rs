@@ -34,7 +34,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const VISIBLE_DIVIDER: SplitPaneInteractionPolicy = SplitPaneInteractionPolicy {
-    divider_visibility: SplitPaneDividerVisibility::Always,
+    divider_visibility: SplitPaneDividerVisibility::OnInteraction,
 };
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -629,9 +629,7 @@ impl Screen for TodoScreen {
                     .initial_ratio(0.181)
                     .leading_min(188.0)
                     .trailing_min(718.0)
-                    .with_interaction_policy(SplitPaneInteractionPolicy {
-                        divider_visibility: SplitPaneDividerVisibility::OnInteraction,
-                    }),
+                    .with_interaction_policy(VISIBLE_DIVIDER),
             ),
         );
 

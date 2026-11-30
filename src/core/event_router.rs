@@ -5565,7 +5565,10 @@ impl EventRouter {
                     // its ListView row owner still retires that row on subtree exit.
                     let row_changed = node.widget.composite_choice_owner_mut()
                         .is_some_and(|mut owner| owner.owner_mut().clear_list_view_row_hover());
-                    if rail_changed || row_changed {
+                    let split_changed = node.widget.as_any_mut()
+                        .downcast_mut::<crate::widgets::split_pane::SplitPane>()
+                        .is_some_and(|split| split.uses_compact_gutter() && split.clear_handle_hover());
+                    if rail_changed || row_changed || split_changed {
                         tree.mark_paint_dirty(id);
                     }
                 }

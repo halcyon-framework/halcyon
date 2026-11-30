@@ -2601,11 +2601,42 @@ impl WidgetTree {
                 })
                 .collect()
         } else {
+            let split_scope = self.compact_split_scope(host);
             self.children(host)
                 .into_iter()
-                .map(|id| (id, None))
+                .enumerate()
+                .map(|(member_index, id)| {
+                    (id, split_scope.map(|(scope, z_index)| ControlSubtreeMember {
+                        scope, z_index, member_index,
+                    }))
+                })
                 .collect()
         }
+    }
+
+    fn compact_split_scope(&self, host: NodeId) -> Option<(TreeWidgetId, ZIndex)> {
+        let node = self.node(host)?;
+        let split = node.widget.as_any()
+            .downcast_ref::<crate::widgets::split_pane::SplitPane>()?;
+        if !split.uses_compact_gutter() {
+            return None;
+        }
+        let children = self.children(host);
+        assert!(children.len() == 2 && split.leading != split.trailing
+            && children.contains(&split.leading) && children.contains(&split.trailing),
+            "INV-SPLIT-COMPACT-MEMBERS: compact affordance requires its two current panels");
+        let z_index = self.control_subtree_orders.get(&host)
+            .map_or(LAYER_CONTENT, |order| {
+                let ControlSubtreePlacement::Main { z_index } = order.placement;
+                z_index
+            });
+        Some((node.id, z_index))
+    }
+
+    pub(crate) fn compact_split_affordance_member(&self, host: NodeId) -> Option<ControlSubtreeMember> {
+        self.compact_split_scope(host).map(|(scope, z_index)| ControlSubtreeMember {
+            scope, z_index, member_index: 2,
+        })
     }
 
     fn hit_children_front_to_back(&self, host: NodeId) -> Vec<NodeId> {
