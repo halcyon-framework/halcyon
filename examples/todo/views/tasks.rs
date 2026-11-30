@@ -1,7 +1,7 @@
 use super::super::model::{Planner, Priority, SortField, TaskId};
 use chrono::{Datelike, NaiveDate};
 use halcyon::core::icon::{IconId, IconSize};
-use halcyon::core::math::RectF;
+use halcyon::core::math::{Point, RectF};
 use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::text_engine::GlyphRun;
 use halcyon::core::widget::PaintContext;
@@ -671,6 +671,7 @@ pub(crate) fn mount_task_list(
     model: Rc<RefCell<Planner>>,
     on_inspect: impl Fn(Option<TaskId>) + 'static,
     on_completion: impl Fn(TaskId, bool) + 'static,
+    on_context: impl Fn(TaskId, Point, Vec<TaskId>) + 'static,
 ) -> (NodeId, NodeId) {
     let source = TaskSource::new(model, on_completion);
     let painter = TaskCellPainter {
@@ -689,6 +690,9 @@ pub(crate) fn mount_task_list(
     });
     // The list can retain row focus while a filter excludes that task.
     list.set_activation_callback(move |row| on_inspect(Some(TaskId(row.raw()))));
+    list.set_row_context_callback(move |row, point, targets| {
+        on_context(TaskId(row.raw()), point, targets.iter().map(|id| TaskId(id.raw())).collect());
+    });
     list.add_column_raw(
         "",
         Column::with_id(DONE, 24.0)

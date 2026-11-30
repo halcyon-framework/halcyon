@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **TODO task context menu** — Right-click a selected task to act on the whole selection, or right-click another task to select and target it. Duplicate and completion use the captured tasks, and Delete asks once for confirmation.
 - **Rounded clip preparation** — Bind every admitted rectangle and image clip, including frames that exceed the initial 64 slots. Keep clip uniforms separate for each render target.
 - **Gradient strokes** — Paint an ordinary path stroke with a checked linear gradient in the path's own coordinates. Use `gradient: None` for solid `PathNode` literals and `PathPipeline::create_clips_bind_group` for low-level solid path bindings. Raw group 1 bindings now include the material uniform and a second dynamic offset. These low-level changes are breaking under the crate's zero-major versioning.
 - **Frosted Glass output** — Seed a compatible output directly from the completed optical checkpoint and draw current foreground and overlays in order, avoiding an intermediate full-size copy and transfer.

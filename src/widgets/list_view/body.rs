@@ -22,9 +22,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
+use crate::core::event::{Event, EventPhase, PointerButton, PointerEvent, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
 use crate::core::widget::{
     CompositeChoiceOwnerHandle, EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast,
@@ -157,10 +157,61 @@ impl<S: DataSource> ListViewBody<S> {
         // SPEC-PM-017: f32 shim — rung 2 converts ListView hit-testing.
         let content_y = local_y + core.cms.hts().scroll_offset() as f32;
         drop(core);
+        self.hit_test_content_row(content_y).map(|row| row.row_id)
+    }
+
+    fn hit_test_content_row(&self, content_y: f32) -> Option<&RowProjection> {
         self.realized_rows
             .iter()
             .find(|row| content_y >= row.y_offset && content_y < row.y_offset + row.height)
-            .map(|row| row.row_id)
+    }
+
+    fn invoke_row_context(&self, cx: &mut EventContext, event: &PointerEvent, body_width: f32) -> bool {
+        if self.drag_active || cx.has_pointer_capture() || cx.pointer_route_is_overlay() {
+            return false;
+        }
+        let (callback, x, y, collapsed_height) = {
+            let core = self.core.borrow();
+            let Some(callback) = core.row_context_callback.clone() else { return false };
+            if core.active_resize_separator.is_some() || core.dragged_column_id.is_some() {
+                return false;
+            }
+            let scroll_x = core.horizontal_scroll_link.as_ref().map_or(0.0, |link| link.get());
+            let scroll_y = core.cms.hts().scroll_offset() as f32;
+            (callback, event.local_pos.0 - scroll_x, event.local_pos.1 - scroll_y, core.item_height)
+        };
+        if !(0.0..body_width).contains(&x) || !(0.0..self.viewport_height).contains(&y)
+            || self.is_in_separator_hit_zone(x)
+        {
+            return false;
+        }
+        let Some(row) = self.hit_test_content_row(event.local_pos.1) else { return false };
+        if event.local_pos.1 >= row.y_offset + collapsed_height {
+            return false;
+        }
+        let (targets, callbacks) = {
+            let mut core = self.core.borrow_mut();
+            if !matches!(core.adapter.locate_row(row.row_id), ValueState::Ready(Some(index)) if index == row.row_index) {
+                return false;
+            }
+            if core.is_selected(row.row_id) {
+                let mut selected: Vec<_> = core.selection.selected_keys.iter().copied().collect();
+                selected.sort_unstable_by_key(|id| id.raw());
+                (selected, None)
+            } else {
+                let selection = TabularIntent::Selection(SelectionIntent::SelectRow { row_id: row.row_id });
+                let callbacks = core.dispatch_intents_and_focus(&[selection], None);
+                (vec![row.row_id], Some(callbacks))
+            }
+        };
+        if let Some(callbacks) = callbacks {
+            if callbacks.presentation_changed() {
+                cx.invalidate_paint();
+            }
+            callbacks.invoke();
+        }
+        callback(row.row_id, Point::new(event.global_pos.0, event.global_pos.1), &targets);
+        true
     }
 
     pub(crate) fn clear_row_hover(&mut self) -> bool {
@@ -809,6 +860,18 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // Pass 1: Row backgrounds and the reducer-owned row cursor geometry.
         // SPEC-PM-002: Paint at layout-assigned positions.
         // =====================================================================
+        let contextual_color = list_colors.row_selected.lerp(cx.theme.colors.accents.primary, 0.20);
+        let row_state_color = |id| {
+            if core.context_row == Some(id) {
+                Some(contextual_color)
+            } else if core.is_selected(id) {
+                Some(if list_focused { list_colors.row_selected } else { list_colors.row_selected_inactive })
+            } else if self.hovered_row == Some(id) {
+                Some(list_colors.row_hover)
+            } else {
+                None
+            }
+        };
         let mut focused_row_rect = None;
         for row_projection in realized_rows {
             let row_y = rect.y + row_projection.y_offset;
@@ -822,19 +885,9 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
             };
             let row_rect = RectF::new(rect.x, row_y, row_bg_width, cell_h);
 
-            let is_selected = core.is_selected(row_projection.row_id);
             let is_focused = core.is_row_focused(row_projection.row_id);
-            let is_hovered = Some(row_projection.row_id) == self.hovered_row;
 
-            let bg_color = if is_selected {
-                if list_focused {
-                    list_colors.row_selected
-                } else {
-                    list_colors.row_selected_inactive
-                }
-            } else if is_hovered {
-                list_colors.row_hover
-            } else {
+            let bg_color = row_state_color(row_projection.row_id).unwrap_or_else(|| {
                 use crate::engines::cell_source::Severity;
                 use crate::widgets::tabular_view::data_adapter::ListViewRowPresentation;
                 let base = if row_projection.row_index % 2 == 1 {
@@ -854,7 +907,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                     }
                     None => base,
                 }
-            };
+            });
             cx.scene.push_rect(row_rect, bg_color, 0, None);
 
             if is_focused {
@@ -1294,7 +1347,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         }
 
         // =====================================================================
-        // Pass 5a: Selected row overlay
+        // Pass 5a: Context, selected and hovered row overlay
         //
         // Re-paints selected/hovered row backgrounds AFTER the separator
         // section at BODY_ROW_STATE_LAYER so they survive clipped
@@ -1302,25 +1355,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // so column boundaries remain visible through row highlights.
         // =====================================================================
         for row_projection in realized_rows {
-            let is_selected = core.is_selected(row_projection.row_id);
-            let is_hovered = Some(row_projection.row_id) == self.hovered_row;
-            // Re-paint selected OR hovered row backgrounds at z=2 so they survive
-            // the clip-layer compositing of the cell/separator passes, which lands
-            // on top of the z=0 Pass-1 backgrounds regardless of z-index. Without
-            // this re-paint the hover band (painted only at z=0 in Pass 1) is buried
-            // and only appears intermittently depending on geometry. Selection has
-            // visual priority over hover (mirrors Pass 1 precedence).
-            let overlay_color = if is_selected {
-                if list_focused {
-                    list_colors.row_selected
-                } else {
-                    list_colors.row_selected_inactive
-                }
-            } else if is_hovered {
-                list_colors.row_hover
-            } else {
-                continue;
-            };
+            let Some(overlay_color) = row_state_color(row_projection.row_id) else { continue };
             let row_y = rect.y + row_projection.y_offset;
             let cell_h = if self.host.is_mounted(row_projection.row_id) {
                 collapsed_h
@@ -1464,6 +1499,12 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
 
         // Handle pointer events for selection and drag.
         if let Event::Pointer(pe) = event {
+            if pe.kind == PointerEventKind::Down && pe.button == Some(PointerButton::Secondary)
+                && matches!(phase, EventPhase::Target | EventPhase::Bubble)
+                && self.invoke_row_context(cx, pe, rect.width)
+            {
+                return true;
+            }
             // Compute local coordinates for hit-testing.
             let _local_x = pe.global_pos.0 - rect.x;
             let local_y = pe.global_pos.1 - rect.y;

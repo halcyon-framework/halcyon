@@ -221,6 +221,80 @@ fn committed_column_resize_survives_list_view_reconstruction_through_view_config
 }
 
 #[test]
+fn secondary_row_invocation_targets_the_selection_or_selects_the_clicked_row() {
+    use crate::core::event::{FusedInputEvent, InteractionDomains, PhysicalKeyCode, PointerDevice, WindowId};
+    use crate::core::event_router::EventRouter;
+    use crate::runtime::binding_registry::BindingRegistry;
+    use std::time::Instant;
+
+    let _guard = LayoutAuthorityGuard::enter();
+    let rows = [RowId::new(), RowId::new(), RowId::new()];
+    let mut list = ListView::new(InteractionSource::new(rows.to_vec()));
+    list.add_column("Title", 120.0);
+    list.add_column("State", 120.0);
+    assert!(list.set_intent_policy(TabularIntentPolicy::multi()));
+    let weak = list.test_core_weak();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let observations = Rc::clone(&observed);
+    let core = weak.clone();
+    list.set_row_context_callback(move |row, point, targets| {
+        let core = core.upgrade().unwrap();
+        observations.borrow_mut().push((row, point, targets.to_vec(), core.borrow().focused_row()));
+    });
+    let body = list.create_body_widget();
+    let footer = list.create_footer_widget();
+    let mut fixture = build_tree(list, body, footer);
+    let rect = fixture.tree.get_absolute_paint_rect(fixture.body).unwrap();
+    let mut router = EventRouter::new();
+    let mut domains = InteractionDomains::new();
+    let mut text = FontManagerTextEngine::new();
+    let mut bindings = BindingRegistry::new();
+    let press = |button, p| {
+        let time = Instant::now();
+        let down = FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY, time, pos: p, device: PointerDevice::Mouse,
+            button, click_count: 1,
+        };
+        let up = FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY, time, pos: p, device: PointerDevice::Mouse,
+            button,
+        };
+        [down, up]
+    };
+    let mut route = |event| router.route_input_event(&mut fixture.tree, event, Some(fixture.root),
+        &mut text, None, domains.primary_state_mut(), &mut bindings);
+    let first = Point::new(rect.x + 12.0, rect.y + 12.0);
+    let second = Point::new(rect.x + 12.0, rect.y + 36.0);
+    let third = Point::new(rect.x + 12.0, rect.y + 60.0);
+    press(PointerButton::Primary, first).into_iter().for_each(&mut route);
+    route(FusedInputEvent::KeyDown { window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Shift,
+        physical_key: PhysicalKeyCode::ShiftLeft, reservation: None, modifiers: Modifiers { shift: true, ..Default::default() }, repeat: false });
+    press(PointerButton::Primary, second).into_iter().for_each(&mut route);
+    route(FusedInputEvent::KeyUp { window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Shift,
+        physical_key: PhysicalKeyCode::ShiftLeft, reservation: None, modifiers: Modifiers::default() });
+    press(PointerButton::Secondary, first).into_iter().for_each(&mut route);
+    press(PointerButton::Secondary, third).into_iter().for_each(&mut route);
+    for rejected in [Point::new(rect.x + 119.0, rect.y + 36.0),
+        Point::new(rect.x + 12.0, rect.y - 6.0), Point::new(rect.x + 12.0, rect.y + 100.0)]
+    {
+        press(PointerButton::Secondary, rejected).into_iter().for_each(&mut route);
+    }
+    assert_eq!(&*observed.borrow(), &[(rows[0], first, rows[..2].to_vec(), Some(rows[1])),
+        (rows[2], third, vec![rows[2]], Some(rows[2]))]);
+    let core = weak.upgrade().unwrap();
+    assert!(!core.borrow().is_selected(rows[0]));
+    assert!(!core.borrow().is_selected(rows[1]));
+    assert!(core.borrow().is_selected(rows[2]));
+    let list = fixture.tree.node_mut(fixture.root).unwrap().widget.as_any_mut()
+        .downcast_mut::<ListView<InteractionSource>>().unwrap();
+    assert!(list.set_context_row(Some(rows[1])));
+    assert!(!list.set_context_row(Some(rows[1])));
+    assert!(list.set_context_row(None));
+    assert_eq!(list.focused_row(), Some(rows[2]));
+    assert_eq!(list.selection_count(), 1);
+}
+
+#[test]
 fn single_primary_click_notifies_focus_after_borrow_release_and_activates_on_click() {
     let _guard = LayoutAuthorityGuard::enter();
     let rows: Vec<RowId> = (0..12).map(|_| RowId::new()).collect();

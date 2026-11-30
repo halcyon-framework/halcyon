@@ -594,3 +594,13 @@ Recommended implementation order:
 7. Delete `src/widgets/list_interaction_policy.rs`.
 8. Delete duplicate `SelectionMode` from `list_state.rs`.
 9. Verify all consumers compile and pass tests.
+
+---
+
+## 16. Adopted: ListView contextual selection dispatch (2026-11-30)
+
+**Binding, narrowly scoped amendment.** [HAL-347 section 10](SPEC-HAL-347-ListView-Focused-Row-Observation.md#10-adopted-contextual-row-invocation-2026-11-30) is the governing contract for the registered ListView contextual callback, its existing-owner secondary-hit admission, contextual selection transition and immutable target snapshot. Its fixed selected-member/unselected-row mapping is explicitly admitted at that owner. It does not create another configurable interaction policy or change the shared selection reducer.
+
+Only for that admitted contextual invocation, this section is the scoped exception to the ordinary input-to-intent forwarding requirements in sections 4, 9 (including its authority table, INV-INTENT-AUTH-1 and INV-INTENT-AUTH-3), 10.1 and 14, and FORBID-INTENT-6. It permits the existing ListViewBody owner to construct the single existing SelectRow selection intent required by HAL-347, then dispatch it through the ordinary ListViewCore intent dispatcher and ordered-selection reducer. An already-selected hit dispatches no selection or forced-focus intent. The executor retains mode validation and exclusive selection-state mutation authority. No ActivationIntent, primary-click synthesis, direct selection-state mutation, modifier-dependent interpretation, consumer input interception or new Screen hit route is admitted.
+
+All ordinary primary-click, double-click, keyboard, range and drag input still passes through the one existing TabularIntentPolicy. Its configuration, activation modes, subcontrol policy and interaction lock remain unchanged. The exception cannot be generalized to another event, widget or consumer. This amendment adopts only the specified contextual path; it does not adopt unrelated Draft behavior or authorize another implementation stage.

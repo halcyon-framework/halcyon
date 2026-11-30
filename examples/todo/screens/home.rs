@@ -4,12 +4,13 @@ use super::super::views::inspector::TaskForm;
 use super::super::views::projects::{mount_projects, scope_for_node};
 use super::super::views::tasks::{TaskSource, mount_task_list, sort_field, sort_key};
 use super::super::views::{mounted_mut, set_label};
-use super::overlays::{MenuCommand, NewTask, PlannerMenu, confirm_delete};
+use super::overlays::{MenuCommand, NewTask, PlannerMenu, TaskCommand, TaskContextMenu, TaskTargets, confirm_delete};
 use chrono::Local;
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::appearance::SwitchAppearance;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams, Justification};
+use halcyon::core::math::Point;
 use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
@@ -18,7 +19,7 @@ use halcyon::model::dialog::DialogHandle;
 use halcyon::prelude::{Button, Flex, Label, TextField};
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::dropdown_menu::DropdownMenu;
-use halcyon::widgets::list_view::ListView;
+use halcyon::widgets::list_view::{ListView, RowId};
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::readout::LabelValueReadout;
 use halcyon::widgets::segmented_control::{Segment, SegmentedControl};
@@ -41,6 +42,132 @@ const VISIBLE_DIVIDER: SplitPaneInteractionPolicy = SplitPaneInteractionPolicy {
 #[path = "inspector_tests.rs"]
 mod inspector_tests;
 
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    use halcyon::core::app::{AppContext, ModalStack, NavCommand, ScreenStack};
+    use halcyon::core::event::{
+        Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
+    };
+    use halcyon::core::widget::EventContext;
+
+    fn accept_delete_confirmation(cx: &mut ScreenContext<'_>) {
+        let mut queued = cx.app.take_nav_queue();
+        assert_eq!(queued.len(), 1);
+        let NavCommand::OpenModal(mut dialog) = queued.remove(0) else {
+            panic!("expected the task delete confirmation");
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        {
+            let mut frame = ScreenFrameContext {
+                app: cx.app,
+                tree: &mut tree,
+                parent_node: root,
+            };
+            let _ = dialog.build(&mut frame);
+        }
+        let children = tree.children(root);
+        let [body] = children.as_slice() else {
+            panic!("expected the mounted dialog body");
+        };
+        let owner = tree.widget_id_for_node(*body).unwrap();
+        let tree_ptr = &mut tree as *mut WidgetTree;
+        let mut event_cx = EventContext::new(
+            owner, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false,
+            KeyboardAuthorityMode::Navigation,
+        );
+        for key_code in [KeyCode::Right, KeyCode::Enter] {
+            let event = Event::Key(KeyEvent {
+                key_code,
+                physical_key: PhysicalKeyCode::Unknown,
+                is_down: true,
+                is_repeat: false,
+                modifiers: Modifiers::default(),
+                text: None,
+            });
+            assert!(tree.node_mut(*body).unwrap().widget_mut()
+                .handle_event(&mut event_cx, &event, EventPhase::Target));
+        }
+        dialog.flush_pending_actions(cx);
+        assert!(matches!(cx.app.take_nav_queue().as_slice(), [NavCommand::CloseModal]));
+    }
+
+    #[test]
+    fn task_context_keeps_filtered_members_and_refuses_a_missing_member() {
+        let mut todo = TodoScreen::new();
+        let (hidden, anchor) = (TaskId(1), TaskId(9));
+        {
+            let mut model = todo.model.borrow_mut();
+            let title = model.task(anchor).unwrap().title.clone();
+            model.filter(|filters| filters.query = title);
+            assert!(model.contains_visible(anchor));
+            assert!(!model.contains_visible(hidden));
+            assert!(!model.task(hidden).unwrap().completed);
+        }
+        let ids = [hidden, anchor];
+        let targets = TaskTargets::Context(Rc::from(ids));
+        let mut app = AppContext::new(todo_theme(false));
+        let mut screens = ScreenStack::new();
+        let mut modals = ModalStack::new();
+        let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+
+        todo.open_task_context(&mut cx, anchor, Point::new(15.0, 25.0), ids.to_vec());
+        assert!(matches!(cx.app.take_nav_queue().as_slice(), [NavCommand::OpenModal(_)]));
+        let menu = todo.task_context.take().unwrap();
+        assert!(menu.is_current(&todo.model.borrow()));
+        todo.settle_task_command(&mut cx, TaskCommand::SetCompleted(true), targets.clone());
+        assert!(todo.model.borrow().task(hidden).unwrap().completed);
+        assert!(!menu.is_current(&todo.model.borrow()));
+
+        todo.settle_task_command(&mut cx, TaskCommand::Delete, targets.clone());
+        assert!(matches!(cx.app.take_nav_queue().as_slice(), [NavCommand::OpenModal(_)]));
+        assert_eq!(todo.delete.as_ref().unwrap().targets.ids(), &ids);
+
+        assert!(todo.model.borrow_mut().delete(hidden));
+        let count = todo.model.borrow().counts().total;
+        todo.settle_task_command(&mut cx, TaskCommand::Duplicate, targets);
+        assert_eq!(todo.model.borrow().counts().total, count);
+        assert!(todo.model.borrow().task(anchor).is_some());
+        assert!(cx.app.take_nav_queue().is_empty());
+    }
+
+    #[test]
+    fn confirmed_context_delete_revalidates_the_entire_filtered_target_set() {
+        for remove_member in [false, true] {
+            let mut todo = TodoScreen::new();
+            let ids = [TaskId(1), TaskId(9)];
+            {
+                let mut model = todo.model.borrow_mut();
+                let title = model.task(ids[1]).unwrap().title.clone();
+                model.filter(|filters| filters.query = title);
+                assert!(!model.contains_visible(ids[0]));
+                assert!(model.contains_visible(ids[1]));
+            }
+            let mut app = AppContext::new(todo_theme(false));
+            let mut screens = ScreenStack::new();
+            let mut modals = ModalStack::new();
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+            let targets = TaskTargets::Context(Rc::from(ids));
+            todo.settle_task_command(&mut cx, TaskCommand::Delete, targets);
+            assert_eq!(todo.delete.as_ref().unwrap().targets.ids(), &ids);
+            if remove_member {
+                assert!(todo.model.borrow_mut().delete(ids[0]));
+            }
+            let before = todo.model.borrow().counts().total;
+            accept_delete_confirmation(&mut cx);
+            assert_eq!(todo.delete.as_ref().unwrap().dialog.pressed_key().as_deref(), Some("delete"));
+            todo.settle_delete(&mut cx);
+            assert!(todo.delete.is_none());
+            let model = todo.model.borrow();
+            assert!(model.task(ids[0]).is_none());
+            assert_eq!(model.task(ids[1]).is_some(), remove_member);
+            assert_eq!(model.counts().total, if remove_member { before } else { before - 2 });
+            assert_eq!(todo.status.is_empty(), remove_member);
+        }
+    }
+}
+
 enum Intent {
     Status(StatusFilter),
     Date(DateFilter),
@@ -53,6 +180,7 @@ enum Intent {
     InspectorCompleted(TaskId, bool),
     Apply(TaskId),
     Cancel(TaskId),
+    RowContext(TaskId, Point, Vec<TaskId>),
 }
 
 struct Mounted {
@@ -238,6 +366,11 @@ impl Mounted {
     }
 }
 
+struct PendingDelete {
+    targets: TaskTargets,
+    dialog: DialogHandle,
+}
+
 pub struct TodoScreen {
     placeholder: Label,
     model: Rc<RefCell<Planner>>,
@@ -246,7 +379,8 @@ pub struct TodoScreen {
     status: String,
     actions_menu: PlannerMenu,
     sort_menu: PlannerMenu,
-    delete: Option<(TaskId, DialogHandle)>,
+    task_context: Option<TaskContextMenu>,
+    delete: Option<PendingDelete>,
     dark: bool,
     rebuild: bool,
 }
@@ -261,6 +395,7 @@ impl TodoScreen {
             status: String::new(),
             actions_menu: PlannerMenu::new(),
             sort_menu: PlannerMenu::new(),
+            task_context: None,
             delete: None,
             dark: false,
             rebuild: true,
@@ -291,54 +426,127 @@ impl TodoScreen {
             .into_iter()
             .flatten()
         {
-            match command {
-                MenuCommand::Duplicate(id) => {
-                    let duplicate = self.model.borrow_mut().duplicate(id);
-                    if duplicate.is_some() {
-                        self.notify(cx, "Task duplicated.");
-                    }
-                }
-                MenuCommand::SetCompleted(id, value) => {
-                    let changed = self.model.borrow_mut().complete(id, value);
-                    if changed {
-                        self.notify(
-                            cx,
-                            if value {
-                                "Task marked completed."
-                            } else {
-                                "Task reopened."
-                            },
-                        );
-                    }
-                }
-                MenuCommand::Delete(id) => {
-                    let title = self.model.borrow().task(id).map(|task| task.title.clone());
-                    if let Some(title) = title {
-                        self.delete = Some((id, confirm_delete(cx, &title)));
-                    }
-                }
-                MenuCommand::Sort(field, direction) => {
-                    if let (Some(mount), Some(tree)) = (&self.mounted, cx.tree.as_deref_mut()) {
-                        mount.request_sort(tree, field, direction);
-                    }
+            self.settle_command(cx, command);
+        }
+    }
+
+    fn settle_command(&mut self, cx: &mut ScreenContext<'_>, command: MenuCommand) {
+        match command {
+            MenuCommand::Tasks(command, targets) => self.settle_task_command(cx, command, targets),
+            MenuCommand::Sort(field, direction) => {
+                if let (Some(mount), Some(tree)) = (&self.mounted, cx.tree.as_deref_mut()) {
+                    mount.request_sort(tree, field, direction);
                 }
             }
         }
     }
 
+    fn settle_task_command(&mut self, cx: &mut ScreenContext<'_>, command: TaskCommand, targets: TaskTargets) {
+        let mut model = self.model.borrow_mut();
+        if !targets.admitted(&model) {
+            return;
+        }
+        let ids = targets.ids();
+        let count = ids.len();
+        match command {
+            TaskCommand::Duplicate => {
+                for &id in ids {
+                    model.duplicate(id);
+                }
+                drop(model);
+                let message = if count == 1 { "Task duplicated.".into() } else { format!("{count} tasks duplicated.") };
+                self.notify(cx, message);
+            }
+            TaskCommand::SetCompleted(value) => {
+                for &id in ids {
+                    model.complete(id, value);
+                }
+                drop(model);
+                let message = match (count, value) {
+                    (1, true) => "Task marked completed.".into(),
+                    (1, false) => "Task reopened.".into(),
+                    (_, true) => format!("{count} tasks marked completed."),
+                    (_, false) => format!("{count} tasks reopened."),
+                };
+                self.notify(cx, message);
+            }
+            TaskCommand::Delete => {
+                let label = if let [id] = ids {
+                    format!("“{}”", model.task(*id).expect("admitted menu target").title)
+                } else {
+                    format!("{count} selected tasks")
+                };
+                drop(model);
+                let dialog = confirm_delete(cx, label, count > 1);
+                self.delete = Some(PendingDelete { targets, dialog });
+            }
+        }
+    }
+
+    fn open_task_context(&mut self, cx: &mut ScreenContext<'_>, id: TaskId, point: Point, targets: Vec<TaskId>) {
+        if self.task_context.is_some() || !cx.modals.is_empty() || !targets.contains(&id) {
+            return;
+        }
+        let model = self.model.borrow();
+        let tasks: Option<Vec<_>> = targets.iter().map(|&id| model.task(id)).collect();
+        if let Some(tasks) = tasks {
+            self.task_context = Some(TaskContextMenu::open(cx, id, point, &tasks));
+        }
+    }
+
+    fn project_context_row(&self, tree: &mut WidgetTree) {
+        let Some(mount) = &self.mounted else { return };
+        let context_row = self.task_context.as_ref().and_then(TaskContextMenu::open_target)
+            .map(|task| RowId::from_raw(task.0));
+        if mounted_mut::<ListView<TaskSource>>(tree, mount.tasks).set_context_row(context_row) {
+            tree.mark_paint_dirty(mount.task_body);
+        }
+    }
+
+    fn retire_stale_context(&mut self, cx: &mut ScreenContext<'_>) {
+        if self.task_context.as_ref().is_some_and(|menu| !menu.is_current(&self.model.borrow())) {
+            let menu = self.task_context.take().unwrap();
+            // A consumed selection already asked the existing modal to close.
+            if menu.is_open() {
+                menu.dismiss();
+                cx.nav_close_modal();
+            }
+        }
+    }
+
+    fn settle_task_context(&mut self, cx: &mut ScreenContext<'_>) {
+        self.retire_stale_context(cx);
+        let Some(menu) = &self.task_context else { return };
+        if let Some(command) = menu.result() {
+            self.task_context = None;
+            self.settle_command(cx, command);
+        } else if !menu.is_open() {
+            self.task_context = None;
+        }
+    }
+
     fn settle_delete(&mut self, cx: &mut ScreenContext<'_>) {
-        let Some((id, dialog)) = &self.delete else {
+        let Some(pending) = &self.delete else {
             return;
         };
-        if dialog.is_open() {
+        if pending.dialog.is_open() {
             return;
         }
-        let delete = dialog.pressed_key().as_deref() == Some("delete");
-        let id = *id;
-        self.delete = None;
-        if delete && self.model.borrow_mut().delete(id) {
-            self.notify(cx, "Task deleted.");
+        let pending = self.delete.take().unwrap();
+        if pending.dialog.pressed_key().as_deref() != Some("delete") {
+            return;
         }
+        let mut model = self.model.borrow_mut();
+        if !pending.targets.admitted(&model) {
+            return;
+        }
+        let ids = pending.targets.ids();
+        for &id in ids {
+            model.delete(id);
+        }
+        drop(model);
+        let message = if ids.len() == 1 { "Task deleted.".into() } else { format!("{} tasks deleted.", ids.len()) };
+        self.notify(cx, message);
     }
 
     fn settle(&mut self, cx: &mut ScreenContext<'_>, intent: Intent) {
@@ -415,6 +623,7 @@ impl TodoScreen {
                     self.status = "Unapplied edits discarded.".into();
                 }
             }
+            Intent::RowContext(id, point, targets) => self.open_task_context(cx, id, point, targets),
         }
     }
 
@@ -469,6 +678,9 @@ fn segments(
 
 impl Screen for TodoScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        if let Some(menu) = self.task_context.take() {
+            menu.dismiss();
+        }
         let root = cx.mount_child(Box::new(
             Flex::column()
                 .with_padding(EdgeInsets::new(6.0, 12.0, 4.0, 12.0))
@@ -608,6 +820,7 @@ impl Screen for TodoScreen {
         tree.set_flex(task_pane, FlexParams::flexible(1.0));
         let focus = Rc::clone(&self.intents);
         let complete = Rc::clone(&self.intents);
+        let context = Rc::clone(&self.intents);
         let (tasks, task_body) = mount_task_list(
             tree,
             task_pane,
@@ -619,6 +832,7 @@ impl Screen for TodoScreen {
                 })
             },
             move |_, value| complete.borrow_mut().push(Intent::RowCompleted(value)),
+            move |id, point, targets| context.borrow_mut().push(Intent::RowContext(id, point, targets)),
         );
         tree.set_flex(tasks, FlexParams::flexible(1.0));
         tree.replace_widget_only(
@@ -699,9 +913,15 @@ impl Screen for TodoScreen {
         false
     }
 
-    fn on_leave(&mut self, _cx: &mut ScreenContext<'_>) {
+    fn on_leave(&mut self, cx: &mut ScreenContext<'_>) {
         self.actions_menu.dismiss();
         self.sort_menu.dismiss();
+        if let Some(menu) = self.task_context.take() {
+            menu.dismiss();
+        }
+        if let Some(tree) = cx.tree.as_deref_mut() {
+            self.project_context_row(tree);
+        }
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
@@ -714,10 +934,13 @@ impl Screen for TodoScreen {
         for intent in pending {
             self.settle(cx, intent);
         }
+        self.settle_task_context(cx);
         if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
             mount.project(tree, &self.model, &self.status, &self.intents);
         }
+        self.retire_stale_context(cx);
         if let Some(tree) = cx.tree.as_deref_mut() {
+            self.project_context_row(tree);
             self.project_menus(tree);
         }
         if let Some(form) = self

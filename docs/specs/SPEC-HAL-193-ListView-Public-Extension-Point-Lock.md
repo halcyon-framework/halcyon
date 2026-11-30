@@ -179,3 +179,9 @@ Any change to this SPEC requires:
 - **SPEC-HAL-191**: Defines ListView-to-TreeView generalization boundary
 - **SPEC-HAL-192**: Locks ListView's internal architecture (closed composite)
 - **SPEC-HAL-193** (this): Locks ListView's external extension surface
+
+## Scoped contextual-row invocation amendment (2026-11-30)
+
+[HAL-347 section 10](SPEC-HAL-347-ListView-Focused-Row-Observation.md#10-adopted-contextual-row-invocation-2026-11-30) explicitly overturns INV-193-CTOR-LOCK only for its single typed row-context callback setter, with callback `Fn(RowId, crate::core::math::Point, &[RowId])`. The existing ListViewBody input owner supplies the exact invocation row, explicit menu anchor and immutable target snapshot. Contextual selection follows that section and the narrowly adopted [HAL-200 section 16](SPEC-HAL-200-Tabular-Intent-Policy.md#16-adopted-listview-contextual-selection-dispatch-2026-11-30): preserve an already-selected hit's whole selection/focus, or dispatch the existing SelectRow once for an unselected hit, without primary activation. This does not change the selection reducer algorithm, closed composite, row/cell geometry, ordinary policy lock, rendering or child structure. No new Screen hit route, generic listener, trait, extension hook or intent interception is admitted.
+
+[HAL-347 section 11](SPEC-HAL-347-ListView-Focused-Row-Observation.md#11-adopted-contextual-row-presentation-2026-11-30) additionally admits its single contextual RowId presentation setter. It marks the invocation anchor; it neither defines nor replaces the captured target set. The setter has no selection, focus, data, geometry, command or input authority. All other locks remain binding.

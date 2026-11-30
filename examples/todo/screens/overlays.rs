@@ -4,14 +4,17 @@ use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::icon::IconId;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
+use halcyon::core::math::Point;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::model::dialog::DialogHandle;
+use halcyon::model::context_menu::{Anchor, ContextMenuHandle, context_menu_handle};
 use halcyon::model::dropdown_menu::{DropdownMenuHandle, SelectionSink, dropdown_menu_handle};
 use halcyon::model::menu_item::{MenuItem, MenuItemId};
 use halcyon::model::selection_resolver::{CommittedValue, OptionId};
 use halcyon::prelude::{Button, Flex, Label, TextField};
 use halcyon::widgets::combo_box::ComboBox;
+use halcyon::widgets::context_menu::ContextMenuScreen;
 use halcyon::widgets::dialog::{Dialog, DialogButton, DialogConfig};
 use halcyon::widgets::dropdown_menu::DropdownMenu;
 use halcyon::widgets::fixed_spacer::FixedSpacer;
@@ -20,12 +23,107 @@ use halcyon::widgets::tabular_view::intents::SortDirection;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum MenuCommand {
-    Duplicate(TaskId),
-    SetCompleted(TaskId, bool),
-    Delete(TaskId),
+    Tasks(TaskCommand, TaskTargets),
     Sort(SortField, SortDirection),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum TaskCommand {
+    Duplicate,
+    SetCompleted(bool),
+    Delete,
+}
+
+#[derive(Clone)]
+pub(super) enum TaskTargets {
+    Focused(TaskId),
+    Context(Rc<[TaskId]>),
+}
+
+impl TaskTargets {
+    pub(super) fn ids(&self) -> &[TaskId] {
+        match self {
+            Self::Focused(id) => std::slice::from_ref(id),
+            Self::Context(ids) => ids,
+        }
+    }
+
+    pub(super) fn admitted(&self, planner: &Planner) -> bool {
+        self.ids().iter().all(|&id| planner.task(id).is_some())
+    }
+}
+
+fn task_commands(all_completed: bool, title: Option<&str>) -> [(MenuItemId, String, TaskCommand); 3] {
+    let label = |verb: &str| match title {
+        Some(title) => format!("{verb} “{title}”"),
+        None => verb.into(),
+    };
+    let completion = if all_completed { "Reopen" } else { "Mark completed" };
+    [
+        (100, label("Duplicate"), TaskCommand::Duplicate),
+        (101, label(completion), TaskCommand::SetCompleted(!all_completed)),
+        (102, label("Delete"), TaskCommand::Delete),
+    ]
+}
+
+fn action(id: MenuItemId, label: String) -> MenuItem {
+    MenuItem::ActionRow { id, label, icon: None, shortcut: None, disabled: false, submenu: None }
+}
+
+pub(super) struct TaskContextMenu {
+    anchor: TaskId,
+    targets: Rc<[TaskId]>,
+    completion_facts: Vec<bool>,
+    commands: [(MenuItemId, TaskCommand); 3],
+    handle: ContextMenuHandle,
+    selection: SelectionSink,
+}
+
+impl TaskContextMenu {
+    pub(super) fn open(cx: &mut ScreenContext<'_>, anchor: TaskId, point: Point, tasks: &[&Task]) -> Self {
+        let (handle, selection) = context_menu_handle();
+        let all_completed = tasks.iter().all(|task| task.completed);
+        let entries = task_commands(all_completed, None);
+        let commands = entries.each_ref().map(|(id, _, command)| (*id, *command));
+        let items = entries.into_iter().map(|(id, label, _)| action(id, label)).collect();
+        handle.borrow_mut().show(Anchor::Point(point), items);
+        cx.nav_open_modal(Box::new(ContextMenuScreen::new(Rc::clone(&handle))));
+        Self {
+            anchor,
+            targets: tasks.iter().map(|task| task.id).collect(),
+            completion_facts: tasks.iter().map(|task| task.completed).collect(),
+            commands,
+            handle,
+            selection,
+        }
+    }
+
+    pub(super) fn is_current(&self, planner: &Planner) -> bool {
+        self.targets.iter().zip(&self.completion_facts).all(|(&id, &completed)| {
+            planner.task(id).is_some_and(|task| task.completed == completed)
+        })
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        self.handle.borrow().is_open()
+    }
+
+    pub(super) fn open_target(&self) -> Option<TaskId> {
+        self.is_open().then_some(self.anchor)
+    }
+
+    pub(super) fn result(&self) -> Option<MenuCommand> {
+        let id = self.selection.take()?;
+        let command = self.commands.iter().find_map(|&(item, command)| (item == id).then_some(command))?;
+        Some(MenuCommand::Tasks(command, TaskTargets::Context(Rc::clone(&self.targets))))
+    }
+
+    pub(super) fn dismiss(&self) {
+        self.handle.borrow_mut().dismiss();
+        self.selection.take();
+    }
 }
 
 pub(super) struct PlannerMenu {
@@ -77,27 +175,8 @@ impl PlannerMenu {
             self.commands.clear();
             return Some(Vec::new());
         };
-        let completion = if task.completed {
-            "Reopen"
-        } else {
-            "Mark completed"
-        };
-        let label = |verb: &str| {
-            if multiple {
-                format!("{verb} “{}”", task.title)
-            } else {
-                verb.into()
-            }
-        };
-        let commands = [
-            (100, label("Duplicate"), MenuCommand::Duplicate(task.id)),
-            (
-                101,
-                label(completion),
-                MenuCommand::SetCompleted(task.id, !task.completed),
-            ),
-            (102, label("Delete"), MenuCommand::Delete(task.id)),
-        ];
+        let commands = task_commands(task.completed, multiple.then_some(task.title.as_str()))
+            .map(|(id, label, command)| (id, label, MenuCommand::Tasks(command, TaskTargets::Focused(task.id))));
         Some(self.prepare(&[&commands]))
     }
 
@@ -221,15 +300,8 @@ impl PlannerMenu {
                 items.push(MenuItem::Separator);
             }
             for (id, label, command) in *group {
-                items.push(MenuItem::ActionRow {
-                    id: *id,
-                    label: label.clone(),
-                    icon: None,
-                    shortcut: None,
-                    disabled: false,
-                    submenu: None,
-                });
-                self.commands.push((*id, *command));
+                items.push(action(*id, label.clone()));
+                self.commands.push((*id, command.clone()));
             }
         }
         items
@@ -239,7 +311,7 @@ impl PlannerMenu {
         let selected = self.selection.take()?;
         self.commands
             .iter()
-            .find_map(|(id, command)| (*id == selected).then_some(*command))
+            .find_map(|(id, command)| (*id == selected).then(|| command.clone()))
     }
 
     pub(super) fn dismiss(&mut self) {
@@ -250,12 +322,12 @@ impl PlannerMenu {
     }
 }
 
-pub(super) fn confirm_delete(cx: &mut ScreenContext<'_>, title: &str) -> DialogHandle {
+pub(super) fn confirm_delete(cx: &mut ScreenContext<'_>, label: String, multiple: bool) -> DialogHandle {
     let handle = DialogHandle::new();
     cx.nav_open_modal(Box::new(Dialog::new(
         DialogConfig {
-            title: "Delete task?".into(),
-            body: format!("Delete “{title}” from this planner?"),
+            title: if multiple { "Delete tasks?" } else { "Delete task?" }.into(),
+            body: format!("Delete {label} from this planner?"),
             buttons: vec![
                 DialogButton {
                     label: "Cancel".into(),
@@ -687,7 +759,7 @@ mod tests {
         menu.handle.borrow_mut().select(100);
         assert!(matches!(
             menu.result(),
-            Some(MenuCommand::Duplicate(TaskId(11)))
+            Some(MenuCommand::Tasks(TaskCommand::Duplicate, TaskTargets::Focused(TaskId(11))))
         ));
         assert!(menu.result().is_none());
         menu.prepare_task(None, false);
@@ -795,7 +867,7 @@ mod tests {
                 let model = Rc::new(RefCell::new(Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(Flex::column()), None, 0);
-                let (list, _) = mount_task_list(&mut tree, root, model, |_| {}, |_, _| {});
+                let (list, _) = mount_task_list(&mut tree, root, model, |_| {}, |_, _| {}, |_, _, _| {});
                 let list = mounted_mut::<ListView<TaskSource>>(&mut tree, list);
                 let _ = list.request_sort(SortOperation::SetDirection {
                     key: sort_key(actual_field), direction: actual_direction, additive: false,

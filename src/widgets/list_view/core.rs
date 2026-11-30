@@ -218,6 +218,8 @@ pub struct ListViewCore<S: DataSource> {
 
     /// Row-axis focus callback.
     pub focused_row_callback: Option<Rc<dyn Fn(Option<RowId>)>>,
+    pub row_context_callback: Option<Rc<dyn Fn(RowId, crate::core::math::Point, &[RowId])>>,
+    pub context_row: Option<RowId>,
 
     /// Cached scale factor for physical pixel snapping.
     pub scale_factor: f32,
@@ -290,6 +292,8 @@ impl<S: DataSource> ListViewCore<S> {
             combo_box_options: HashMap::new(),
             activation_callback: None,
             focused_row_callback: None,
+            row_context_callback: None,
+            context_row: None,
             scale_factor: 1.0,
             pointer_in_expansion_region: false,
             row_widget_factory: None,

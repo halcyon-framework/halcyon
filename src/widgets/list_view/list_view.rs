@@ -546,6 +546,27 @@ impl<S: DataSource> ListView<S> {
         self.core.borrow_mut().focused_row_callback = Some(Rc::new(callback));
     }
 
+    /// Observe a routed secondary press with the invoked row, global logical
+    /// position and the rows the contextual action targets.
+    /// A selected row keeps its selection. A freshly selected row is the only target.
+    pub fn set_row_context_callback<F>(&mut self, callback: F)
+    where
+        F: Fn(RowId, crate::core::math::Point, &[RowId]) + 'static,
+    {
+        self.core.borrow_mut().row_context_callback = Some(Rc::new(callback));
+    }
+
+    /// Project the target of an open context menu without changing selection.
+    /// The caller invalidates the mounted body paint when the target changes.
+    pub fn set_context_row(&mut self, row: Option<RowId>) -> bool {
+        let mut core = self.core.borrow_mut();
+        if core.context_row == row {
+            return false;
+        }
+        core.context_row = row;
+        true
+    }
+
     /// Install an activation callback.
     ///
     /// Invoked when an `ActivationIntent::Activate` is produced by the
