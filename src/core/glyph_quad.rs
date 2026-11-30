@@ -18,7 +18,7 @@ use crate::core::scene::Color;
 // INVARIANTS:
 // - Does NOT affect baseline_phys, ascent_phys, or any metric values
 // - Does NOT affect glyph advances, line breaking, or shaping
-// - Applied AFTER ideal_y_phys computation, BEFORE vertical snap
+// - Applied after ideal_y_phys computation without changing the semantic anchor
 // - Value is in PHYSICAL PIXELS (not logical)
 //
 // =============================================================================
@@ -209,12 +209,12 @@ pub fn build_quad_from_cluster(
 /// Parameters for building glyph quads from a Glyph.
 ///
 /// Used by the renderer when working with Glyph from BackendTextEngine.
-/// The origin coordinates are PRE-SNAPPED physical pixels (single-snap model).
+/// Origins are physical pixels. The run baseline is snapped before bitmap bearings.
 #[derive(Debug, Clone)]
 pub struct GlyphToQuadParams {
     /// Text origin X in physical pixels (already snapped by renderer)
     pub origin_phys_x: f32,
-    /// Text origin Y in physical pixels (already snapped by renderer)
+    /// Text origin Y in physical pixels, before baseline snapping
     pub origin_phys_y: f32,
     /// Font metrics for baseline calculation
     pub metrics: TextMetrics,
@@ -228,19 +228,14 @@ pub struct GlyphToQuadParams {
 ///
 /// SPEC-HAL-104: Pixel-stable text rendering.
 ///
-/// The text origin is PRE-SNAPPED by the renderer. This function:
-/// 1. Computes ideal physical position from origin + glyph offset + bearing
-/// 2. SNAPS the final position to integer pixels
-/// 3. Uses integer bitmap dimensions from atlas
-///
-/// This ensures every glyph lands on pixel boundaries, eliminating
-/// the "weight wobble" effect where glyphs appear thicker/thinner
-/// based on their fractional position.
+/// Snap one physical baseline for the run, then preserve each shaped vertical
+/// offset and oversampled bitmap bearing. Cropped glyphs can have different
+/// bearing parity, so rounding their bitmap tops would split that baseline.
 ///
 /// # Arguments
 /// * `glyph` - Glyph with logical-pixel position (from shape_with_keys)
 /// * `entry` - Atlas entry with UVs and metrics
-/// * `params` - Parameters with pre-snapped origin and scale
+/// * `params` - Physical origins, logical font metrics, and target scale
 ///
 /// # Returns
 /// A positioned GlyphQuad in logical coordinates, or None for empty glyphs.
@@ -275,8 +270,8 @@ pub fn build_quad_from_glyph(
     // Convert metrics from LOGICAL to PHYSICAL
     let ascent_phys = params.metrics.ascent * scale;
 
-    // Baseline = top of text box + ascent (all in physical pixels now)
-    let baseline_phys = params.origin_phys_y + ascent_phys;
+    // Round the common anchor before applying any glyph-specific geometry.
+    let baseline_phys = (params.origin_phys_y + ascent_phys).round();
 
     // Glyph origin in physical pixels
     // glyph.x/y are LOGICAL → multiply by scale
@@ -291,13 +286,10 @@ pub fn build_quad_from_glyph(
     let ideal_x_phys = gx_phys + bearing_x_phys;
     let ideal_y_phys = gy_phys - bearing_y_phys;
 
-    // SPEC-HAL-092A: Apply platform optical bias (paint-only, does not affect layout)
-    let biased_y_phys = ideal_y_phys + optical_y_bias_phys();
-
-    // SPEC-HAL-104: Only snap vertically; leave X in subpixel space.
-    // Per-glyph X snapping introduces 1px quantization noise in total line length.
+    // Preserve bearing fractions and legitimate shaping offsets around the
+    // shared baseline. X retains the existing subpixel placement.
     let snapped_x_phys = ideal_x_phys;
-    let snapped_y_phys = biased_y_phys.round();
+    let snapped_y_phys = ideal_y_phys + optical_y_bias_phys();
 
     // SPEC-HAL-104: Use integer bitmap dimensions from atlas
     // R-010B: entry.size is at oversample resolution, divide by oversample for display size
@@ -526,5 +518,69 @@ mod tests {
         // snapped_x = ideal_x (no rounding for X)
         // x_logical = 106.5 / 1.0 = 106.5
         assert_eq!(q.x, 106.5);
+    }
+
+    #[test]
+    fn oversampled_glyph_bearings_preserve_the_run_baseline() {
+        use crate::core::text_engine::TextEngine;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+
+        let data = FontManagerTextEngine::legacy_inter_data();
+        let font_id = FontManagerTextEngine::compute_font_id_for_inter(&data);
+        let mut text = FontManagerTextEngine::with_font_id(data, font_id)
+            .expect("the admitted embedded Inter face");
+        for scale in [1.0, 1.25, 2.0] {
+            text.set_scale(scale);
+            let run = text.shape("Completed Today gyp", 13.0);
+            let metrics = text.font_metrics(run.font_size);
+            let params = GlyphToQuadParams {
+                origin_phys_x: 17.0,
+                origin_phys_y: 23.0,
+                metrics,
+                scale_factor: scale,
+                color: Color::WHITE,
+            };
+            let baseline = (params.origin_phys_y + metrics.ascent * scale).round();
+            for glyph in &run.glyphs {
+                assert_eq!(glyph.y, 0.0, "ordinary shaped glyphs share one baseline");
+                for bearing_y in [18.0, 19.0, 20.0, 21.0] {
+                    let mut entry = make_entry(glyph.advance, 0.0, bearing_y, 16.0, 24.0);
+                    entry.oversample = 2.0;
+                    let quad = build_quad_from_glyph(glyph, &entry, &params).unwrap();
+                    let placed_baseline = quad.y * scale + bearing_y / entry.oversample;
+                    assert!(
+                        (placed_baseline - baseline).abs() < 0.0001,
+                        "scale={scale}, glyph={}, bearing={bearing_y}, baseline={baseline}, placed={placed_baseline}",
+                        glyph.id,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn baseline_snapping_preserves_shaped_offsets_and_bitmap_sampling() {
+        for scale in [1.0, 1.25, 2.0] {
+            let params = GlyphToQuadParams {
+                origin_phys_x: 17.0,
+                origin_phys_y: 23.375,
+                metrics: make_metrics(),
+                scale_factor: scale,
+                color: Color::WHITE,
+            };
+            let baseline = (params.origin_phys_y + params.metrics.ascent * scale).round();
+            for y in [-2.125, 0.0, 1.375] {
+                let glyph = make_glyph(65, 5.5, y, 10.0);
+                let mut entry = make_entry(10.0, 3.0, 19.0, 17.0, 23.0);
+                entry.oversample = 2.0;
+                let quad = build_quad_from_glyph(&glyph, &entry, &params).unwrap();
+                assert!((quad.y * scale + 9.5 - (baseline + y * scale)).abs() < 0.0001);
+                assert_eq!(quad.x * scale, params.origin_phys_x + glyph.x * scale + 1.5);
+                assert!((quad.width * scale - 8.5).abs() < 0.0001);
+                assert!((quad.height * scale - 11.5).abs() < 0.0001);
+                assert_eq!(quad.uv_min, [entry.uv_rect.x, entry.uv_rect.y]);
+                assert_eq!(quad.downsample_u, entry.uv_rect.width / entry.size.width * 0.25);
+            }
+        }
     }
 }

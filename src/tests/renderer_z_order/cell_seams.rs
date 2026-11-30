@@ -140,6 +140,12 @@ fn listview_neutral_resident_row_hover_actual_metal_and_retained_invalidation() 
                     let expected_y = y + crate::core::text_engine::compute_control_text_baseline_y(24.0,
                         metrics.ascent, metrics.descent, theme.typography.baseline_offset) - metrics.ascent;
                     assert!((node.position.y - expected_y).abs() < 0.001, "{caption}: exact admitted control baseline");
+                    for label in [format!("Task {}", row + 1), "Normal".into()] {
+                        let peer = nodes.iter().find(|node| node.text == label
+                            && node.position.y >= y && node.position.y < y + 24.0).unwrap();
+                        assert!((peer.position.y - expected_y).abs() < 0.001,
+                            "{label} and {caption}: one baseline for static and resident cell captions");
+                    }
                     assert!((node.position.x - (body_rect.x + 324.0 + theme.geometry.text_field.padding_x)).abs() < 0.001,
                         "{caption}: integrated trigger leading inset");
                 }

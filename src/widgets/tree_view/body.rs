@@ -1105,7 +1105,14 @@ impl Widget for TreeViewBody {
                     let max_w = slot.width - indent - TREE_INDENT_STEP - icon_size - icon_gap;
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = cx.text_engine.shape(&vr.label, font_size);
-                        let text_y = row_y + (row_height - run.height) / 2.0;
+                        let text_y = row_y
+                            + crate::core::text_engine::compute_control_text_baseline_y(
+                                row_height,
+                                run.ascent,
+                                run.descent,
+                                theme.typography.baseline_offset,
+                            )
+                            - run.ascent;
                         cx.text_engine.draw(
                             &run,
                             text_x,

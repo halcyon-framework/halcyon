@@ -163,3 +163,70 @@ fn repeated_renderer_compile_reuses_native_font_metrics_across_frames() {
         "an unchanged renderer frame must not reconstruct a native font"
     );
 }
+
+#[test]
+fn native_text_baselines_preserve_offsets_and_warm_metal_coverage() {
+    use crate::core::paint::PaintSink;
+    use crate::core::text_engine::TextEngine;
+    use super::renderer_z_order::{read_compiled_surface, setup_with_size_and_scale};
+
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/evidence/text-baseline");
+    std::fs::create_dir_all(&output).unwrap();
+    let mut evidence = Vec::new();
+    for scale in [1.0_f32, 1.25, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(480, 100, scale).expect("actual native Metal required");
+        assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+        renderer.text_engine_mut().set_scale(scale);
+        let source = "HHxxgypx\u{301}\u{323}";
+        let mut builder = SceneBuilder::with_scale_factor(scale);
+        builder.push_rect(RectF::new(0.0, 0.0, 480.0, 100.0), Color::WHITE.into(), 0, None);
+        let mut expected = Vec::new();
+        for (font_size, top) in [(13.0, 8.375), (14.0, 40.625)] {
+            let run = renderer.text_engine_mut().shape(source, font_size);
+            let metrics = renderer.text_engine_mut().font_metrics(font_size);
+            let (_, keys) = renderer.text_engine_mut().shape_bound_with_keys(
+                source, font_size, run.binding.as_ref().unwrap(),
+            ).unwrap();
+            for (glyph, key) in run.glyphs.iter().zip(keys) {
+                let bitmap = renderer.text_engine_mut().rasterize_bound_glyph(&key, scale).unwrap();
+                if bitmap.metrics.width == 0 || bitmap.metrics.height == 0 {
+                    continue;
+                }
+                expected.push((glyph.clone(), bitmap.metrics.bearing_y, top, metrics.ascent));
+            }
+            PaintSink::push_text_with_backgrounds(
+                &mut builder, &run, 12.0, top, Color::BLACK.into(), Vec::new(), 1, None,
+            );
+        }
+        let scenes = HashMap::from([(surface, builder.build())]);
+        let plan = DrawPlanBuilder::new().build_multi(
+            &scenes, compositor.snapshot_multi(), &mut MeshCache::new(), |_| scale, 0,
+        ).unwrap();
+        let mut previous = None;
+        for warm in [false, true] {
+            let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("actual native text");
+            assert!(compiled.text_realization(surface).unwrap().outcome().is_complete());
+            let quads = &compiled.surface_compiled_data(surface).unwrap().text_quads;
+            assert_eq!(quads.len(), expected.len());
+            for (quad, (glyph, bearing_y, top, ascent)) in quads.iter().zip(&expected) {
+                let baseline = ((top + ascent) * scale).round();
+                let placed = quad.pos.y * scale + bearing_y / 2.0 - glyph.y * scale;
+                assert!((placed - baseline).abs() < 0.0001, "{scale}x glyph {}: {placed} vs {baseline}", glyph.id);
+            }
+            let pixels = read_compiled_surface(&renderer, &compiled, surface).unwrap();
+            assert!(pixels.chunks_exact(4).filter(|pixel| pixel[..3].iter().any(|v| *v < 220)).count() > 100);
+            if let Some(previous) = &previous {
+                assert_eq!(&pixels, previous, "warm atlas preserves exact native pixels");
+            }
+            std::fs::write(output.join(format!("native-{scale}-{warm}.rgba")), &pixels).unwrap();
+            evidence.push(serde_json::json!({"source":source,"scale":scale,"warm":warm,"glyphs":quads.len(),
+                "physical_width":(480.0*scale) as u32,"physical_height":(100.0*scale) as u32,
+                "baselines":expected.iter().map(|(g,b,t,a)|serde_json::json!({"glyph":g.id,"shaped_y":g.y,
+                    "bearing_y":b,"source_baseline":(t+a)*scale,"placed_baseline":((t+a)*scale).round()})).collect::<Vec<_>>()}));
+            previous = Some(pixels);
+        }
+    }
+    std::fs::write(output.join("native-baselines.json"), serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
+}

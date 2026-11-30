@@ -8539,7 +8539,7 @@ impl WgpuRenderer {
             }
             let quad_params = GlyphToQuadParams {
                 origin_phys_x: (position.x * scale_factor).floor(),
-                origin_phys_y: (position.y * scale_factor).floor(),
+                origin_phys_y: position.y * scale_factor,
                 metrics: run.metrics,
                 scale_factor,
                 color: *color,

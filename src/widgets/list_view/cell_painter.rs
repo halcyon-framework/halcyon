@@ -131,7 +131,14 @@ impl CellPainter for DefaultCellPainter {
         // SPEC-PM-016 R1/R2: paint the run resolved at realization. Shape only
         // as a fallback, when no realized run was supplied (non-ListView callers).
         if let Some(run) = shaped {
-            let text_y = rect.y + (rect.height - run.height) / 2.0;
+            let text_y = rect.y
+                + crate::core::text_engine::compute_control_text_baseline_y(
+                    rect.height,
+                    run.ascent,
+                    run.descent,
+                    cx.theme.typography.baseline_offset,
+                )
+                - run.ascent;
             cx.scene.push_text_with_backgrounds(
                 run,
                 rect.x + text_padding,
@@ -144,7 +151,14 @@ impl CellPainter for DefaultCellPainter {
         } else {
             let text = cell_value_text(&value);
             let run = cx.text_engine.shape(&text, font_size);
-            let text_y = rect.y + (rect.height - run.height) / 2.0;
+            let text_y = rect.y
+                + crate::core::text_engine::compute_control_text_baseline_y(
+                    rect.height,
+                    run.ascent,
+                    run.descent,
+                    cx.theme.typography.baseline_offset,
+                )
+                - run.ascent;
             cx.scene.push_text_with_backgrounds(
                 &run,
                 rect.x + text_padding,

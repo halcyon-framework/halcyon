@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **Text baselines** — Snap one run baseline before oversampled bitmap bearings, preserve shaped offsets, and align bounded table/tree captions with the canonical font metrics without changing the platform rasterizers.
 - **TODO inspector** — Match Project and Priority popup widths to their actual triggers and remove the redundant task title above the editable Name field.
 - **TODO fixtures** — Expand the reference data to 72 distinct tasks while preserving existing task IDs and initial near-term dates; allocate new identities beyond the maximum fixture ID.
 - **TODO reference application** — Add shared native and WebGPU entry points for the in-memory task planner, provider-owned sorting, resident cell editors, multi-selection, per-task drafts, and ordinary command menus and modals. Document application organization, parent mounting and the independently qualified registry-first starter; Starter Kits remain deferred.

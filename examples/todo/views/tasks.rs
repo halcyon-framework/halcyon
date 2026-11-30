@@ -167,12 +167,9 @@ impl CellPainter for TaskCellPainter {
             fallback = cx.text_engine.shape(&text, font_size);
             &fallback
         };
-        let text_y = if column == DUE {
-            let metrics = cx.text_engine.font_metrics(font_size);
-            rect.y + halcyon::core::text_engine::compute_control_text_baseline_y(
-                rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset,
-            ) - metrics.ascent
-        } else { rect.y + (rect.height - run.height) / 2.0 };
+        let text_y = rect.y + halcyon::core::text_engine::compute_control_text_baseline_y(
+            rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset,
+        ) - run.ascent;
         cx.scene
             .push_text_with_backgrounds(run, text_x, text_y, text_color, Vec::new(), 3, None);
     }
