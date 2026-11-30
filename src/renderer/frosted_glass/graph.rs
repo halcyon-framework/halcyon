@@ -245,6 +245,12 @@ pub(crate) struct FrostedSurfacePlan {
     pub size: (u32, u32),
     pub format: wgpu::TextureFormat,
     pub minimum_bytes: u64,
+    pub(super) direct: Option<DirectRestore>,
+}
+
+pub(super) struct DirectRestore {
+    pub source: AttachmentHandle,
+    pub uniform: BufferHandle,
 }
 
 fn attachment(
@@ -272,6 +278,18 @@ fn uniform(builder: &mut RenderGraphBuilder) -> BufferHandle {
         usage: wgpu::BufferUsages::UNIFORM,
     })
 }
+
+fn validate_prefix_schedule(commands: &[SurfaceDrawCommand], cutoff: usize) -> Result<(), Refusal> {
+    if cutoff == 0 || cutoff > commands.len()
+        || !matches!(commands[cutoff - 1], SurfaceDrawCommand::FrostedGlass { .. })
+        || commands[..cutoff].iter().any(|command| !command.in_main_underlay())
+        || commands[cutoff..].iter().any(|command| matches!(command, SurfaceDrawCommand::FrostedGlass { .. }))
+    {
+        return Err(Refusal::InvalidTarget);
+    }
+    Ok(())
+}
+
 impl FrostedSurfacePlan {
     pub fn new<P: crate::compositor::Contract>(
         draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
@@ -282,6 +300,46 @@ impl FrostedSurfacePlan {
         format: wgpu::TextureFormat,
     ) -> Result<Self, Refusal> {
         Self::with_prefix(draw_plan, commands, occurrences, bloom, size, format, None)
+    }
+
+    pub fn restore_direct<P: crate::compositor::Contract>(
+        draw_plan: &crate::renderer::draw_plan::DrawPlan<P>,
+        commands: &[SurfaceDrawCommand],
+        cutoff: usize,
+        size: (u32, u32),
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, Refusal> {
+        validate_prefix_schedule(commands, cutoff)?;
+        let mut builder = RenderGraphBuilder::new();
+        let source = attachment(&mut builder, format, size);
+        let output = attachment(&mut builder, format, size);
+        let group = uniform(&mut builder);
+        builder.add_pass(
+            RenderPassNode::new("frost_prefix_direct", Box::new(DirectTerminal {
+                seed: FilterPass {
+                    output, group, filter: Filter::Terminal, viewport: [0, 0, size.0, size.1], scissor: None,
+                },
+                suffix: cutoff..commands.len(),
+            }))
+            .read(ResourceRef::Attachment(source))
+            .read(ResourceRef::Buffer(group))
+            .write(ResourceRef::Attachment(output)),
+        );
+        Ok(Self {
+            topology: builder.build(draw_plan).map_err(Refusal::Graph)?,
+            output,
+            occurrences: Vec::new(),
+            bloom: None,
+            roles: HashMap::from([(source, PhysicalRole::CheckpointSource), (output, PhysicalRole::Terminal)]),
+            groups: vec![(group, Filter::Terminal, 0)],
+            scratch: Vec::new(),
+            occurrence_group: Vec::new(),
+            size,
+            format,
+            // The selected checkpoint's resident charge includes its binding and uniform.
+            minimum_bytes: 0,
+            direct: Some(DirectRestore { source, uniform: group }),
+        })
     }
 
     pub fn with_prefix<P: crate::compositor::Contract>(
@@ -295,12 +353,8 @@ impl FrostedSurfacePlan {
     ) -> Result<Self, Refusal> {
         use super::prefix::PrefixAction;
         if let Some(action) = prefix {
-            let end = action.cutoff();
-            if bloom.is_some() || end == 0 || end > commands.len()
-                || !matches!(commands[end - 1], SurfaceDrawCommand::FrostedGlass { .. })
-                || commands[..end].iter().any(|c| !c.in_main_underlay())
-                || commands[end..].iter().any(|c| matches!(c, SurfaceDrawCommand::FrostedGlass { .. }))
-            { return Err(Refusal::InvalidTarget); }
+            if bloom.is_some() { return Err(Refusal::InvalidTarget); }
+            validate_prefix_schedule(commands, action.cutoff())?;
             if matches!(action, PrefixAction::Restore(_)) { occurrences.clear(); }
         }
         let overflow = Refusal::ResourceBudget { required_bytes: u64::MAX, limit_bytes: super::PLAN_BUDGET };
@@ -571,6 +625,7 @@ impl FrostedSurfacePlan {
             size,
             format,
             minimum_bytes,
+            direct: None,
         })
     }
 
@@ -849,6 +904,23 @@ struct FilterPass {
 }
 impl PassExecutor for FilterPass {
     fn execute(&self, c: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
+        self.encode(c, None)
+    }
+}
+
+struct DirectTerminal {
+    seed: FilterPass,
+    suffix: Range<usize>,
+}
+
+impl PassExecutor for DirectTerminal {
+    fn execute(&self, c: &mut PassContext<'_>) -> Result<(), PassExecutionError> {
+        self.seed.encode(c, Some(&self.suffix))
+    }
+}
+
+impl FilterPass {
+    fn encode(&self, c: &mut PassContext<'_>, suffix: Option<&Range<usize>>) -> Result<(), PassExecutionError> {
         let view = c.resources.get_attachment(self.output).ok_or(
             PassExecutionError::missing_attachment(c.pass_name, self.output),
         )?;
@@ -903,6 +975,17 @@ impl PassExecutor for FilterPass {
         let [x, y, w, h] = self.scissor.unwrap_or(v);
         p.set_scissor_rect(x, y, w, h);
         p.draw(0..3, 0..1);
+        if let Some(suffix) = suffix {
+            use crate::renderer::render_graph::passes::pipeline_dispatch::encode_draw_commands_range_for_scope;
+            for (scope, range) in [
+                (PassDrawScope::MainUnderlay, suffix.clone()),
+                (PassDrawScope::Overlay, 0..suffix.end),
+            ] {
+                encode_draw_commands_range_for_scope(
+                    &mut p, c.constants, c.draw_data, c.render_resources, c.buffers, scope, range,
+                );
+            }
+        }
         Ok(())
     }
 }

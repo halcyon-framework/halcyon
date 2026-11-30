@@ -8255,9 +8255,18 @@ impl WgpuRenderer {
             let id = target.surface_id;
             if let Some(action @ PrefixAction::Restore(_)) = prefix_actions.get(&id).copied() {
                 let surface = &surface_data[&id];
-                let plan = frosted_glass::FrostedSurfacePlan::with_prefix(draw_plan, &surface.draw_commands,
-                    Vec::new(), None, target.physical_size, self.surface_format, Some(action))
-                    .map_err(|reason| frosted_glass::error(id, None, reason))?;
+                // Registered windows are configured by this renderer. Encode uses
+                // the same single-sample attachment format, including the explicit
+                // sRGB view over linear canvas storage on WebGPU.
+                let plan = if self.multi_targets.has_active_extent(id)
+                    && self.frosted_glass.prefix_can_seed(id, target.physical_size, self.surface_format)
+                {
+                    frosted_glass::FrostedSurfacePlan::restore_direct(draw_plan, &surface.draw_commands,
+                        action.cutoff(), target.physical_size, self.surface_format)
+                } else {
+                    frosted_glass::FrostedSurfacePlan::with_prefix(draw_plan, &surface.draw_commands,
+                        Vec::new(), None, target.physical_size, self.surface_format, Some(action))
+                }.map_err(|reason| frosted_glass::error(id, None, reason))?;
                 let proposed_backing = backing_minimum - frosted_surfaces[&id].minimum_bytes + plan.minimum_bytes;
                 let proposed_checkpoints = checkpoint_bytes + self.frosted_glass.prefix_charge(id);
                 selected_prefixes.push(id);
@@ -8784,8 +8793,8 @@ impl WgpuRenderer {
             },
         };
         let mut graph = RenderGraph::compile(topology, constants, attachments);
-        let frost_use=if compiled.frosted_surfaces.contains_key(&surface_id) {
-            Some(self.frosted_glass.bind(surface_id,&mut graph.bound_resources)?)
+        let frost_use=if let Some(plan) = compiled.frosted_surfaces.get(&surface_id) {
+            Some(self.frosted_glass.bind(surface_id, plan, &mut graph.bound_resources)?)
         } else {None};
         let image_bind_groups: HashMap<u64, &wgpu::BindGroup> = self
             .image_textures
@@ -8899,6 +8908,15 @@ impl WgpuRenderer {
     pub(crate) fn frosted_pool_for_test(&mut self)->(u64,u64) {
         self.frosted_glass.maintain();
         (self.frosted_glass.allocations,self.frosted_glass.resident_bytes())
+    }
+    #[cfg(test)]
+    pub(crate) fn frosted_prefix_reader_states_for_test(&self, surface: SurfaceId) -> [usize; 8] {
+        self.frosted_glass.prefix_reader_states(surface)
+    }
+    #[cfg(test)]
+    pub(crate) fn withhold_frosted_prefix_terminal_for_test(&mut self, surface: SurfaceId) {
+        self.invalidate_compile_preparation();
+        self.frosted_glass.withhold_prefix_terminal(surface);
     }
     #[cfg(test)]
     pub(crate) fn bloom_textures_for_test(&self, surface: SurfaceId) -> Option<[wgpu::Texture; 3]> {

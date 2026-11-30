@@ -2,11 +2,22 @@
 use super::*;
 use crate::renderer::frosted_glass::prefix::{PrefixAction, PrefixWitness};
 
+const TERMINAL_BYTES: u64 = std::mem::size_of::<FrostedGlassParams>() as u64;
+
+#[derive(Clone)]
+pub(super) struct PrefixTerminal {
+    pub pipelines: Arc<FrostedPipelines>,
+    pub uniform: wgpu::Buffer,
+    pub group: wgpu::BindGroup,
+    qualification: Arc<AtomicU8>,
+}
+
 pub(super) struct RetainedPrefix {
     surface: SurfaceId,
     witness: Option<Arc<PrefixWitness>>,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    terminal: Option<PrefixTerminal>,
     bytes: u64,
     qualification: Arc<AtomicU8>,
     producer: Arc<AtomicU8>,
@@ -15,6 +26,7 @@ pub(super) struct RetainedPrefix {
 pub(super) struct PreparedPrefix {
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
+    pub terminal: Option<PrefixTerminal>,
     pub state: Arc<AtomicU8>,
 }
 fn terminal(state: &Arc<AtomicU8>) -> bool {
@@ -23,9 +35,31 @@ fn terminal(state: &Arc<AtomicU8>) -> bool {
 impl RetainedPrefix {
     fn reclaimable(&self) -> bool {
         self.qualification.load(Ordering::Acquire) != SCOPE_PENDING
+            && self.terminal.as_ref().is_none_or(|binding| binding.qualification.load(Ordering::Acquire) != SCOPE_PENDING)
             && terminal(&self.producer) && self.readers.iter().all(terminal)
     }
 }
+
+fn qualify_optional<T>(device: &wgpu::Device, allocate: impl FnOnce() -> T) -> (T, Arc<AtomicU8>) {
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let resource = allocate();
+    let memory = memory.pop();
+    let validation = validation.pop();
+    let qualification = Arc::new(AtomicU8::new(SCOPE_PENDING));
+    let result = qualification.clone();
+    let settle = async move {
+        let memory = memory.await;
+        let validation = validation.await;
+        result.store(if memory.is_none() && validation.is_none() { SCOPE_READY } else { SCOPE_OOM }, Ordering::Release);
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    pollster::block_on(settle);
+    #[cfg(target_arch = "wasm32")]
+    wasm_bindgen_futures::spawn_local(settle);
+    (resource, qualification)
+}
+
 impl FrostPool {
     pub fn observe_device(&mut self, lifetime: crate::renderer::wgpu_renderer::DeviceLifetimeObservation) {
         self.device_lifetime.get_or_insert(lifetime);
@@ -42,6 +76,10 @@ impl FrostPool {
         if !healthy { self.observations.clear(); }
         for p in &mut self.retained {
             let producer = p.producer.load(Ordering::Acquire);
+            if p.terminal.as_ref().is_some_and(|binding| binding.qualification.load(Ordering::Acquire) == SCOPE_OOM) {
+                p.terminal = None;
+                p.bytes -= TERMINAL_BYTES;
+            }
             if p.qualification.load(Ordering::Acquire) == SCOPE_OOM
                 && let Some(witness) = &p.witness {
                 self.unavailable_prefix.insert(p.surface, witness.clone());
@@ -127,12 +165,43 @@ impl FrostPool {
         };
         self.prepared_prefix.insert(surface, PreparedPrefix {
             texture: p.texture.clone(), view: p.view.clone(), state,
+            terminal: p.terminal.as_ref().filter(|binding| binding.qualification.load(Ordering::Acquire) == SCOPE_READY).cloned(),
         });
         true
     }
+    fn observed_prefix(&self, surface: SurfaceId) -> Option<&RetainedPrefix> {
+        let (witness, _) = self.current_observations.get(&surface)?;
+        self.retained.iter().find(|p| p.surface == surface && p.witness.as_ref() == Some(witness))
+    }
     pub fn prefix_charge(&self, surface: SurfaceId) -> u64 {
-        let Some((witness, _)) = self.current_observations.get(&surface) else { return 0; };
-        self.retained.iter().find(|p| p.surface == surface && p.witness.as_ref() == Some(witness)).map_or(0, |p| p.bytes)
+        self.observed_prefix(surface).map_or(0, |p| p.bytes)
+    }
+    pub fn prefix_can_seed(&self, surface: SurfaceId, size: (u32, u32), format: wgpu::TextureFormat) -> bool {
+        self.observed_prefix(surface).is_some_and(|p| {
+            p.producer.load(Ordering::Acquire) == COMPLETE
+                && p.qualification.load(Ordering::Acquire) == SCOPE_READY
+                && (p.texture.width(), p.texture.height()) == size
+                && p.texture.format() == format
+                && p.texture.sample_count() == 1
+                && p.terminal.as_ref().is_some_and(|binding| binding.qualification.load(Ordering::Acquire) == SCOPE_READY)
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn prefix_reader_states(&self, surface: SurfaceId) -> [usize; 8] {
+        let mut counts = [0; 8];
+        for prefix in self.retained.iter().filter(|prefix| prefix.surface == surface) {
+            for reader in &prefix.readers {
+                counts[reader.load(Ordering::Acquire) as usize] += 1;
+            }
+        }
+        counts
+    }
+    #[cfg(test)]
+    pub(crate) fn withhold_prefix_terminal(&mut self, surface: SurfaceId) {
+        let prefix = self.retained.iter_mut().find(|prefix| prefix.surface == surface && prefix.witness.is_some()).unwrap();
+        assert!(prefix.reclaimable());
+        assert!(prefix.terminal.take().is_some());
+        prefix.bytes -= TERMINAL_BYTES;
     }
     pub fn prefix_resident_floor(&mut self, selected: &[SurfaceId]) -> u64 {
         self.maintain();
@@ -180,10 +249,21 @@ impl FrostPool {
                 || self.retained.iter().any(|p| p.surface == surface && p.witness.is_some())
                 || !self.observations.get(&surface).is_some_and(|(old, count)| old == &witness && *count >= 2)
             { continue; }
-            let Some(bytes) = u64::from(witness.size.0).checked_mul(u64::from(witness.size.1)).and_then(|n| n.checked_mul(4)) else { continue; };
-            if bytes > headroom { continue; }
+            let Some(texture_bytes) = u64::from(witness.size.0).checked_mul(u64::from(witness.size.1)).and_then(|n| n.checked_mul(4)) else { continue; };
+            if texture_bytes > headroom { continue; }
             self.maintain();
-            if self.resident_bytes().checked_add(bytes).is_none_or(|n| n > super::super::RESIDENT_BUDGET) {
+            // Use only a pipeline whose own allocation already qualified. The
+            // binding belongs to this exact retained texture for its lifetime.
+            let terminal_bytes = texture_bytes.checked_add(TERMINAL_BYTES);
+            let pipelines = self.entries.iter().find(|entry| {
+                entry.key.format == witness.format && entry.qualification.load(Ordering::Acquire) == SCOPE_READY
+            }).map(|entry| entry.pipelines.clone());
+            if pipelines.is_none() && self.prepared.contains_key(&surface) {
+                // A pending first allocation will qualify through ordinary Compile.
+                continue;
+            }
+            let requested = terminal_bytes.filter(|&bytes| bytes <= headroom && pipelines.is_some()).unwrap_or(texture_bytes);
+            if self.resident_bytes().checked_add(requested).is_none_or(|n| n > super::super::RESIDENT_BUDGET) {
                 // FREE scratch is expendable before optional retained allocation.
                 for i in (0..self.entries.len()).rev() {
                     if self.entries[i].state.load(Ordering::Acquire) == FREE {
@@ -192,29 +272,38 @@ impl FrostPool {
                     }
                 }
             }
-            if self.resident_bytes().checked_add(bytes).is_none_or(|n| n > super::super::RESIDENT_BUDGET) { continue; }
-            let scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("HAL385 retained optical prefix"),
-                size: wgpu::Extent3d { width: witness.size.0, height: witness.size.1, depth_or_array_layers: 1 },
-                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-                format: witness.format, usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&Default::default());
-            let qualification = Arc::new(AtomicU8::new(SCOPE_PENDING));
-            #[cfg(not(target_arch = "wasm32"))]
-            qualification.store(if pollster::block_on(scope.pop()).is_some() { SCOPE_OOM } else { SCOPE_READY }, Ordering::Release);
-            #[cfg(target_arch = "wasm32")]
-            {
-                let result = qualification.clone();
-                let future = scope.pop();
-                wasm_bindgen_futures::spawn_local(async move {
-                    result.store(if future.await.is_some() { SCOPE_OOM } else { SCOPE_READY }, Ordering::Release);
+            let available = super::super::RESIDENT_BUDGET - self.resident_bytes();
+            if texture_bytes > available { continue; }
+            let ((texture, view), qualification) = qualify_optional(device, || {
+                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("HAL385 retained optical prefix"),
+                    size: wgpu::Extent3d { width: witness.size.0, height: witness.size.1, depth_or_array_layers: 1 },
+                    mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+                    format: witness.format,
+                    usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
                 });
-            }
+                let view = texture.create_view(&Default::default());
+                (texture, view)
+            });
+            let terminal = pipelines.filter(|_| requested > texture_bytes && requested <= available).map(|pipelines| {
+                let ((uniform, group), qualification) = qualify_optional(device, || {
+                    // The identity shader has no material reads. Its shared layout
+                    // requires this immutable, device-initialized uniform binding.
+                    let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("HAL385 retained terminal uniform"),
+                        size: TERMINAL_BYTES,
+                        usage: wgpu::BufferUsages::UNIFORM,
+                        mapped_at_creation: false,
+                    });
+                    let group = pipelines.group(device, &uniform, &view, &view);
+                    (uniform, group)
+                });
+                PrefixTerminal { pipelines, uniform, group, qualification }
+            });
+            let bytes = if terminal.is_some() { requested } else { texture_bytes };
             self.retained.push(RetainedPrefix {
-                surface, witness: Some(witness), texture, view, bytes, qualification,
+                surface, witness: Some(witness), texture, view, terminal, bytes, qualification,
                 producer: Arc::new(AtomicU8::new(FREE)), readers: Vec::new(),
             });
             self.allocations += 1;

@@ -516,6 +516,11 @@ impl FrostPool {
         remaining_minimum: u64,
         preparation: Option<&super::RendererPreparationIdentity>,
     ) -> Result<u64, RendererCompileError> {
+        if plan.direct.is_some() {
+            // The qualified read lease already owns all direct-pass backing.
+            // There is no writable accumulator or upload for this command.
+            return Ok(0);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
         let allocation_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -845,8 +850,25 @@ impl FrostPool {
     pub fn bind(
         &self,
         surface: SurfaceId,
+        plan: &FrostedSurfacePlan,
         resources: &mut crate::renderer::render_graph::BoundResources,
     ) -> Option<FrostUse> {
+        if let Some(direct) = &plan.direct {
+            let selected = self.prepared_prefix.get(&surface)?;
+            let binding = selected.terminal.as_ref().filter(|_| self.healthy())?;
+            selected.state.compare_exchange(PREPARED, ENCODED, Ordering::AcqRel, Ordering::Acquire).ok()?;
+            resources.attachments.insert(direct.source, selected.view.clone());
+            resources.buffers.insert(direct.uniform, binding.uniform.clone());
+            resources.frosted = Some(FrostedPassResources {
+                pipelines: binding.pipelines.clone(),
+                bloom: None,
+                textures: HashMap::new(),
+                views: HashMap::from([(direct.source, selected.view.clone())]),
+                uniforms: HashMap::from([(direct.uniform, binding.uniform.clone())]),
+                groups: HashMap::from([(direct.uniform, binding.group.clone())]),
+            });
+            return Some(FrostUse { state: selected.state.clone(), additional: Vec::new() });
+        }
         let b = &self.entries[*self.prepared.get(&surface)?];
         if b.qualification.load(Ordering::Acquire) != SCOPE_READY {
             return None;
