@@ -115,7 +115,9 @@ The contextual form uses TextField, ComboBox, Checkbox, ColorPickerField,
 DateTimePicker, SpinBox, TagInput and TextArea. It edits a draft keyed by TaskId.
 Its date picker retains the actual date while disabled for a completed displayed
 task or draft. Reopening restores date editing through the existing deferred
-widget-availability operation. Other fields remain editable.
+widget-availability operation. Other fields remain editable. Project and Priority
+popups use `PopupWidthPolicy::MatchTrigger`; the task name is shown once, in the
+editable Name field.
 Apply validates and publishes the full draft; Cancel restores committed values.
 Apply/Cancel exist only for pending edits. Selection/filter changes and ordinary
 row Escape retain unapplied drafts while releasing the form allocation. The
@@ -204,6 +206,19 @@ and browser observations use synthesized input, not physical input. The earlier
 two Checkbox test failures retain their separately recorded, unknown-baseline
 status. None of these observations establishes maintainer visual acceptance,
 mobile coverage or a published release.
+
+## Inspector refinement (2026-11-30)
+
+A standalone native observation at 1080 × 660 logical pixels and DPR2 confirmed
+72 tasks and the aligned Project/Priority popup edges. Two synthesized desktop
+Cancel clicks did not visibly discard the draft; their event admission is unknown.
+A subsequent retained App test at the same geometry exercised real mounted
+controls through InputFusion and EventRouter. A complete inside press–release
+restored the committed Priority and Project captions on Cancel, removed draft
+actions, and preserved the unrelated task draft and row focus. A press that left
+its button correctly refused activation. Apply published both edited fields.
+This establishes routed behavior, not the outcome of the earlier desktop events
+or new operating-system input or browser qualification.
 
 The following dated observations are historical checkpoints of earlier
 registry-template and local-source candidates. They retain their exact source,

@@ -1,10 +1,11 @@
 use super::super::model::{Edit, Planner, Priority, ProjectId, TagId, Task, TaskId};
-use super::super::views::{mounted_mut, set_label};
+use super::super::views::mounted_mut;
 use chrono::{Datelike, NaiveDate};
 use halcyon::core::app::ScreenContext;
 use halcyon::core::composite_text_edit::CompositeEditOutcome;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
 use halcyon::core::paint::Color;
+use halcyon::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::engines::cell_source::ComboBoxCellEditorSpec;
 use halcyon::model::date_value::DateValue;
@@ -44,7 +45,9 @@ fn date_selection(date: NaiveDate) -> DateTimeSelection {
 
 fn choice(labels: Vec<String>, index: usize) -> ComboBox {
     let caption = labels[index].clone();
-    let mut choice = ComboBox::simple(labels);
+    let mut choice = ComboBox::simple(labels).with_interaction_policy(PopupInteractionPolicy {
+        width: PopupWidthPolicy::MatchTrigger,
+    });
     choice.set_text_input_enabled(false);
     choice
         .set_display_selection(Some(OptionId::from_raw(index as u64)), caption)
@@ -332,7 +335,6 @@ impl Fields {
 
 pub(crate) struct TaskForm {
     pub(crate) root: NodeId,
-    title: NodeId,
     actions: Option<NodeId>,
     fields: Fields,
     revision: u64,
@@ -403,6 +405,7 @@ impl TaskForm {
         let planner = model.borrow();
         let task = planner.draft(id).expect("selected task").clone();
         let revision = planner.editor_revision();
+        drop(planner);
         let root = tree.add_child(
             parent,
             Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets {
@@ -414,17 +417,9 @@ impl TaskForm {
             None,
             0,
         );
-        let title = tree.add_child(
-            root,
-            Box::new(Label::new(&planner.task(id).expect("selected task").title).with_size(15.0)),
-            None,
-            0,
-        );
-        drop(planner);
         let fields = Fields::mount(tree, root, model, task);
         Self {
             root,
-            title,
             actions: None,
             fields,
             revision,
@@ -488,9 +483,7 @@ impl TaskForm {
         }
         self.revision = revision;
         let task = planner.draft(id).expect("selected task").clone();
-        let title = planner.task(id).expect("selected task").title.clone();
         drop(planner);
-        set_label(tree, self.title, title);
         self.fields.project(tree, model, task);
     }
 }

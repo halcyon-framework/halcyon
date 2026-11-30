@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **TODO inspector** — Match Project and Priority popup widths to their actual triggers and remove the redundant task title above the editable Name field.
 - **TODO fixtures** — Expand the reference data to 72 distinct tasks while preserving existing task IDs and initial near-term dates; allocate new identities beyond the maximum fixture ID.
 - **TODO reference application** — Add shared native and WebGPU entry points for the in-memory task planner, provider-owned sorting, resident cell editors, multi-selection, per-task drafts, and ordinary command menus and modals. Document application organization, parent mounting and the independently qualified registry-first starter; Starter Kits remain deferred.
 - **Cascading menus** — Realize nested MenuSurface declarations as a single owner-qualified session with prepared geometry, position-aware branch disclosure, keyboard navigation, first-exit pointer disarm and once-only leaf emission. Preserve flat menu hosts.
