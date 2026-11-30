@@ -544,12 +544,16 @@ addition. Its DateTimePicker lifecycle and read-only table behavior remain
 binding and unchanged.
 
 The inspector's existing Apply/Cancel controls and Unapplied edits indication
-belong in a compact fixed top action area outside the scrolling field content.
-The area exists visually only for a pending draft; no empty reservation when
-clean. Keep the existing actions, validation, callbacks and task identity.
-Both actions must remain visible and reachable when the fields are scrolled;
-use ordinary layout, including constrained-width wrapping, without changing
-the table/inspector split or forcing a screen rebuild.
+belong immediately below Notes, as the next ordinary row in the same scrolling
+form content. JC's marked screenshot of 2026-11-30 at 10:51:25 explicitly
+rejects the fixed top action area. This replaces that earlier placement
+decision, and does not admit a bottom-anchored footer, additional vertical
+stretch or unused space between Notes and the actions. The row scrolls with
+the form and is reachable by ordinary scrolling at constrained heights.
+It exists visually only for a pending draft, with no empty reservation when
+clean. Preserve existing action availability, validation, captured TaskId,
+callbacks and constrained-width wrapping. Do not change the table/inspector
+split or remount the form solely to reposition the actions.
 
 Qualify actual mounted disabled/open transitions for all eight editors,
 including active popup/delegated input retirement and re-enable, task and

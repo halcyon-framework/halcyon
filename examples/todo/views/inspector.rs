@@ -124,6 +124,7 @@ fn notes(task: &Task) -> TextArea {
 }
 
 struct Fields {
+    root: NodeId,
     owner: Rc<Cell<TaskId>>,
     name: NodeId,
     project: NodeId,
@@ -280,6 +281,7 @@ impl Fields {
         tree.add_child(root, Box::new(Label::new("Notes")), None, 0);
         let notes = tree.add_child(root, Box::new(notes(&task)), None, 0);
         Self {
+            root,
             owner,
             name,
             project,
@@ -347,7 +349,6 @@ impl Fields {
 
 pub(crate) struct TaskForm {
     pub(crate) root: NodeId,
-    actions_host: NodeId,
     actions: Option<NodeId>,
     fields: Fields,
     revision: u64,
@@ -431,11 +432,9 @@ impl TaskForm {
             None,
             0,
         );
-        let actions_host = tree.add_child(root, Box::new(Flex::column()), None, 0);
         let fields = Fields::mount(tree, root, model, task, on_completion);
         Self {
             root,
-            actions_host,
             actions: None,
             fields,
             revision,
@@ -458,13 +457,12 @@ impl TaskForm {
             return;
         }
         let actions = tree.add_child(
-            self.actions_host,
+            self.fields.root,
             Box::new(
                 Flex::row()
                     .with_spacing(6.0)
                     .with_align_items(Alignment::Center)
-                    .with_wrap()
-                    .with_padding(EdgeInsets::new(0.0, 0.0, 4.0, 0.0)),
+                    .with_wrap(),
             ),
             None,
             0,

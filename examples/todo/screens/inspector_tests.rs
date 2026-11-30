@@ -43,7 +43,8 @@ struct Form {
     fields: Vec<Field>,
     name: RectF,
     completed: RectF,
-    action_host: RectF,
+    notes: RectF,
+    action_row: Option<RectF>,
     viewport: RectF,
     scroll: f32,
     actions: Option<[RectF; 3]>,
@@ -77,10 +78,28 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
     let id = model.current()?;
     let task = model.draft(id)?;
     let children = tree.children(root);
-    let &[host, scroll] = children.as_slice() else {
+    let &[scroll] = children.as_slice() else {
         return None;
     };
-    let action_host = tree.get_absolute_paint_rect(host)?;
+    let &[content] = tree.children(scroll).as_slice() else {
+        return None;
+    };
+    let &[fields_root] = tree.children(content).as_slice() else {
+        return None;
+    };
+    let field_children = tree.children(fields_root);
+    let (notes, action_row) = match (model.has_draft(id), field_children.as_slice()) {
+        (true, &[.., notes, row]) => (notes, Some(row)),
+        (false, &[.., notes]) => (notes, None),
+        _ => return None,
+    };
+    if !tree.node(notes)?.widget().as_any().is::<TextArea>() {
+        return None;
+    }
+    let screen_rect = |node| {
+        let (sx, sy) = tree.cumulative_scroll_offset(node);
+        Some(tree.get_absolute_paint_rect(node)?.translate(-sx, -sy))
+    };
     let viewport = tree.get_absolute_paint_rect(scroll)?;
     if viewport.width <= 0.0 || viewport.height <= 0.0 {
         return None;
@@ -99,8 +118,7 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
     while let Some(node_id) = nodes.pop() {
         let node = tree.node(node_id)?;
         let widget = node.widget().as_any();
-        let (sx, sy) = tree.cumulative_scroll_offset(node_id);
-        let rect = tree.get_absolute_paint_rect(node_id)?.translate(-sx, -sy);
+        let rect = screen_rect(node_id)?;
         let matches_value = if let Some(field) = widget.downcast_ref::<TextField>() {
             name = Some(rect);
             field.text() == task.title
@@ -153,16 +171,15 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
     if fields.len() != 8 || choice_captions != [task.project.name(), task.priority.name()] {
         return None;
     }
-    let actions = if model.has_draft(id) {
-        let row = *tree.children(host).first()?;
+    let actions = if let Some(row) = action_row {
         let row_children = tree.children(row);
         let &[apply, cancel, indicator] = row_children.as_slice() else {
             return None;
         };
         let rects = [
-            tree.get_absolute_paint_rect(apply)?,
-            tree.get_absolute_paint_rect(cancel)?,
-            tree.get_absolute_paint_rect(indicator)?,
+            screen_rect(apply)?,
+            screen_rect(cancel)?,
+            screen_rect(indicator)?,
         ];
         if rects
             .iter()
@@ -172,9 +189,6 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
         }
         Some(([apply, cancel], rects))
     } else {
-        if !tree.children(host).is_empty() || action_host.height != 0.0 {
-            return None;
-        }
         None
     };
     Some(Form {
@@ -184,7 +198,8 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
         fields,
         name: name?,
         completed: completed?,
-        action_host,
+        notes: screen_rect(notes)?,
+        action_row: action_row.and_then(screen_rect),
         viewport,
         scroll: scroll_y,
         actions: actions.map(|(_, rects)| rects),
@@ -255,7 +270,7 @@ impl Screen for ObservedTodo {
 }
 
 #[test]
-fn inspector_mounted_todo_projects_completion_and_keeps_draft_actions_above_scroll() {
+fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_notes() {
     let scenes = SceneSwapchain::new();
     let (input, events) = mpsc::channel();
     let (outgoing, observed) = mpsc::channel();
@@ -334,8 +349,7 @@ fn inspector_mounted_todo_projects_completion_and_keeps_draft_actions_above_scro
     .form
     .unwrap();
     assert!(checked.fields.iter().all(|field| !field.enabled));
-    assert_eq!(checked.action_host.height, 0.0);
-    assert_eq!(checked.action_host.y, checked.viewport.y);
+    assert!(checked.action_row.is_none(), "Notes ends the clean form");
 
     for state in [KeyState::Down, KeyState::Up] {
         input
@@ -393,6 +407,15 @@ fn inspector_mounted_todo_projects_completion_and_keeps_draft_actions_above_scro
     });
     let pending_form = pending.form.as_ref().unwrap();
     assert_eq!(pending_form.committed.title, FIRST);
+    let after_notes = |form: &Form| {
+        let row = form.action_row.unwrap();
+        assert!((row.y - form.notes.bottom() - 8.0).abs() < 0.01);
+        assert!(form.actions.unwrap().iter().all(|rect| {
+            rect.y >= row.y && rect.bottom() <= row.bottom() + 0.01
+                && rect.x >= row.x && rect.right() <= row.right()
+        }));
+    };
+    after_notes(pending_form);
     row(pending.rows[1].unwrap());
     let second = wait_form("open task while first draft is pending", &|form| {
         form.draft.title == SECOND
@@ -411,7 +434,7 @@ fn inspector_mounted_todo_projects_completion_and_keeps_draft_actions_above_scro
     let cancelled_form = cancelled.form.as_ref().unwrap();
     assert_eq!(cancelled_form.draft, second_form.committed);
     assert!(cancelled_form.fields.iter().all(|field| field.enabled));
-    assert_eq!(cancelled_form.action_host.height, 0.0);
+    assert!(cancelled_form.action_row.is_none());
 
     row(cancelled.rows[0].unwrap());
     let restored = wait_form("restored completed draft", &|form| {
@@ -429,40 +452,48 @@ fn inspector_mounted_todo_projects_completion_and_keeps_draft_actions_above_scro
     let narrow = wait_form("constrained inspector", &|form| {
         form.viewport.width < pending_form.viewport.width
             && form.viewport.height < pending_form.viewport.height
-            && form.action_hits
+            && form.actions.is_some()
     })
     .form
     .unwrap();
     let buttons = narrow.actions.unwrap();
+    after_notes(&narrow);
     assert!(buttons[2].y > buttons[0].y, "status wraps below the action buttons");
-    assert!(buttons.iter().all(|rect| rect.bottom() <= narrow.viewport.y
-        && rect.x >= narrow.action_host.x
-        && rect.right() <= narrow.action_host.right()));
+    assert!(buttons[0].y >= narrow.viewport.bottom());
+    assert!(!narrow.action_hits);
     input
         .send(RawInputEvent::PointerWheel {
             window_id: WindowId::PRIMARY,
             time: Instant::now(),
             device: PointerDevice::Mouse,
-            delta: WheelDelta::Pixels(0.0, -300.0),
+            delta: WheelDelta::Pixels(0.0, -1000.0),
             position: Point::new(narrow.viewport.x + 8.0, narrow.viewport.y + 10.0),
         })
         .unwrap();
     let scrolled = wait_form("scrolled fields and hittable actions", &|form| {
-        form.scroll > 10.0 && form.action_hits
+        form.scroll > narrow.scroll && form.action_hits
     });
-    assert_eq!(scrolled.form.as_ref().unwrap().actions, Some(buttons));
-    click(center(buttons[0]));
+    let scrolled_form = scrolled.form.as_ref().unwrap();
+    after_notes(scrolled_form);
+    let visible = scrolled_form.actions.unwrap();
+    for (before, after) in buttons.into_iter().zip(visible) {
+        assert!((before.y - after.y - (scrolled_form.scroll - narrow.scroll)).abs() < 0.01);
+        assert!(after.y >= scrolled_form.viewport.y
+            && after.bottom() <= scrolled_form.viewport.bottom() + 0.01);
+    }
+    click(center(visible[0]));
     let applied = wait_form("applied completed draft", &|form| {
         form.committed == pending_form.draft && form.actions.is_none()
     });
-    assert_eq!(applied.form.as_ref().unwrap().action_host.height, 0.0);
+    assert!(applied.form.as_ref().unwrap().action_row.is_none());
 
     println!(
-        "TODO inspector viewports {:?} and {:?}; field scroll {}; fixed action and indicator rects {:?}",
+        "TODO inspector viewports {:?} and {:?}; field scroll {}; reachable action and indicator rects {:?} below Notes {:?}",
         pending_form.viewport,
         narrow.viewport,
         scrolled.form.as_ref().unwrap().scroll,
-        buttons
+        visible,
+        scrolled_form.notes
     );
     drop(input);
     worker.join().unwrap();

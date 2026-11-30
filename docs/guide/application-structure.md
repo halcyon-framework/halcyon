@@ -118,11 +118,11 @@ Completed is the only editable field. Unchecking it restores editing through the
 existing deferred widget-availability operation. Project and Priority popups use
 `PopupWidthPolicy::MatchTrigger`; the task name is shown once in the Name field.
 Apply validates and publishes the full draft; Cancel restores committed values.
-Apply, Cancel and the Unapplied edits indicator appear above the scrolling fields
-while a draft is pending. Selection/filter changes and ordinary row Escape retain
-unapplied drafts while releasing the form allocation. The original ListView
-and scroll owners remain mounted. Counts and progress always describe committed
-tasks. Data is discarded on exit; there is no persistence.
+Apply, Cancel and the Unapplied edits indicator appear directly below Notes and
+scroll with the form while a draft is pending. Selection/filter changes and
+ordinary row Escape retain unapplied drafts while releasing the form allocation.
+The original ListView and scroll owners remain mounted. Counts and progress
+always describe committed tasks. Data is discarded on exit; there is no persistence.
 
 The task ListView supports the existing multi-row selection policy. The
 selection count comes from the ListView reducer, while the contextual form and
