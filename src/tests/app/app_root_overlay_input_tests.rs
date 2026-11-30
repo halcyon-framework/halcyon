@@ -12,6 +12,9 @@
     #[path = "listview_residual_escape_tests.rs"]
     mod listview_residual_escape_tests;
 
+    #[path = "date_time_picker_capture_tests.rs"]
+    mod date_time_picker_capture_tests;
+
     struct BrowserInputOrderScreen {
         host: ScreenHost,
         nodes: Rc<Cell<Option<[NodeId; 3]>>>,

@@ -310,6 +310,7 @@ impl Availability {
 /// discards it, and Apply/Enter commits a complete currently available selection.
 pub struct DateTimePicker {
     id: WidgetInternalId,
+    enabled: bool,
     state: DateTimeSelectionState,
     display_mode: TimeDisplayMode,
     hour_step: u8,
@@ -340,6 +341,7 @@ impl DateTimePicker {
         let date = value.date(DateTimeEndpoint::Start);
         Ok(Self {
             id: WidgetInternalId::new(),
+            enabled: true,
             state,
             display_mode: TimeDisplayMode::H24,
             hour_step: 1,
@@ -372,6 +374,25 @@ impl DateTimePicker {
     pub fn with_display_mode(mut self, display_mode: TimeDisplayMode) -> Self {
         self.display_mode = display_mode;
         self
+    }
+
+    /// Configure control availability before mounting. Mounted changes use
+    /// `WidgetTree::request_widget_enabled` so interaction retires atomically.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if !enabled {
+            self.retire_cell_popup_input();
+            self.trigger_hovered = false;
+        }
     }
 
     /// Configure time-column presentation before mounting. The default shows disabled
@@ -941,7 +962,7 @@ impl DateTimePicker {
     }
 
     fn choose(&mut self, target: Target, cx: &mut EventContext) {
-        if !self.target_editable(target) {
+        if !self.enabled || !self.target_editable(target) {
             return;
         }
         if matches!(target, Target::Minute(_)) {
@@ -1147,8 +1168,8 @@ impl DateTimePicker {
 
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
         crate::core::appearance::CellEditorVisualFacts {
-            disabled: false,
-            hovered: self.trigger_hovered && self.availability.selection(self.value()).is_ok(),
+            disabled: !self.enabled,
+            hovered: self.enabled && self.trigger_hovered && self.availability.selection(self.value()).is_ok(),
         }
     }
 
@@ -1459,7 +1480,9 @@ impl Widget for DateTimePicker {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let theme = cx.theme;
-        let state = if cx.has_capture() {
+        let state = if !self.enabled {
+            ControlChromeState::Disabled
+        } else if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
             ControlChromeState::Focused
@@ -1476,7 +1499,7 @@ impl Widget for DateTimePicker {
             == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         let unavailable = self.availability.selection(self.value()).is_err();
         if integrated {
-            let fill = if cx.cell_editor_row_hovered() && !self.popup_open && !unavailable {
+            let fill = if self.enabled && cx.cell_editor_row_hovered() && !self.popup_open && !unavailable {
                 theme.colors.list.row_hover
             } else { style.chrome.fill.unwrap_or(theme.colors.surfaces.content) };
             cx.scene.push_rect(rect, fill,
@@ -1576,7 +1599,7 @@ impl Widget for DateTimePicker {
             cx,
             &label,
             text_rect,
-            if unavailable {
+            if !self.enabled || unavailable {
                 theme.colors.typography.muted
             } else if let Some(presentation) = &self.cell_presentation {
                 use crate::engines::cell_source::Severity;
@@ -1613,14 +1636,14 @@ impl Widget for DateTimePicker {
                 rect.right() - affordance_width + (affordance_width - size) * 0.5,
                 rect.y + (rect.height - size) * 0.5,
                 size,
-                theme.colors.typography.secondary,
+                if self.enabled { theme.colors.typography.secondary } else { theme.colors.typography.muted },
                 LAYER_CONTENT + 2,
             );
         }
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, owner: TreeWidgetId) {
-        if !self.popup_open {
+        if !self.enabled || !self.popup_open {
             return;
         }
         let (viewport_width, viewport_height) = cx.viewport_size();
@@ -2071,7 +2094,7 @@ impl Widget for DateTimePicker {
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
-        if !self.trigger_hovered {
+        if self.enabled && !self.trigger_hovered {
             self.trigger_hovered = true;
             cx.invalidate_paint();
         }
@@ -2085,7 +2108,7 @@ impl Widget for DateTimePicker {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Target {
+        if !self.enabled || phase != EventPhase::Target {
             return false;
         }
         match event {
@@ -2335,15 +2358,16 @@ impl Widget for DateTimePicker {
         self.id
     }
     fn focusable(&self) -> bool {
-        true
+        self.enabled
     }
     fn capture_eligible(&self) -> bool {
-        true
+        self.enabled
     }
     fn wants_scroll(&self) -> bool {
-        self.popup_open
+        self.enabled && self.popup_open
     }
     fn on_capture_enter(&mut self, cx: &mut EventContext) {
+        if !self.enabled { return; }
         self.popup_open = true;
         self.refresh_minute_projection();
         cx.invalidate_layout();

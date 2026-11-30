@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **DateTimePicker availability** — Admit construction-time enabled state and deferred mounted availability, preserving the committed and working selections while retiring stale popup and input authority.
 - **Resident ListView date editors** — Add typed date/time cells using DateTimeSelection, real resident DateTimePicker controls, capability-qualified read-only captions, and typed provider commits. Preserve working picker state across unchanged synchronization and withdraw stale input when a cell loses admission.
 - **Cell geometry and input** — Allocate Choice, DateTimePicker and full-cell Checkbox controls from the ListView body's completed row projection, including leading overscan and expanded rows. Keep the natural Checkbox mark and full-cell input together; preserve intrinsic allocation for other consumers and retire confirmed-empty Bool projections.
 - **Integrated cell presentation** — Resolve shared physical cell edges once, retain the header's boundary ownership, and preserve neutral row hover and read-only date text alignment. Add an opt-in open leading idle edge; existing ListView consumers retain that edge by default. Resolve the qualified full-cell Checkbox mark against its actual composed fill.
