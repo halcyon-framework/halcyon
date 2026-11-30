@@ -1,6 +1,6 @@
 # Security policy
 
-Halcyon is an experimental beta. Security reports concerning the current
+Halcyon is currently in beta. Security reports concerning the current
 official source release are welcome. There is no guaranteed response time,
 fix deadline, or maintenance period for older beta versions.
 

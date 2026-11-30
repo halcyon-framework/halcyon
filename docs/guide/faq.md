@@ -284,8 +284,9 @@ integrate, or maintain a fork's changes.
 
 ### Is Halcyon a stable release?
 
-Halcyon is an experimental beta. Public APIs and integration requirements
-can change between releases, as stated in the [README](../../README.md).
+Halcyon is currently in beta, with development focused on stabilization, API
+refinement, and broader platform validation. Public APIs and integration
+requirements can change between releases, as stated in the [README](../../README.md).
 
 ### Can I use Halcyon in production?
 

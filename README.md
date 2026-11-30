@@ -35,7 +35,7 @@ Read [PHILOSOPHY.md](PHILOSOPHY.md) for the reasoning behind this application fo
   </tr>
 </table>
 
-Halcyon is currently an experimental beta. Public APIs and integration requirements can change between releases.
+Halcyon is currently in beta, with development focused on stabilization, API refinement, and broader platform validation. Public APIs and integration requirements can change between releases.
 
 ## Getting started
 
