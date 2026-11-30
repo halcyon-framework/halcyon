@@ -694,6 +694,7 @@ pub(crate) fn mount_task_list(
         Column::with_id(DONE, 24.0)
             .with_min_width(24.0)
             .with_max_width(24.0)
+            .with_reorderable(false)
             .with_sortable(false),
     );
     list.add_column_raw(

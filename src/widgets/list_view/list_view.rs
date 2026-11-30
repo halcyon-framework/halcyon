@@ -19,7 +19,7 @@
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::core::animation::{Animation, Easing, TransitionHandle};
@@ -150,6 +150,11 @@ enum ColumnDragState {
         /// Snapshot of column order at arm time for revert.
         order_snapshot: Vec<ColumnId>,
     },
+}
+
+struct ColumnDragCandidate {
+    order: Vec<ColumnId>,
+    slide_targets: HashMap<ColumnId, f32>,
 }
 
 struct HeaderCellVisualState {
@@ -1140,56 +1145,35 @@ impl<S: DataSource> ListView<S> {
                     cx.invalidate_layout_by_id(body_id);
                 }
             }
-            ColumnConfigAction::MoveUp(id) => {
+            ColumnConfigAction::MoveUp(id) | ColumnConfigAction::MoveDown(id) => {
                 let mut core = self.core.borrow_mut();
-                let ids: Vec<ColumnId> =
-                    core.column_model().columns().iter().map(|c| c.id).collect();
-                if let Some(pos) = ids.iter().position(|&cid| cid == id) {
-                    if pos > 0 {
-                        let mut new_order = ids;
-                        new_order.swap(pos, pos - 1);
-                        core.reorder_columns(&new_order);
-                        if let Some(key) = core.view_config_key() {
-                            if let Some(ref store) = core.config_store {
-                                view_config::save_column_config(
-                                    &*core.column_model(),
-                                    &key,
-                                    store.as_ref(),
-                                );
-                            }
-                        }
-                        if let Some(body_id) = core.body_widget_id {
-                            drop(core);
-                            cx.invalidate_layout_by_id(body_id);
-                        }
-                    }
+                let step = if matches!(action, ColumnConfigAction::MoveUp(_)) {
+                    -1
+                } else {
+                    1
+                };
+                let new_order = {
+                    let model = core.column_model();
+                    let Some((from, to)) = model.adjacent_reorder_indices(id, step) else {
+                        return;
+                    };
+                    let mut order: Vec<_> = model.columns().iter().map(|column| column.id).collect();
+                    order.swap(from, to);
+                    order
+                };
+                if !core.reorder_columns(&new_order) {
+                    return;
+                }
+                if let (Some(key), Some(store)) = (core.view_config_key(), &core.config_store) {
+                    view_config::save_column_config(&core.column_model(), &key, store.as_ref());
+                }
+                if let Some(body_id) = core.body_widget_id {
+                    drop(core);
+                    cx.invalidate_layout_by_id(body_id);
                 }
             }
-            ColumnConfigAction::MoveDown(id) => {
-                let mut core = self.core.borrow_mut();
-                let ids: Vec<ColumnId> =
-                    core.column_model().columns().iter().map(|c| c.id).collect();
-                if let Some(pos) = ids.iter().position(|&cid| cid == id) {
-                    if pos < ids.len() - 1 {
-                        let mut new_order = ids;
-                        new_order.swap(pos, pos + 1);
-                        core.reorder_columns(&new_order);
-                        if let Some(key) = core.view_config_key() {
-                            if let Some(ref store) = core.config_store {
-                                view_config::save_column_config(
-                                    &*core.column_model(),
-                                    &key,
-                                    store.as_ref(),
-                                );
-                            }
-                        }
-                        if let Some(body_id) = core.body_widget_id {
-                            drop(core);
-                            cx.invalidate_layout_by_id(body_id);
-                        }
-                    }
-                }
-            }
+            // The overlay owns the click even when its move is unavailable.
+            ColumnConfigAction::BlockedMove => return,
             ColumnConfigAction::PinLeft(id) => {
                 let mut core = self.core.borrow_mut();
                 core.set_column_scroll_domain(id, ColumnScrollDomain::PinnedLeft);
@@ -1245,6 +1229,9 @@ impl<S: DataSource> ListView<S> {
                 let mut core = self.core.borrow_mut();
                 let baseline = core.applied_sort().map(|snapshot| snapshot.spec.baseline);
                 if let Some(default_config) = core.default_column_config.clone() {
+                    if !core.column_model().preserves_reorder_locks(&default_config.column_order) {
+                        return;
+                    }
                     core.apply_column_configuration(&default_config);
                 }
                 if let Some(key) = core.view_config_key() {
@@ -1504,62 +1491,95 @@ impl<S: DataSource> ListView<S> {
     // Column Drag-Reorder Interaction
     // =========================================================================
 
-    /// Compute insertion index from pointer global X.
-    ///
-    /// Iterates visible header slots (excluding dragged column), computes
-    /// viewport midpoints, returns the index where the dragged column
-    /// should be inserted.
-    fn compute_insertion_index(
+    /// Use the same admitted insertion for visual sliding and the full reorder intent.
+    fn drag_reorder_candidate(
         &self,
         dragged_id: ColumnId,
         pointer_global_x: f32,
         rect: &RectF,
-    ) -> Option<usize> {
+    ) -> Option<ColumnDragCandidate> {
         let core = self.core.borrow();
         let scroll_x = core
             .horizontal_scroll_link
             .as_ref()
             .map_or(0.0, |l| l.get());
         let hts = core.cms.hts();
-        let Some(column_layout) = hts.try_column_layout() else {
-            return None;
+        let column_layout = hts.try_column_layout()?;
+        let model = hts.column_model();
+        let has_locks = model.columns().iter().any(|column| !column.reorderable);
+        let mut slots: Vec<_> = column_layout.header_slots().collect();
+        let dragged = *slots.iter().find(|slot| slot.column_id == dragged_id)?;
+        let (fixed_start, scrollable_start) = if has_locks {
+            // Each scroll domain projects model order independently. Only its
+            // own visible slots can change the dragged column's insertion.
+            slots.retain(|slot| slot.scroll_domain == dragged.scroll_domain);
+            let start = slots.first()?.x;
+            (start, start)
+        } else {
+            (0.0, column_layout.pinned_width())
         };
-        let pinned_width = column_layout.pinned_width();
+        let remaining = slots.iter().filter(|slot| slot.column_id != dragged_id);
         let base_x = rect.x.floor();
 
-        let slots: Vec<_> = column_layout
-            .header_slots()
-            .filter(|s| s.column_id != dragged_id)
-            .collect();
-
-        // Compute closed-up positions (remaining columns packed as if dragged removed).
-        let mut closed_positions: Vec<f32> = Vec::with_capacity(slots.len());
-        let mut p_acc = 0.0f32;
-        let mut s_acc = pinned_width;
-        for slot in &slots {
-            if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                closed_positions.push(p_acc);
-                p_acc += slot.width;
+        // Locate the pointer in the closed-up geometry with the dragged slot removed.
+        let mut fixed_x = fixed_start;
+        let mut scrollable_x = scrollable_start;
+        let mut proposed_index = 0;
+        for slot in remaining.clone() {
+            let viewport_x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                let x = base_x + scrollable_x - scroll_x;
+                scrollable_x += slot.width;
+                x
             } else {
-                closed_positions.push(s_acc);
-                s_acc += slot.width;
-            }
-        }
-
-        // Find insertion point based on closed-up midpoints.
-        for (i, slot) in slots.iter().enumerate() {
-            let closed_x = closed_positions[i];
-            let viewport_x = if slot.scroll_domain != ColumnScrollDomain::Scrollable {
-                base_x + closed_x
-            } else {
-                base_x + closed_x - scroll_x
+                let x = base_x + fixed_x;
+                fixed_x += slot.width;
+                x
             };
-            let midpoint = viewport_x + slot.width / 2.0;
-            if pointer_global_x < midpoint {
-                return Some(i);
+            if pointer_global_x < viewport_x + slot.width / 2.0 {
+                break;
             }
+            proposed_index += 1;
         }
-        Some(slots.len()) // After last column
+
+        let (order, insertion) = if has_locks {
+            let admitted: Vec<_> = slots.iter().map(|slot| slot.column_id).collect();
+            model.locked_drag_candidate(dragged_id, &admitted, proposed_index)?
+        } else {
+            let mut order: Vec<_> = remaining.clone().map(|slot| slot.column_id).collect();
+            order.insert(proposed_index, dragged_id);
+            // Preserve the existing reconstruction for all-reorderable models.
+            if order.len() < model.len() {
+                let visible: HashSet<_> = order.iter().copied().collect();
+                order.extend(
+                    model
+                        .columns()
+                        .iter()
+                        .map(|column| column.id)
+                        .filter(|id| !visible.contains(id)),
+                );
+            }
+            (order, proposed_index)
+        };
+
+        let mut slide_targets = HashMap::with_capacity(slots.len() - 1);
+        let mut fixed_x = fixed_start;
+        let mut scrollable_x = scrollable_start;
+        for (index, slot) in remaining.enumerate() {
+            let x = if slot.scroll_domain == ColumnScrollDomain::Scrollable {
+                &mut scrollable_x
+            } else {
+                &mut fixed_x
+            };
+            if index == insertion {
+                *x += dragged.width;
+            }
+            slide_targets.insert(slot.column_id, *x);
+            *x += slot.width;
+        }
+        Some(ColumnDragCandidate {
+            order,
+            slide_targets,
+        })
     }
 
     /// Commit drag reorder: compute insertion, build new order, call reorder.
@@ -1569,65 +1589,23 @@ impl<S: DataSource> ListView<S> {
             current_global_x,
             ..
         } = self.drag_state
+            && let Some(rect) = cx.widget_global_rect()
+            && let Some(candidate) = self.drag_reorder_candidate(column_id, current_global_x, &rect)
         {
-            let rect = cx.widget_global_rect();
-            if let Some(rect) = rect {
-                let Some(insertion_idx) =
-                    self.compute_insertion_index(column_id, current_global_x, &rect)
-                else {
-                    self.finalize_drag_and_invalidate_body(cx);
-                    return;
-                };
-
-                // Build new visible order: all visible except dragged,
-                // then insert dragged at computed index.
-                let core = self.core.borrow();
-                let current_visible: Vec<ColumnId> =
-                    if let Some(column_layout) = core.cms.hts().try_column_layout() {
-                        column_layout.header_slots().map(|s| s.column_id).collect()
-                    } else {
-                        drop(core);
-                        self.finalize_drag_and_invalidate_body(cx);
-                        return;
-                    };
-                // Full column list (visible + hidden) for reorder API.
-                let full_columns: Vec<ColumnId> =
-                    core.column_model().columns().iter().map(|c| c.id).collect();
-                drop(core);
-
-                let mut new_visible: Vec<ColumnId> = current_visible
-                    .iter()
-                    .filter(|id| **id != column_id)
-                    .copied()
-                    .collect();
-                let clamped_idx = insertion_idx.min(new_visible.len());
-                new_visible.insert(clamped_idx, column_id);
-
-                // Build full order: visible columns in new order, hidden
-                // columns appended at end (preserves visible reorder while
-                // satisfying ColumnModel::reorder length requirement).
-                let mut new_order = new_visible.clone();
-                for col_id in &full_columns {
-                    if !new_order.contains(col_id) {
-                        new_order.push(*col_id);
-                    }
-                }
-
-                // Check if order actually changed from full column order.
-                if new_order != full_columns {
-                    let mut core = self.core.borrow_mut();
-                    core.dispatch_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
-                        new_order,
-                    }));
-                    drop(core);
-                    if let Some(body_id) = self.core.borrow().body_widget_id {
-                        cx.invalidate_layout_by_id(body_id);
-                    }
-                }
-                // else: same position → revert is implicit (no change needed)
+            let mut core = self.core.borrow_mut();
+            let unchanged = core
+                .column_model()
+                .columns()
+                .iter()
+                .map(|column| column.id)
+                .eq(candidate.order.iter().copied());
+            if !unchanged {
+                core.dispatch_intent(&TabularIntent::Reorder(ReorderIntent::Apply {
+                    new_order: candidate.order,
+                }));
             }
         }
-        // Clean up state
+        // Restore editors parked for the drag even when the order did not change.
         self.finalize_drag_and_invalidate_body(cx);
     }
 
@@ -2005,83 +1983,9 @@ impl<S: DataSource> ListView<S> {
         let Some(rect) = cx.widget_global_rect() else {
             return;
         };
-        let base_x = rect.x.floor();
-
-        let target_map = {
-            let core = self.core.borrow();
-            let scroll_x = core
-                .horizontal_scroll_link
-                .as_ref()
-                .map_or(0.0, |l| l.get());
-            let hts = core.cms.hts();
-            let Some(column_layout) = hts.try_column_layout() else {
-                return;
-            };
-            let pinned_width = column_layout.pinned_width();
-
-            let all_slots: Vec<_> = column_layout.header_slots().collect();
-            let dragged_width = all_slots
-                .iter()
-                .find(|s| s.column_id == dragged_id)
-                .map_or(0.0, |s| s.width);
-            let remaining: Vec<_> = all_slots
-                .iter()
-                .filter(|s| s.column_id != dragged_id)
-                .collect();
-
-            // Step 1: Compute closed-up positions (remaining columns packed as if dragged removed).
-            let mut closed_positions: Vec<f32> = Vec::with_capacity(remaining.len());
-            let mut pinned_acc = 0.0f32;
-            let mut scrollable_acc = pinned_width;
-            for s in &remaining {
-                if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                    closed_positions.push(pinned_acc);
-                    pinned_acc += s.width;
-                } else {
-                    closed_positions.push(scrollable_acc);
-                    scrollable_acc += s.width;
-                }
-            }
-
-            // Step 2: Compute insertion index using closed-up viewport midpoints.
-            let mut insertion_idx = remaining.len();
-            for (i, s) in remaining.iter().enumerate() {
-                let closed_x = closed_positions[i];
-                let vp_x = if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                    base_x + closed_x
-                } else {
-                    base_x + closed_x - scroll_x
-                };
-                let midpoint = vp_x + s.width / 2.0;
-                if current_global_x < midpoint {
-                    insertion_idx = i;
-                    break;
-                }
-            }
-
-            // Step 3: Build target visual positions with gap at insertion_idx.
-            let mut target_map = HashMap::with_capacity(remaining.len());
-            let mut p_acc = 0.0f32;
-            let mut s_acc = pinned_width;
-            let mut vi = 0usize;
-            for s in &remaining {
-                if s.scroll_domain != ColumnScrollDomain::Scrollable {
-                    if vi == insertion_idx {
-                        p_acc += dragged_width;
-                    }
-                    target_map.insert(s.column_id, p_acc);
-                    p_acc += s.width;
-                } else {
-                    if vi == insertion_idx {
-                        s_acc += dragged_width;
-                    }
-                    target_map.insert(s.column_id, s_acc);
-                    s_acc += s.width;
-                }
-                vi += 1;
-            }
-            target_map
-        };
+        let target_map = self
+            .drag_reorder_candidate(dragged_id, current_global_x, &rect)
+            .map_or_else(HashMap::new, |candidate| candidate.slide_targets);
 
         // Retarget animations where target changed materially.
         let epsilon = 0.5;
@@ -2747,6 +2651,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             self.config_overlay.paint(
                 cx,
                 &self.config_snapshot,
+                &self.core.borrow().column_model(),
                 (anchor_x, anchor_y),
                 _tree_widget_id,
                 rect,
@@ -3082,14 +2987,18 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         }
 
         // Route events to config overlay if open.
-        if self.core.borrow().config_overlay_open {
-            if let Some(action) = self
-                .config_overlay
-                .handle_event(event, &self.config_snapshot)
-            {
-                self.apply_config_action(action, cx);
-                return true;
+        let config_action = {
+            let core = self.core.borrow();
+            if core.config_overlay_open {
+                self.config_overlay
+                    .handle_event(event, &self.config_snapshot, &core.column_model())
+            } else {
+                None
             }
+        };
+        if let Some(action) = config_action {
+            self.apply_config_action(action, cx);
+            return true;
         }
 
         match event {

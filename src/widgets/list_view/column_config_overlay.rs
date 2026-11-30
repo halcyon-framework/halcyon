@@ -17,7 +17,7 @@ use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
 use crate::core::widget::PaintContext;
 use crate::core::widget_tree::OverlayHitRegion;
 use crate::utils::id::TreeWidgetId;
-use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
+use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
 use crate::widgets::tabular_view::column_config::ColumnMetaSnapshot;
 
 const OVERLAY_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
@@ -46,6 +46,7 @@ pub enum ColumnConfigAction {
     ToggleVisibility(ColumnId),
     MoveUp(ColumnId),
     MoveDown(ColumnId),
+    BlockedMove,
     PinLeft(ColumnId),
     PinRight(ColumnId),
     Unpin(ColumnId),
@@ -86,6 +87,7 @@ impl ColumnConfigOverlayPanel {
         &self,
         cx: &mut PaintContext,
         snapshot: &[ColumnMetaSnapshot],
+        model: &ColumnModel,
         anchor: (f32, f32),
         tree_widget_id: TreeWidgetId,
         widget_rect: RectF,
@@ -268,7 +270,7 @@ impl ColumnConfigOverlayPanel {
 
             // Arrow buttons (up/down indicators).
             let arrow_x = row_rect.x + row_rect.width - ARROW_WIDTH;
-            if i > 0 {
+            if model.adjacent_reorder_indices(snap.id, -1).is_some() {
                 let up_run = cx.text_engine.shape("\u{25B2}", font_size * 0.7);
                 let up_y = row_y + 2.0;
                 cx.scene.push_text_with_backgrounds(
@@ -281,7 +283,7 @@ impl ColumnConfigOverlayPanel {
                     None,
                 );
             }
-            if i < snapshot.len() - 1 {
+            if model.adjacent_reorder_indices(snap.id, 1).is_some() {
                 let down_run = cx.text_engine.shape("\u{25BC}", font_size * 0.7);
                 let down_y = row_y + ROW_HEIGHT - 12.0;
                 cx.scene.push_text_with_backgrounds(
@@ -318,6 +320,7 @@ impl ColumnConfigOverlayPanel {
         &self,
         event: &Event,
         snapshot: &[ColumnMetaSnapshot],
+        model: &ColumnModel,
     ) -> Option<ColumnConfigAction> {
         match event {
             Event::Key(ke) => {
@@ -379,24 +382,19 @@ impl ColumnConfigOverlayPanel {
                                 let content_x = local_x - PANEL_PADDING;
                                 let row_width = panel.width - PANEL_PADDING * 2.0;
 
-                                // Arrow up region.
-                                if content_x > row_width - ARROW_WIDTH
-                                    && content_y.rem_euclid(ROW_HEIGHT) < ROW_HEIGHT / 2.0
-                                {
-                                    if index > 0 {
-                                        return Some(ColumnConfigAction::MoveUp(snap.id));
+                                if content_x > row_width - ARROW_WIDTH {
+                                    let up = content_y.rem_euclid(ROW_HEIGHT) < ROW_HEIGHT / 2.0;
+                                    let step = if up { -1 } else { 1 };
+                                    if index.checked_add_signed(step)? >= snapshot.len() {
+                                        return None;
                                     }
-                                    return None;
-                                }
-
-                                // Arrow down region.
-                                if content_x > row_width - ARROW_WIDTH
-                                    && content_y.rem_euclid(ROW_HEIGHT) >= ROW_HEIGHT / 2.0
-                                {
-                                    if index < snapshot.len() - 1 {
-                                        return Some(ColumnConfigAction::MoveDown(snap.id));
-                                    }
-                                    return None;
+                                    return Some(if model.adjacent_reorder_indices(snap.id, step).is_none() {
+                                        ColumnConfigAction::BlockedMove
+                                    } else if up {
+                                        ColumnConfigAction::MoveUp(snap.id)
+                                    } else {
+                                        ColumnConfigAction::MoveDown(snap.id)
+                                    });
                                 }
 
                                 // Pin region.

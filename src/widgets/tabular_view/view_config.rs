@@ -442,6 +442,9 @@ pub fn reset_column_config(
     key: &ViewConfigKey,
     store: &dyn ViewConfigStore,
 ) {
+    if !substrate.column_model().preserves_reorder_locks(&default_config.column_order) {
+        return;
+    }
     substrate.apply_column_configuration(default_config);
     if key.is_persistence_enabled() {
         store.clear(key);

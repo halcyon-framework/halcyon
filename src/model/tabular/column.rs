@@ -108,9 +108,9 @@ pub struct Column {
     /// Default: true. When false, resize arming and resize intents
     /// are rejected for this column.
     pub resizable: bool,
-    /// Whether this column can be reordered by drag.
-    /// Default: true. When false, reorder drag initiation is
-    /// rejected for this column.
+    /// Whether this column can move during reordering. Defaults to true.
+    /// When false, it cannot start a reorder drag and retains its logical
+    /// index in every accepted permutation, even while hidden (HAL-182 §14).
     pub reorderable: bool,
     /// Whether this view exposes user sorting for the column.
     /// Provider capability remains authoritative for whether a request is accepted.
@@ -195,7 +195,7 @@ impl Column {
         self
     }
 
-    /// Set whether this column can be reordered by drag.
+    /// Set whether reordering may change this column's position (HAL-182 §14).
     pub fn with_reorderable(mut self, reorderable: bool) -> Self {
         self.reorderable = reorderable;
         self
@@ -460,10 +460,78 @@ impl ColumnModel {
         false
     }
 
+    /// INV-COL-REORDER-LOCK-1: A complete reorder preserves every locked index.
+    pub(crate) fn preserves_reorder_locks(&self, new_order: &[ColumnId]) -> bool {
+        self.columns.iter().enumerate().all(|(index, column)| {
+            column.reorderable || new_order.get(index) == Some(&column.id)
+        })
+    }
+
+    /// An adjacent exchange changes precisely these two positions.
+    pub(crate) fn adjacent_reorder_indices(
+        &self,
+        id: ColumnId,
+        step: isize,
+    ) -> Option<(usize, usize)> {
+        let from = self.index_of(id)?;
+        let to = from.checked_add_signed(step)?;
+        let neighbor = self.columns.get(to)?;
+        (self.columns[from].reorderable && neighbor.reorderable).then_some((from, to))
+    }
+
+    /// Project a drag within its existing scroll domain onto the complete order.
+    pub(crate) fn locked_drag_candidate(
+        &self,
+        dragged_id: ColumnId,
+        admitted: &[ColumnId],
+        proposed_index: usize,
+    ) -> Option<(Vec<ColumnId>, usize)> {
+        let dragged = self.get(dragged_id)?;
+        if !dragged.reorderable {
+            return None;
+        }
+        let slots: Vec<_> = self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, column)| column.visible && column.scroll_domain == dragged.scroll_domain)
+            .collect();
+        if !slots
+            .iter()
+            .map(|(_, column)| column.id)
+            .eq(admitted.iter().copied())
+        {
+            return None;
+        }
+        let original = admitted.iter().position(|id| *id == dragged_id)?;
+
+        // Only visible members of this domain exchange slots. Hidden columns
+        // and other domains retain their positions. Since this is one insertion,
+        // visible locked columns bound a contiguous interval containing original.
+        let first = slots[..original]
+            .iter()
+            .rposition(|(_, column)| !column.reorderable)
+            .map_or(0, |index| index + 1);
+        let last = slots[original + 1..]
+            .iter()
+            .position(|(_, column)| !column.reorderable)
+            .map_or(slots.len() - 1, |offset| original + offset);
+        let insertion = proposed_index.clamp(first, last);
+
+        let mut visible_order = admitted.to_vec();
+        visible_order.remove(original);
+        visible_order.insert(insertion, dragged_id);
+        let mut order: Vec<_> = self.columns.iter().map(|column| column.id).collect();
+        for ((index, _), id) in slots.into_iter().zip(visible_order) {
+            order[index] = id;
+        }
+        Some((order, insertion))
+    }
+
     /// Reorder columns according to a new order.
     ///
-    /// Validates: same length, every ID exists in current model, no duplicates.
-    /// Returns false on validation failure or if already in given order.
+    /// Validates the ID permutation and rejects displacement of a locked column.
+    /// Returns false on refusal or if already in the given order.
     pub fn reorder(&mut self, new_order: &[ColumnId]) -> bool {
         if new_order.len() != self.columns.len() {
             debug_assert!(false, "reorder: new_order length mismatch");
@@ -481,6 +549,10 @@ impl ColumnModel {
                 debug_assert!(false, "reorder: unknown ColumnId {:?}", id);
                 return false;
             }
+        }
+
+        if !self.preserves_reorder_locks(new_order) {
+            return false;
         }
 
         // Check if already in given order.

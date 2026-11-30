@@ -4,7 +4,7 @@
 //
 // Tests for column configuration state, persistence infrastructure, reorder,
 // PinnedRight geometry, structure hash, reconciliation, and normalization.
-// All tests use only public APIs.
+// Public configuration paths and the model's admitted drag candidate.
 // =============================================================================
 
 use std::collections::{HashMap, HashSet};
@@ -166,6 +166,65 @@ fn reorder_already_ordered_returns_false() {
 
     let changed = model.reorder(&[a_id, b_id]);
     assert!(!changed);
+}
+
+#[test]
+fn reorder_preserves_visible_and_hidden_column_locks() {
+    use crate::widgets::tabular_view::{ViewConfigEnvelope, apply_raw_config_json};
+
+    let [done, title, hidden, priority, due] = [1, 2, 3, 4, 5].map(ColumnId::from_raw);
+    let original = [done, title, hidden, priority, due];
+    let mut substrate = TabularSubstrate::new();
+    for id in original {
+        substrate.add_column(
+            Column::with_id(id, 64.0)
+                .with_reorderable(id != done && id != hidden)
+                .with_visible(id != hidden),
+        );
+    }
+    let model = substrate.column_model_mut();
+    let version = model.version();
+    assert!(!model.reorder(&[title, done, hidden, priority, due]));
+    assert!(!model.reorder(&[done, title, priority, due, hidden]));
+    assert_eq!(model.version(), version);
+    assert!(model.columns().iter().map(|column| column.id).eq(original));
+
+    assert!(model
+        .locked_drag_candidate(done, &[done, title, priority, due], 3)
+        .is_none());
+    let (order, insertion) = model
+        .locked_drag_candidate(priority, &[done, title, priority, due], 0)
+        .unwrap();
+    assert_eq!(insertion, 1);
+    assert_eq!(order, [done, priority, hidden, title, due]);
+    assert!(model.reorder(&order));
+    assert_eq!(model.version(), version + 1);
+    assert!(model
+        .columns()
+        .iter()
+        .map(|column| column.id)
+        .eq(order.iter().copied()));
+    assert!(!model.get(hidden).unwrap().visible);
+
+    let key = ViewConfigKey {
+        app_namespace: "test".into(),
+        widget_type: "list_view".into(),
+        view_id: "locked_columns".into(),
+    };
+    let mut config = ColumnConfigurationState::from_model(model);
+    config.column_order.swap(0, 1);
+    let raw = serde_json::to_value(ViewConfigEnvelope {
+        schema: "halcyon.view.config".into(),
+        widget_type: key.widget_type.clone(),
+        view_id: key.view_id.clone(),
+        structure_hash: compute_structure_hash(model),
+        data: serde_json::to_value(config).unwrap(),
+    })
+    .unwrap();
+    assert!(!apply_raw_config_json(&mut substrate, &key, raw));
+    let model = substrate.column_model();
+    assert_eq!(model.version(), version + 1);
+    assert!(model.columns().iter().map(|column| column.id).eq(order));
 }
 
 #[test]

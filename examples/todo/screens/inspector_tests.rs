@@ -498,3 +498,321 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     drop(input);
     worker.join().unwrap();
 }
+
+#[test]
+fn mounted_todo_completion_column_reorder_lock() {
+    use halcyon::core::event::FusedInputEvent;
+
+    fn draws_rect(nodes: &[SceneNode], rect: RectF) -> bool {
+        nodes.iter().any(|node| match node {
+            SceneNode::Rect(node) => node.rect == rect,
+            SceneNode::RetainedFragment(node) => draws_rect(&node.children, rect),
+            SceneNode::Clip(node) => draws_rect(&node.children, rect),
+            SceneNode::Layer(node) => draws_rect(&node.children, rect),
+            _ => false,
+        })
+    }
+
+    #[derive(Debug)]
+    struct Columns {
+        table: RectF,
+        headers: [Point; 3],
+        leading_edge: bool,
+        row_title: Point,
+        checkbox: Option<(TreeWidgetId, WidgetInternalId, RectF, bool)>,
+        selection: usize,
+        completed_count: usize,
+        move_arrows: [Option<Point>; 2],
+    }
+
+    struct ReorderWitness {
+        todo: TodoScreen,
+        scenes: Arc<SceneSwapchain>,
+        observed: mpsc::Sender<(Option<Instant>, Columns)>,
+        entered: mpsc::Sender<Instant>,
+        watch: mpsc::Receiver<Instant>,
+        last_input: Option<Instant>,
+        pending: Option<(Instant, Instant)>,
+        initial_sent: bool,
+    }
+
+    impl Screen for ReorderWitness {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            self.todo.build(cx)
+        }
+
+        fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+            if let FusedInputEvent::PointerDown { time, .. }
+            | FusedInputEvent::PointerMove { time, .. }
+            | FusedInputEvent::PointerUp { time, .. }
+            | FusedInputEvent::DragStart { time, .. }
+            | FusedInputEvent::DragUpdate { time, .. }
+            | FusedInputEvent::DragEnd { time, .. } = event
+                && self.last_input != Some(*time)
+            {
+                self.last_input = Some(*time);
+                if let Ok(watch) = self.watch.try_recv() {
+                    assert_eq!(watch, *time);
+                    self.pending = Some((*time, Instant::now()));
+                }
+                let _ = self.entered.send(*time);
+            }
+            self.todo.handle_input(event, cx)
+        }
+
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            self.todo.flush_pending_actions(cx);
+            let (Some(frame), Some(tree), Some(mount)) = (
+                self.scenes.latest(),
+                cx.tree.as_deref(),
+                self.todo.mounted.as_ref(),
+            ) else {
+                return;
+            };
+            let time = match self.pending {
+                Some((time, admitted)) if frame.build_time > admitted => Some(time),
+                None if !self.initial_sent => None,
+                _ => return,
+            };
+            let Some(table) = tree.get_absolute_paint_rect(mount.tasks) else {
+                return;
+            };
+            let nodes = &frame.scene.root;
+            let [Some(title), Some(priority), Some(due)] =
+                ["Task", "Priority", "Due date"].map(|label| caption(nodes, label))
+            else {
+                return;
+            };
+            let Some(row_title) = caption(nodes, FIRST) else {
+                return;
+            };
+            let checkbox_at = Point::new(table.x + 12.0, row_title.y + 6.0);
+            let checkbox = (|| {
+                let hit = tree.hit_test(checkbox_at.x, checkbox_at.y)?;
+                let id = tree.find_node_by_widget_id(hit.widget_id)?;
+                let widget = tree.node(id)?.widget();
+                let checkbox = widget.as_any().downcast_ref::<Checkbox>()?;
+                let (sx, sy) = tree.cumulative_scroll_offset(id);
+                let rect = tree.get_absolute_paint_rect(id)?.translate(-sx, -sy);
+                Some((hit.widget_id, widget.id(), rect, checkbox.is_checked()))
+            })();
+            let list = tree
+                .node(mount.tasks)
+                .unwrap()
+                .widget()
+                .as_any()
+                .downcast_ref::<ListView<TaskSource>>()
+                .unwrap();
+            let leading_edge = draws_rect(
+                nodes,
+                RectF::new(table.x.floor() + 23.0, table.y, 1.0, 24.0),
+            );
+            let _ = self.observed.send((
+                time,
+                Columns {
+                    table,
+                    headers: [title, priority, due],
+                    leading_edge,
+                    row_title,
+                    checkbox,
+                    selection: list.selection_count(),
+                    completed_count: self.todo.model.borrow().counts().completed,
+                    move_arrows: [caption(nodes, "▲"), caption(nodes, "▼")],
+                },
+            ));
+            self.initial_sent = true;
+            self.pending = None;
+        }
+
+        fn update(&mut self, tree: &mut WidgetTree) {
+            self.todo.update(tree);
+        }
+        fn take_rebuild_flag(&mut self) -> bool {
+            self.todo.take_rebuild_flag()
+        }
+    }
+
+    let scenes = SceneSwapchain::new();
+    let (input, events) = mpsc::channel();
+    let (outgoing, observed) = mpsc::channel();
+    let (entered, entered_input) = mpsc::channel();
+    let (watch, requests) = mpsc::channel();
+    let mut config = UiThreadConfig::new(
+        todo_theme(false),
+        Box::new(FontManagerTextEngine::new_with_system_ui()),
+        Constraints::tight(Size::new(1280.0, 720.0)),
+    );
+    let observed_scenes = Arc::clone(&scenes);
+    config.initial_screen = Some(Box::new(move || {
+        Box::new(ReorderWitness {
+            todo: TodoScreen::new(),
+            scenes: observed_scenes,
+            observed: outgoing,
+            entered,
+            watch: requests,
+            last_input: None,
+            pending: None,
+            initial_sent: false,
+        })
+    }));
+    let worker = spawn_ui_thread(
+        config,
+        || {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            (tree, root)
+        },
+        events,
+        scenes,
+    );
+
+    let initial = observed
+        .recv_timeout(Duration::from_secs(5))
+        .expect("initial TODO frame")
+        .1;
+    let mut time = Instant::now() - Duration::from_secs(16);
+    let mut pointer = initial.row_title;
+    let mut send = |position: Point, state: Option<RawButtonState>| {
+        // Separate distinct press sequences without waiting on wall-clock time.
+        time += Duration::from_millis(250);
+        let event = match state {
+            Some(state) => RawInputEvent::PointerButton {
+                window_id: WindowId::PRIMARY,
+                time,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                state,
+                position,
+            },
+            None => RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY,
+                time,
+                device: PointerDevice::Mouse,
+                position,
+                delta: (position.x - pointer.x, position.y - pointer.y),
+            },
+        };
+        pointer = position;
+        watch.send(time).unwrap();
+        input.send(event).unwrap();
+        let entered = entered_input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|error| panic!("TODO input {state:?} at {position:?}: {error}"));
+        assert_eq!(entered, time);
+        // A stationary sample supplies a frame that began after admission.
+        // The next sample lets the swapchain reader observe that publication.
+        for next in 1..=2 {
+            let sample = time + Duration::from_millis(next);
+            input
+                .send(RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY,
+                    time: sample,
+                    device: PointerDevice::Mouse,
+                    position,
+                    delta: (0.0, 0.0),
+                })
+                .unwrap();
+            assert_eq!(
+                entered_input.recv_timeout(Duration::from_secs(5)).unwrap(),
+                sample
+            );
+        }
+        let (ack, frame) = observed
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|error| {
+                panic!("routed TODO frame for {state:?} at {position:?}: {error}")
+            });
+        assert_eq!(ack, Some(time));
+        frame
+    };
+    let press = Some(RawButtonState::Pressed);
+    let release = Some(RawButtonState::Released);
+    let row = Point::new(initial.row_title.x + 10.0, initial.row_title.y + 6.0);
+    send(row, press);
+    let selected = send(row, release);
+    assert_eq!(selected.selection, 1);
+    let original_checkbox = selected
+        .checkbox
+        .expect("actual Checkbox hit in selected task");
+    assert_eq!(original_checkbox.2.width, 24.0);
+    assert!(original_checkbox.3 && selected.leading_edge);
+
+    let header = |x| Point::new(x, selected.table.y + 12.0);
+    let done = header(selected.table.x + 12.0);
+    let title = header(selected.headers[0].x + 12.0);
+    let priority = header(selected.headers[1].x + 12.0);
+    send(done, press);
+    let direct_drag = send(priority, None);
+    assert_eq!(direct_drag.headers, selected.headers);
+    assert!(direct_drag.leading_edge);
+    let direct_drop = send(priority, release);
+    assert_eq!(direct_drop.headers, selected.headers);
+
+    send(title, press);
+    let crossing = send(header(selected.table.x + 4.0), None);
+    assert!(
+        crossing.headers[0].x < selected.headers[0].x,
+        "expected the Task drag ghost to move: before={selected:?}, crossing={crossing:?}"
+    );
+    assert_eq!(crossing.headers[1..], selected.headers[1..]);
+    assert!(
+        crossing.leading_edge,
+        "the mounted Checkbox boundary must not slide"
+    );
+    let clamped = send(header(selected.table.x + 4.0), release);
+    assert_eq!(clamped.headers, selected.headers);
+    assert_eq!(clamped.checkbox, Some(original_checkbox));
+
+    send(priority, press);
+    let legal_target = header(selected.headers[0].x + 8.0);
+    send(legal_target, None);
+    let reordered = send(legal_target, release);
+    assert!(reordered.headers[1].x < reordered.headers[0].x);
+    assert!(reordered.headers[0].x < reordered.headers[2].x);
+    assert!(reordered.leading_edge);
+    assert_eq!(reordered.checkbox, Some(original_checkbox));
+    assert_eq!(reordered.selection, selected.selection);
+
+    send(center(original_checkbox.2), press);
+    let edited = send(center(original_checkbox.2), release);
+    assert_eq!(edited.completed_count + 1, selected.completed_count);
+    let edited_checkbox = edited.checkbox.expect("checkbox remains reachable");
+    assert_eq!(
+        (edited_checkbox.0, edited_checkbox.1),
+        (original_checkbox.0, original_checkbox.1)
+    );
+    assert!(!edited_checkbox.3);
+    assert_eq!(edited.selection, selected.selection);
+
+    let settings = header(edited.table.right() - 16.0);
+    send(settings, press);
+    let menu = send(settings, release);
+    let panel_rows = edited.table.y + 28.0;
+    let [Some(up), Some(down)] = menu.move_arrows else {
+        panic!("column configuration must show legal moves: {menu:?}");
+    };
+    assert!(up.y >= panel_rows + 48.0, "Priority cannot move above DONE");
+    assert!(down.y >= panel_rows + 24.0, "DONE cannot move down");
+    let move_point = |y| Point::new(up.x + 4.0, panel_rows + y);
+    for blocked in [move_point(18.0), move_point(30.0)] {
+        send(blocked, press);
+        assert_eq!(send(blocked, release).headers, reordered.headers);
+    }
+    let task_up = move_point(54.0);
+    send(task_up, press);
+    let menu_reordered = send(task_up, release);
+    assert!(menu_reordered.headers[0].x < menu_reordered.headers[1].x);
+    assert!(menu_reordered.leading_edge);
+    println!(
+        "mounted TODO header positions before {:?}, across locked boundary {:?}, legal drop {:?}; checkbox {:?} completed {} -> {}",
+        selected.headers,
+        crossing.headers,
+        reordered.headers,
+        original_checkbox.2,
+        selected.completed_count,
+        edited.completed_count
+    );
+
+    drop(input);
+    worker.join().unwrap();
+}
