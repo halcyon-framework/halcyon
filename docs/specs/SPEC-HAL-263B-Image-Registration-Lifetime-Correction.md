@@ -232,3 +232,7 @@ contract is implied.
   Execute only encodes already-validated intent.
 - **SPEC-HAL-150:** compositor output is not changed or reinterpreted.
 - **SPEC-HAL-263A:** sampled alpha/color association is unchanged.
+
+## Coordinated sampled-content equality boundary (HAL-403, 2026-11-30)
+
+[HAL-403](SPEC-HAL-403-Damage-Aware-Retained-Surface-Composition.md) sections 3.3 and 7 distinguish the existing current Image registration generation from proof of the actual immutable content it presents. The existing ImageTextureEntry/current admission owner may carry private exact CPU-upload or qualified current-producer provenance. Authenticate it at actual surviving direct/deferred registration; raw registration, replacement, withdrawal, escaping writer or device/target incompatibility revokes suitability. Same-device bind-group revalidation neither changes actual admitted content nor manufactures new evidence. A public view, texture_id, registration serial or caller revision alone cannot prove equality. Unqualified occurrences conservatively contribute damage on an otherwise admitted comparison; ordinary Image rendering, sampling, current lookup and failure behavior remain unchanged. No historical Image registration, source snapshot registry or additional sampled capability is introduced.

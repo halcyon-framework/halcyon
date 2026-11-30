@@ -144,3 +144,7 @@ This amendment does not authorize:
   evidence.
 
 Any such change requires its own governing authority and proof.
+
+## Coordinated retained-composition presentation boundary (HAL-403, 2026-11-30)
+
+[HAL-403](SPEC-HAL-403-Damage-Aware-Retained-Surface-Composition.md) retains complete composed pixels on a private renderer texture, not the acquired swapchain image. Its local repair and full terminal identity transfer use established acquisition, original-command submission and presentation authority. No change to presentation policy, queue depth, animation cadence, visibility, frame admission or wakes; no assumption of preserved swapchain contents or required platform damage/partial-present support. An authorized re-presentation may use a complete current retained result; optional retention cannot suppress required presentation or demand a new frame. Region-local composition and full-extent output transport are distinct costs. No new power, scanout or physical cadence guarantee follows.
