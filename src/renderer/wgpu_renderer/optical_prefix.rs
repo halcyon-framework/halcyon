@@ -90,12 +90,11 @@ impl WgpuRenderer {
                     } else { proof.u64(0)?; }
                     match batch.key.pipeline {
                         PipelineId::Rect | PipelineId::Image => {
-                            let offset = surface.rounded_clip_offsets.get(&clip.hash).copied().unwrap_or(0) as usize;
+                            let offset = *surface.rounded_clip_offsets.get(&clip.hash)? as usize;
                             let actual_clip = data.clips.get(offset..offset.checked_add(std::mem::size_of::<RoundedClipUniform>())?)?;
                             let clip_words: &[f32] = bytemuck::try_cast_slice(actual_clip).ok()?;
                             proof.floats(clip_words)?;
                             // Capture the actual current UBO row, not merely its lookup hash.
-                            let offset = surface.rounded_clip_offsets.get(&clip.hash).copied().unwrap_or(0) as usize;
                             let bytes = data.clips.get(offset..offset.checked_add(std::mem::size_of::<RoundedClipUniform>())?)?;
                             proof.floats(bytemuck::try_cast_slice(bytes).ok()?)?;
                             if batch.key.pipeline == PipelineId::Rect {

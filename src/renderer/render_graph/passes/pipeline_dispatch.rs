@@ -55,11 +55,7 @@ fn encode_batch<'a>(
                     state.current_pipeline = Some(PipelineId::Rect);
                 }
 
-                let clip_offset = draw_data
-                    .rounded_clip_offsets
-                    .get(&batch.clip_state.hash)
-                    .copied()
-                    .unwrap_or(0);
+                let clip_offset = draw_data.rounded_clip_offsets[&batch.clip_state.hash];
                 pass.set_bind_group(1, render_resources.rounded_clip_bind_group, &[clip_offset]);
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);
@@ -321,11 +317,6 @@ fn encode_batch<'a>(
                     }
                 };
 
-                let clip_offset = draw_data
-                    .rounded_clip_offsets
-                    .get(&batch.clip_state.hash)
-                    .copied()
-                    .unwrap_or(0);
                 #[cfg(debug_assertions)]
                 debug_assert!(
                     draw_data
@@ -334,6 +325,7 @@ fn encode_batch<'a>(
                     "INV-IMG-001: Image batch clip_state.hash={} not in rounded_clip_offsets",
                     batch.clip_state.hash
                 );
+                let clip_offset = draw_data.rounded_clip_offsets[&batch.clip_state.hash];
                 pass.set_bind_group(1, image_bind_group, &[clip_offset]);
                 pass.set_scissor_rect(sx, sy, sw, sh);
                 pass.draw_indexed(batch.index_range.start..batch.index_range.end(), 0, 0..1);

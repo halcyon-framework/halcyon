@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **Rounded clip preparation** — Bind every admitted rectangle and image clip, including frames that exceed the initial 64 slots. Keep clip uniforms separate for each render target.
 - **Gradient strokes** — Paint an ordinary path stroke with a checked linear gradient in the path's own coordinates. Use `gradient: None` for solid `PathNode` literals and `PathPipeline::create_clips_bind_group` for low-level solid path bindings. Raw group 1 bindings now include the material uniform and a second dynamic offset. These low-level changes are breaking under the crate's zero-major versioning.
 - **Frosted Glass output** — Seed a compatible output directly from the completed optical checkpoint and draw current foreground and overlays in order, avoiding an intermediate full-size copy and transfer.
 - **Locked ListView columns** — Keep columns marked `with_reorderable(false)` at their current logical positions during drag, settings moves, and configuration restore, even when hidden. The TODO completion column stays first while the other columns remain reorderable.

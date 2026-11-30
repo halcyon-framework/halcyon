@@ -9,6 +9,8 @@ mod cell_seams;
 mod input_perimeters;
 #[cfg(target_os = "macos")]
 mod path_gradient;
+#[cfg(target_os = "macos")]
+mod rounded_clips;
 
 
 use std::collections::HashMap;

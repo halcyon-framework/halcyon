@@ -258,14 +258,10 @@ where
 // SPEC-R-020 Stage 14: Dynamic Uniform Buffer Constants for Per-Batch Clips
 // ============================================================================
 
-/// Maximum number of unique rounded clips per frame.
-/// Each clip takes one aligned slot in the uniform buffer.
-const MAX_ROUNDED_CLIPS_PER_FRAME: usize = 64;
+/// Initial backing for rounded clip uniforms. Compile sizes it for admitted demand.
+const INITIAL_ROUNDED_CLIP_SLOTS: u64 = 64;
 
-/// Alignment for uniform buffer dynamic offsets.
-/// WGPU's default `min_uniform_buffer_offset_alignment` is 256 bytes.
-/// RoundedClipUniform is 64 bytes, so each slot is padded to 256 bytes.
-const ROUNDED_CLIP_UNIFORM_ALIGNMENT: u64 = 256;
+const SHADOW_PARAMS_UNIFORM_ALIGNMENT: u64 = 256;
 
 /// SPEC-HAL-081B: Alignment for globals uniform buffer dynamic offsets.
 /// WGPU's default `min_uniform_buffer_offset_alignment` is 256 bytes.
@@ -1495,6 +1491,8 @@ pub struct WgpuRenderer {
     globals_slab_capacity: usize,
     rounded_clip_buffer: wgpu::Buffer,
     rounded_clip_bind_group: wgpu::BindGroup,
+    rounded_clip_layout: wgpu::BindGroupLayout,
+    rounded_clip_stride: u64,
     // SPEC-R-013-v2: Shadow pipeline
     shadow_pipeline: wgpu::RenderPipeline,
     shadow_params_buffer: wgpu::Buffer,
@@ -2153,31 +2151,12 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-R-020 Stage 14: Create buffer sized for multiple clips with alignment
-        // Each clip uses ROUNDED_CLIP_UNIFORM_ALIGNMENT bytes (256), not sizeof(RoundedClipUniform)
-        let rounded_clip_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Rounded Clip Buffer"),
-            size: MAX_ROUNDED_CLIPS_PER_FRAME as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        // SPEC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
-        let rounded_clip_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Rounded Clip Bind Group"),
-            layout: &rect_rounded_clip_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &rounded_clip_buffer,
-                    offset: 0,
-                    size: Some(
-                        std::num::NonZeroU64::new(std::mem::size_of::<RoundedClipUniform>() as u64)
-                            .unwrap(),
-                    ),
-                }),
-            }],
-        });
+        let rounded_clip_stride = (std::mem::size_of::<RoundedClipUniform>() as u64)
+            .next_multiple_of(u64::from(device.limits().min_uniform_buffer_offset_alignment));
+        let rounded_clip_buffer =
+            Self::create_rounded_clip_buffer(&device, INITIAL_ROUNDED_CLIP_SLOTS * rounded_clip_stride);
+        let rounded_clip_bind_group =
+            Self::create_rounded_clip_bind_group(&device, &rect_rounded_clip_layout, &rounded_clip_buffer);
 
         // SPEC-HAL-040: Initialize arena and epoch early so GlyphAtlas can register its texture
         let mut gpu_arena = GpuResourceArena::new();
@@ -2323,7 +2302,7 @@ impl WgpuRenderer {
 
         let shadow_params_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Shadow Params Buffer"),
-            size: MAX_SHADOW_PARAMS_PER_FRAME as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT,
+            size: MAX_SHADOW_PARAMS_PER_FRAME as u64 * SHADOW_PARAMS_UNIFORM_ALIGNMENT,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -2466,6 +2445,8 @@ impl WgpuRenderer {
             globals_slab_capacity: INITIAL_GLOBALS_SLAB_CAPACITY,
             rounded_clip_buffer,
             rounded_clip_bind_group,
+            rounded_clip_layout: rect_rounded_clip_layout,
+            rounded_clip_stride,
             shadow_pipeline,
             shadow_params_buffer,
             shadow_params_bind_group,
@@ -3130,6 +3111,34 @@ impl WgpuRenderer {
         (pipeline, params_bind_group_layout)
     }
 
+    fn create_rounded_clip_buffer(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Rounded Clip Buffer"),
+            size,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn create_rounded_clip_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        buffer: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Rounded Clip Bind Group"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(std::mem::size_of::<RoundedClipUniform>() as u64),
+                }),
+            }],
+        })
+    }
+
     /// SPEC-HAL-263: Create a bind group for a specific image texture.
     ///
     /// Each per-texture bind group contains:
@@ -3170,6 +3179,23 @@ impl WgpuRenderer {
                 },
             ],
         })
+    }
+
+    // Layout and clip-backing replacement preserve the registration identity and sampler.
+    fn rebind_image_textures(&mut self) {
+        for entry in self.image_textures.values_mut() {
+            let sampler = match entry.sampling {
+                ImageSampling::Linear => &self.image_sampler,
+                ImageSampling::Nearest => &self.nearest_sampler,
+            };
+            entry.bind_group = Self::create_image_bind_group(
+                &self.device,
+                &self.image_bind_group_layout,
+                &entry.view,
+                sampler,
+                &self.rounded_clip_buffer,
+            );
+        }
     }
 
     /// Create the renderer-global text resource bind group.
@@ -3287,6 +3313,7 @@ impl WgpuRenderer {
             Self::create_rect_pipeline(&self.device, self.surface_format);
         self.rect_pipeline = rect_pipeline;
         self.rect_globals_layout = rect_globals_layout;
+        self.rounded_clip_layout = rect_rounded_clip_layout;
         self.analytic_surface = None;
 
         // SPEC-R-020 Stage 4: Recreate rect bind groups with new layouts
@@ -3306,22 +3333,11 @@ impl WgpuRenderer {
             }],
         });
 
-        // SPEC-R-020 Stage 14: Bind only one uniform-sized window for dynamic offset
-        self.rounded_clip_bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Rounded Clip Bind Group"),
-            layout: &rect_rounded_clip_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: &self.rounded_clip_buffer,
-                    offset: 0,
-                    size: Some(
-                        std::num::NonZeroU64::new(std::mem::size_of::<RoundedClipUniform>() as u64)
-                            .unwrap(),
-                    ),
-                }),
-            }],
-        });
+        self.rounded_clip_bind_group = Self::create_rounded_clip_bind_group(
+            &self.device,
+            &self.rounded_clip_layout,
+            &self.rounded_clip_buffer,
+        );
 
         // SPEC-HAL-085: Rebuild text pipeline with shared globals layout
         self.text_pipeline =
@@ -3344,19 +3360,7 @@ impl WgpuRenderer {
         // SPEC-HAL-263B: Registration identity and sampling policy survive
         // same-device pipeline revalidation. Only layout-derived bind groups
         // are replaced here.
-        for entry in self.image_textures.values_mut() {
-            let sampler = match entry.sampling {
-                ImageSampling::Linear => &self.image_sampler,
-                ImageSampling::Nearest => &self.nearest_sampler,
-            };
-            entry.bind_group = Self::create_image_bind_group(
-                &self.device,
-                &self.image_bind_group_layout,
-                &entry.view,
-                sampler,
-                &self.rounded_clip_buffer,
-            );
-        }
+        self.rebind_image_textures();
         // INV-VMP-008: Device loss invalidates all cached meshes.
         self.mesh_cache.clear();
 
@@ -4380,15 +4384,15 @@ impl WgpuRenderer {
                 break;
             }
 
-            let offset = (idx as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT) as u32;
+            let offset = (idx as u64 * SHADOW_PARAMS_UNIFORM_ALIGNMENT) as u32;
             offsets.insert(*hash, offset);
 
             let uniform_bytes = bytemuck::bytes_of(uniform);
             buffer_data.extend_from_slice(uniform_bytes);
             // Pad to alignment
-            let aligned = ((buffer_data.len() as u64 + ROUNDED_CLIP_UNIFORM_ALIGNMENT - 1)
-                / ROUNDED_CLIP_UNIFORM_ALIGNMENT
-                * ROUNDED_CLIP_UNIFORM_ALIGNMENT) as usize;
+            let aligned = ((buffer_data.len() as u64 + SHADOW_PARAMS_UNIFORM_ALIGNMENT - 1)
+                / SHADOW_PARAMS_UNIFORM_ALIGNMENT
+                * SHADOW_PARAMS_UNIFORM_ALIGNMENT) as usize;
             buffer_data.resize(aligned, 0);
         }
 
@@ -6641,44 +6645,42 @@ impl WgpuRenderer {
     }
 
     // ========================================================================
-    // SPEC-R-020 Stage 14: Rounded Clip Ring Buffer Preparation
+    // SPEC-R-020 Stage 14: Rounded Clip Uniform Preparation
     // ========================================================================
 
-    /// Prepare rounded clips for a frame: collect unique clips, upload to ring buffer.
-    ///
-    /// Returns a HashMap mapping clip_hash to the byte offset in the buffer.
-    /// This offset is used with `set_bind_group(..., &[offset])` for dynamic binding.
-    ///
-    /// # Arguments
-    ///
-    /// * `frame` - Frame batches containing clips
-    /// * `logical_width` - Target logical width for fullscreen/no-clip rects
-    /// * `logical_height` - Target logical height for fullscreen/no-clip rects
+    /// Append the active target's clips and resolve its dynamic offsets in the shared slab.
     fn prepare_rounded_clips(
-        &mut self,
+        &self,
         frame: &FrameBatches,
-        logical_width: f32,
-        logical_height: f32,
-    ) -> (std::collections::HashMap<u64, u32>, Vec<u8>) {
+        (logical_width, logical_height): (f32, f32),
+        clip_data: &mut Vec<u8>,
+    ) -> Result<std::collections::HashMap<u64, u32>, crate::renderer::RendererSurfaceError> {
+        use crate::renderer::RendererSurfaceError::OutOfMemory;
         use std::collections::HashMap;
 
-        let mut clip_offsets: HashMap<u64, u32> = HashMap::new();
-        let mut clip_data: Vec<u8> = Vec::new();
-        let mut current_index: usize = 0;
+        let stride = self.rounded_clip_stride as usize;
+        let limit = self.rounded_clip_capacity_limit();
+        let mut clip_offsets = HashMap::new();
+        let mut append = |clip_offsets: &mut HashMap<u64, u32>, hash, uniform: RoundedClipUniform| {
+            let start = clip_data.len();
+            let end = start.checked_add(stride).filter(|&end| (end as u64) <= limit)
+                .ok_or(OutOfMemory)?;
+            let offset = u32::try_from(start).map_err(|_| OutOfMemory)?;
+            clip_data.try_reserve(stride).map_err(|_| OutOfMemory)?;
+            clip_offsets.try_reserve(1).map_err(|_| OutOfMemory)?;
+            clip_data.resize(end, 0);
+            let bytes = bytemuck::bytes_of(&uniform);
+            clip_data[start..start + bytes.len()].copy_from_slice(bytes);
+            clip_offsets.insert(hash, offset);
+            Ok::<_, crate::renderer::RendererSurfaceError>(())
+        };
 
-        // Always include a "no clip" entry at index 0 for batches without clips
-        // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
-        let no_clip_uniform = RoundedClipUniform::new(
+        // Clip hash zero uses this target's fullscreen projection.
+        append(&mut clip_offsets, 0, RoundedClipUniform::new(
             [0.0, 0.0, logical_width, logical_height],
             [0.0, 0.0, 0.0, 0.0],
             self.rounded_clip_aa_radius,
-        );
-        clip_offsets.insert(0, 0); // hash 0 = no clip = offset 0
-        let uniform_bytes = bytemuck::bytes_of(&no_clip_uniform);
-        clip_data.extend_from_slice(uniform_bytes);
-        // Pad to alignment
-        clip_data.resize(ROUNDED_CLIP_UNIFORM_ALIGNMENT as usize, 0);
-        current_index += 1;
+        ))?;
 
         // Collect unique clips from batches (Rect + Image pipelines use rounded clip UBO)
         for batch in &frame.batches {
@@ -6691,64 +6693,34 @@ impl WgpuRenderer {
 
             let hash = batch.clip_state.hash;
             if clip_offsets.contains_key(&hash) {
-                continue; // Already have this clip
-            }
-
-            if current_index >= MAX_ROUNDED_CLIPS_PER_FRAME {
-                // Exceeded capacity - use offset 0 (no clip) for remaining batches
-                // This is a fallback; in practice, 64 unique clips per frame is plenty
                 continue;
             }
+            let rect = batch.clip_state.rect;
+            let radii = batch.clip_state.rounded
+                .map_or([0.0; 4], |r| [r.tl, r.tr, r.bl, r.br]);
+            append(&mut clip_offsets, hash, RoundedClipUniform::new(
+                [rect.x, rect.y, rect.width, rect.height], radii, self.rounded_clip_aa_radius,
+            ))?;
+        }
+        Ok(clip_offsets)
+    }
 
-            // INV-SCISSOR-001: Use per-target dimensions, not renderer globals
-            let (rect_logical, radii_logical) = if batch.clip_state.is_none() {
-                (
-                    [0.0, 0.0, logical_width, logical_height],
-                    [0.0, 0.0, 0.0, 0.0],
-                )
-            } else if let Some(rounded) = &batch.clip_state.rounded {
-                (
-                    [
-                        batch.clip_state.rect.x,
-                        batch.clip_state.rect.y,
-                        batch.clip_state.rect.width,
-                        batch.clip_state.rect.height,
-                    ],
-                    [rounded.tl, rounded.tr, rounded.bl, rounded.br],
-                )
-            } else {
-                (
-                    [
-                        batch.clip_state.rect.x,
-                        batch.clip_state.rect.y,
-                        batch.clip_state.rect.width,
-                        batch.clip_state.rect.height,
-                    ],
-                    [0.0, 0.0, 0.0, 0.0],
-                )
-            };
+    fn rounded_clip_capacity_limit(&self) -> u64 {
+        self.device.limits().max_buffer_size.min(u64::from(u32::MAX) + 1)
+    }
 
-            let uniform =
-                RoundedClipUniform::new(rect_logical, radii_logical, self.rounded_clip_aa_radius);
-            let offset = (current_index as u64 * ROUNDED_CLIP_UNIFORM_ALIGNMENT) as u32;
-            clip_offsets.insert(hash, offset);
-
-            let uniform_bytes = bytemuck::bytes_of(&uniform);
-            clip_data.extend_from_slice(uniform_bytes);
-            // Pad to alignment
-            clip_data.resize(
-                (current_index + 1) * ROUNDED_CLIP_UNIFORM_ALIGNMENT as usize,
-                0,
+    fn stage_rounded_clips(&mut self, data: &[u8]) {
+        let required = data.len() as u64;
+        let capacity = self.rounded_clip_buffer.size();
+        if required > capacity {
+            let size = required.max((capacity * 2).min(self.rounded_clip_capacity_limit()));
+            self.rounded_clip_buffer = Self::create_rounded_clip_buffer(&self.device, size);
+            self.rounded_clip_bind_group = Self::create_rounded_clip_bind_group(
+                &self.device, &self.rounded_clip_layout, &self.rounded_clip_buffer,
             );
-            current_index += 1;
+            self.rebind_image_textures();
         }
-
-        // Upload all clips at once
-        if !clip_data.is_empty() {
-            self.stage_buffer_upload(self.rounded_clip_buffer.clone(), 0, &clip_data);
-        }
-
-        (clip_offsets, clip_data)
+        self.stage_buffer_upload(self.rounded_clip_buffer.clone(), 0, data);
     }
 
     // ========================================================================
@@ -7792,14 +7764,6 @@ impl WgpuRenderer {
                     .filter(|path| path.is_drawable())
                     .count();
 
-                // Prepare rounded clips for this surface
-                let (rounded_clip_offsets, clip_bytes) =
-                    self.prepare_rounded_clips(&frame_batches, logical_w, logical_h);
-                // Each upload starts at zero in the existing shared buffer.
-                // Preserve the exact final bytes, including a prior longer tail.
-                prepared_clip_bytes.resize(prepared_clip_bytes.len().max(clip_bytes.len()), 0);
-                prepared_clip_bytes[..clip_bytes.len()].copy_from_slice(&clip_bytes);
-
                 // Convert clear color
                 let clear_color = wgpu::Color {
                     r: scene.clear_color.r as f64,
@@ -7951,7 +7915,7 @@ impl WgpuRenderer {
                         draw_ranges: Default::default(),
                         draw_commands: text_draw_commands,
                         clear_color,
-                        rounded_clip_offsets,
+                        rounded_clip_offsets: HashMap::new(),
                         shadow_params_offsets,
                         gradient_params_offsets: surface_gradient_params_offsets,
                         analytic_surface_params_offsets,
@@ -8086,6 +8050,11 @@ impl WgpuRenderer {
                 return Err(crate::renderer::frosted_glass::error(target.surface_id,None,
                     crate::renderer::FrostedGlassCompileRefusal::IncompletePrefix));
             }
+            surface_compiled.rounded_clip_offsets = self.prepare_rounded_clips(
+                &surface_compiled.frame_batches,
+                target.logical_size,
+                &mut prepared_clip_bytes,
+            )?;
             surface_compiled.frame_batches.overlay_start_batch_idx = surface_compiled
                 .frame_batches
                 .batches
@@ -8102,6 +8071,7 @@ impl WgpuRenderer {
                 build_surface_draw_commands(&surface_compiled.frame_batches, text_commands);
             surface_compiled.draw_ranges = crate::renderer::compiled_draw_plan::SurfaceDrawRanges::compile(&surface_compiled.draw_commands);
         }
+        self.stage_rounded_clips(&prepared_clip_bytes);
 
         // Close every optical topology and the combined plan budget before
         // reserving any shared HAL385/395 physical backing.
