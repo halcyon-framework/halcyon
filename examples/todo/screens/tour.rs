@@ -311,6 +311,141 @@ mod tests {
         assert!(!tree.node(hint).unwrap().dirty_paint);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn tour_placement_tracks_resize_scroll_and_target_lifetime() {
+        use halcyon::core::animation::Timeline;
+        use halcyon::core::app::{EngineTicker, layout_tree};
+        use halcyon::core::event::KeyboardAuthorityMode;
+        use halcyon::core::icon::IconRegistry;
+        use halcyon::core::layout_transition::InterpolatedVisualRects;
+        use halcyon::core::rect_authority::{
+            LayoutAuthorityGuard, PaintAuthorityGuard, UpdateAuthorityGuard,
+        };
+        use halcyon::core::scene::{SceneBuilder, SceneNode};
+        use halcyon::core::text_engine::TextEngine;
+        use halcyon::core::theme::Theme;
+        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+        use halcyon::prelude::{Button, Flex};
+        use halcyon::widgets::{container::Container, scroll_area::ScrollArea};
+        use std::time::{Duration, Instant};
+
+        fn position(tree: &WidgetTree, hint: NodeId, theme: &Theme, text: &mut dyn TextEngine) -> Option<Point> {
+            let mut scene = SceneBuilder::with_scale_factor(2.0);
+            let icons = IconRegistry::new(&[]);
+            let timeline = Timeline::new();
+            let interpolated = InterpolatedVisualRects::new();
+            let mut regions = Vec::new();
+            let mut triggers = Vec::new();
+            {
+                let _paint = PaintAuthorityGuard::enter();
+                let mut cx = PaintContext::new(tree, &mut scene, theme, text, &icons, 0,
+                    &timeline, &interpolated, &mut regions, &mut triggers, 2.0, None,
+                    KeyboardAuthorityMode::Navigation);
+                tree.node(hint).unwrap().widget().paint_overlay(&mut cx,
+                    tree.get_absolute_paint_rect(hint).unwrap(), tree.widget_id_for_node(hint).unwrap());
+            }
+            assert!(regions.is_empty());
+            assert!(triggers.is_empty());
+            let viewport = tree.get_absolute_paint_rect(tree.root().unwrap()).unwrap();
+            scene.build().root.into_iter().find_map(|node| match node {
+                SceneNode::Text(text) if text.text == STEPS[0].0 => {
+                    for background in &text.backgrounds {
+                        let x = text.position.x + background.x_offset;
+                        let y = text.position.y + background.y_offset;
+                        assert!(x >= viewport.x && y >= viewport.y);
+                        assert!(x + background.width <= viewport.right());
+                        assert!(y + background.height <= viewport.bottom());
+                    }
+                    Some(text.position)
+                }
+                _ => None,
+            })
+        }
+
+        let theme = super::super::super::app::todo_theme(false);
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let scroll = tree.add_child(root,
+            Box::new(ScrollArea::new_unwired().with_viewport_size(560.0, 180.0).with_scrollbars(false)), None, 0);
+        let content = tree.add_child(scroll, Box::new(Flex::column().with_spacing(12.0)), None, 0);
+        tree.node_mut(scroll).unwrap().widget_mut().as_any_mut()
+            .downcast_mut::<ScrollArea>().unwrap().wire_content(content);
+        let first = tree.add_child(content, Box::new(Button::with_text("First target")), None, 0);
+        tree.add_child(content, Box::new(Container::empty().with_height(48.0)), None, 0);
+        let second = tree.add_child(content, Box::new(Button::with_text("Second target")), None, 0);
+        tree.add_child(content, Box::new(Container::empty().with_height(300.0)), None, 0);
+        let hint = tree.add_child(root, Box::new(TourHint::new(root)), None, 0);
+        let start = Instant::now();
+        let mut ticker = EngineTicker::new(start);
+        let mut frame = 0;
+        let mut layout = |tree: &mut WidgetTree, size, text: &mut dyn TextEngine| {
+            ticker.begin_frame_at(start + Duration::from_millis(frame * 16));
+            frame += 1;
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(tree, root, Constraints::tight(size), &theme, text, None);
+        };
+        layout(&mut tree, Size::new(720.0, 300.0), &mut text);
+        let mut tour = TodoTour::new();
+        tour.start();
+        tour.place(&mut tree, hint, root, [first; 6]);
+        let initial = position(&tree, hint, &theme, &mut text).unwrap();
+        tree.node_mut(hint).unwrap().dirty_paint = false;
+        tour.place(&mut tree, hint, root, [second; 6]);
+        assert!(tree.node(hint).unwrap().dirty_paint);
+        let changed = position(&tree, hint, &theme, &mut text).unwrap();
+        assert!(changed.y > initial.y);
+        tree.node_mut(hint).unwrap().dirty_paint = false;
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            tree.node_mut(scroll).unwrap().widget_mut().as_any_mut()
+                .downcast_mut::<ScrollArea>().unwrap().scroll_to(0.0, 40.0);
+        }
+        tour.place(&mut tree, hint, root, [second; 6]);
+        assert!(tree.node(hint).unwrap().dirty_paint);
+        let scrolled = position(&tree, hint, &theme, &mut text).unwrap();
+        assert!((changed.y - scrolled.y - 40.0).abs() < 0.01);
+        layout(&mut tree, Size::new(480.0, 220.0), &mut text);
+        tour.place(&mut tree, hint, root, [second; 6]);
+        let resized = position(&tree, hint, &theme, &mut text).unwrap();
+        let viewport = tree.get_absolute_paint_rect(root).unwrap();
+        assert!(viewport.contains(resized));
+        tour.obscured = true;
+        tour.place(&mut tree, hint, root, [second; 6]);
+        assert!(position(&tree, hint, &theme, &mut text).is_none());
+        tour.obscured = false;
+        tour.place(&mut tree, hint, root, [second; 6]);
+        assert_eq!(position(&tree, hint, &theme, &mut text), Some(resized));
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            tree.node_mut(scroll).unwrap().widget_mut().as_any_mut()
+                .downcast_mut::<ScrollArea>().unwrap().scroll_to(0.0, 500.0);
+        }
+        tour.place(&mut tree, hint, root, [second; 6]);
+        assert!(position(&tree, hint, &theme, &mut text).is_none());
+        let previous_owner = tree.widget_id_for_node(second).unwrap();
+        tree.remove_node(second);
+        tour.place(&mut tree, hint, root, [second; 6]);
+        assert!(position(&tree, hint, &theme, &mut text).is_none());
+        let remounted = tree.add_child(content, Box::new(Button::with_text("Remounted target")), None, 0);
+        assert_ne!(tree.widget_id_for_node(remounted).unwrap(), previous_owner);
+        layout(&mut tree, Size::new(480.0, 220.0), &mut text);
+        {
+            let _update = UpdateAuthorityGuard::enter();
+            let area = tree.node_mut(scroll).unwrap().widget_mut().as_any_mut()
+                .downcast_mut::<ScrollArea>().unwrap();
+            area.scroll_to(0.0, area.content_extent_height());
+        }
+        tour.place(&mut tree, hint, root, [remounted; 6]);
+        let restored = position(&tree, hint, &theme, &mut text).unwrap();
+        assert!(viewport.contains(restored));
+        tree.node_mut(hint).unwrap().dirty_paint = false;
+        tour.place(&mut tree, hint, root, [remounted; 6]);
+        assert!(!tree.node(hint).unwrap().dirty_paint);
+        println!("Tour positions initial {initial:?}, changed {changed:?}, scrolled {scrolled:?}, resized {resized:?}, remounted {restored:?}; obscured, clipped and removed targets emit no hint.");
+    }
+
     #[test]
     fn guided_tour_accepts_only_current_action_or_manual_progress_and_restarts() {
         let mut tour = TodoTour::new();
