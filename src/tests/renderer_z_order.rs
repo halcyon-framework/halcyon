@@ -5,6 +5,8 @@ mod compound_fill;
 mod modal_composition;
 mod compact_readout;
 mod cell_seams;
+#[cfg(target_os = "macos")]
+mod input_perimeters;
 
 
 use std::collections::HashMap;

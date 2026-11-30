@@ -36,7 +36,7 @@ use crate::core::event::{
 };
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{LAYER_CONTENT, ZIndex};
+use crate::core::paint::{LAYER_CONTENT, RoundedCorners, ZIndex};
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
@@ -747,14 +747,33 @@ impl Widget for SpinBox {
         };
         let field_style = theme.input_chrome(field_state);
         let field_chrome = field_style.chrome;
-        let button_chrome = theme.control_chrome(
-            ControlChromeCategory::RaisedClickable,
-            if disabled {
-                ControlChromeState::Disabled
-            } else {
-                ControlChromeState::Idle
-            },
-            ControlValidationState::Neutral,
+        let button_state = if disabled {
+            ControlChromeState::Disabled
+        } else {
+            ControlChromeState::Idle
+        };
+        let button_bg = theme
+            .control_chrome(
+                ControlChromeCategory::RaisedClickable,
+                button_state,
+                ControlValidationState::Neutral,
+            )
+            .fill
+            .unwrap_or(theme.colors.controls.background);
+        let pressed_bg = self.pressed_region.map(|_| {
+            theme
+                .control_chrome(
+                    ControlChromeCategory::RaisedClickable,
+                    ControlChromeState::Pressed,
+                    ControlValidationState::Neutral,
+                )
+                .fill
+                .unwrap_or(theme.colors.controls.background_pressed)
+        });
+        let field_radius = theme.chrome_radius(
+            ControlChromeCategory::RecessedEditable,
+            theme.geometry.text_field.radius,
+            false,
         );
 
         // Zone geometry (already have button_width, value_width from geom)
@@ -764,14 +783,6 @@ impl Widget for SpinBox {
         let dec_w = val_x - dec_x;
         let inc_w = br - inc_x;
 
-        // Keep button frames outside the canonical numeric input surface.
-        let border_color = theme
-            .control_chrome(
-                ControlChromeCategory::RecessedEditable,
-                field_state,
-                ControlValidationState::Neutral,
-            )
-            .border_color;
         let cell_integrated = cx.cell_editor_presentation()
             == crate::core::appearance::CellEditorPresentation::CellIntegrated;
         if cell_integrated {
@@ -782,50 +793,59 @@ impl Widget for SpinBox {
                 2,
                 None,
             );
-        }
-        if !cell_integrated {
-            // The value TextField paints the two internal seams. Button chrome
-            // owns only the exterior frame; closed button borders would paint
-            // a second vertical edge beside each field edge.
-            for (x, width) in [(dec_x, dec_w), (inc_x, inc_w)] {
-                cx.scene
-                    .push_rect(RectF::new(x, by, width, one_px), border_color, 3, None);
-                cx.scene.push_rect(
-                    RectF::new(x, bb - one_px, width, one_px),
-                    border_color,
-                    3,
+            cx.scene.push_rect(
+                RectF::new(bx + one_px, by + one_px, dec_w - one_px, bh - 2.0 * one_px),
+                button_bg,
+                LAYER_CONTENT,
+                None,
+            );
+            cx.scene.push_rect(
+                RectF::new(inc_x, by + one_px, inc_w - one_px, bh - 2.0 * one_px),
+                button_bg,
+                LAYER_CONTENT,
+                None,
+            );
+        } else {
+            let border = theme.input_chrome(button_state).chrome.border_color;
+            for (x, width, leading, pressed) in [
+                (dec_x, dec_w, true, matches!(self.pressed_region, Some(HitRegion::Decrement))),
+                (inc_x, inc_w, false, matches!(self.pressed_region, Some(HitRegion::Increment))),
+            ] {
+                if width <= 0.0 || bh <= 0.0 {
+                    continue;
+                }
+                let radius = field_radius.clamp(0.0, width.min(bh) * 0.5);
+                let corners = |r| {
+                    if leading {
+                        RoundedCorners::new(r, 0.0, r, 0.0)
+                    } else {
+                        RoundedCorners::new(0.0, r, 0.0, r)
+                    }
+                };
+                cx.scene.push_rounded_rect(
+                    RectF::new(x, by, width, bh),
+                    border,
+                    corners(radius),
+                    LAYER_CONTENT,
+                    None,
+                );
+                // The fill reaches the numeric field edge, which owns the internal seam.
+                let face = RectF::new(
+                    if leading { x + one_px } else { x },
+                    by + one_px,
+                    (width - one_px).max(0.0),
+                    (bh - 2.0 * one_px).max(0.0),
+                );
+                let fill = if pressed { pressed_bg.unwrap_or(button_bg) } else { button_bg };
+                cx.scene.push_rounded_rect(
+                    face,
+                    fill,
+                    corners((radius - one_px).max(0.0)),
+                    LAYER_CONTENT + 1,
                     None,
                 );
             }
-            for x in [bx, br - one_px] {
-                cx.scene.push_rect(
-                    RectF::new(x, by + one_px, one_px, bh - 2.0 * one_px),
-                    border_color,
-                    3,
-                    None,
-                );
-            }
         }
-
-        // --- Zone backgrounds ---
-        let dec_bg = button_chrome
-            .fill
-            .unwrap_or(theme.colors.controls.background);
-        let inc_bg = button_chrome
-            .fill
-            .unwrap_or(theme.colors.controls.background);
-        cx.scene.push_rect(
-            RectF::new(bx + one_px, by + one_px, dec_w - one_px, bh - 2.0 * one_px),
-            dec_bg,
-            2,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(inc_x, by + one_px, inc_w - one_px, bh - 2.0 * one_px),
-            inc_bg,
-            2,
-            None,
-        );
 
         crate::widgets::text_field::paint_input_surface(
             cx,
@@ -841,16 +861,10 @@ impl Widget for SpinBox {
         // (see cx.paint_focus_ring(field_rect, ...) below), not on the full
         // widget — the +/- buttons are not part of the focus target.
 
-        // Pressed button highlight
-        if let Some(region) = self.pressed_region {
-            let pressed_bg = theme
-                .control_chrome(
-                    ControlChromeCategory::RaisedClickable,
-                    ControlChromeState::Pressed,
-                    ControlValidationState::Neutral,
-                )
-                .fill
-                .unwrap_or(theme.colors.controls.background_pressed);
+        // The integrated path keeps its flat pressed feedback.
+        if cell_integrated
+            && let (Some(region), Some(pressed_bg)) = (self.pressed_region, pressed_bg)
+        {
             match region {
                 HitRegion::Decrement => {
                     let r = RectF::new(dec_x, by, dec_w, bh);
@@ -929,11 +943,6 @@ impl Widget for SpinBox {
         let value_region_x = rect.x + button_width;
         // Focus ring on the value field area only, not full widget
         let field_rect = RectF::new(value_region_x, rect.y, value_width, rect.height);
-        let field_radius = theme.chrome_radius(
-            ControlChromeCategory::RecessedEditable,
-            theme.geometry.text_field.radius,
-            false,
-        );
 
         if !self.editing {
             let run = cx.text_engine.shape(&self.value_text, font_size);

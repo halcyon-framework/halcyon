@@ -900,3 +900,61 @@ Extract only the shared private checked SDF request/publication state from the c
 Use the closed WidgetTree capture_button_sdf_request adapter to admit this actual concrete type alongside Button, with its real current owner and mount lifetime; existing per-owner map, K/C/G eligibility, request revision, frame custody, clipping and resource retirement remain the sole mechanisms. The existing PaintContext admitted material lookup and push_admitted_image are visual-only; current owner/revision/rect must match, and pending/unavailable uses the existing V3 ordinary-presentation policy truthfully, not a fake Ready. Preserve independent label/caret/focus/capture, current geometry and actual owner input. Ordinary Button behavior and existing qualification are unchanged. HAL-266A/HAL-295A/HAL-354 scoped companion clauses admit only this extension.
 
 Prove actual current admitted V3 image and the distinctive trigger in both themes, native and Safari WebGPU; correct current mount/revision/placement, theme and availability transitions, bounded lifetime and no idle churn. Verify actual menu pointer and keyboard opening, navigation, Escape, selection, disabled/refused actions and modal precedence under HAL-328 §22. No repeated whole Button material matrices; focused unchanged Button witnesses and actual changed owner tests suffice. Do not report ordinary fallback as SDF.
+
+## Default input perimeter consistency — 2026-11-30
+
+**Status: Binding scoped appearance correction under the maintainer's direction.**
+The ordinary closed TextField and ComboBox default input surfaces are the
+reference for the neutral recessed-input perimeter. JC's marked TODO inspector
+shows heavier DateTimePicker, TextArea and TagInput borders and inconsistent
+TagInput and SpinBox exterior corners. At the uploaded 2x capture's straight
+left edges, Name has one full outer-edge pixel (150/152/155) followed by the
+inner-edge pixel (231/232/233); TagInput and TextArea have two full outer-edge
+pixels before that inner edge. The standalone closed date trigger has two
+outer-edge pixels and no equivalent inner band.
+
+For the ordinary default closed DateTimePicker, TextArea and TagInput surfaces,
+reuse the existing input-chrome resolution and the same snapped physical
+perimeter construction as TextField/ComboBox. Snap the exterior bounds once
+to the target physical grid. In non-emphasized states, the outer frame is
+one physical pixel, followed by the existing one-physical-pixel inner-edge
+band, then the resolved surface. Preserve the ordinary radius resolved by
+the existing recessed-input radius helper (2 logical units for stock
+theme geometry); bound it by the actual snapped extent. TagInput's closed
+outer shell must use the same existing radius resolution as its joined
+popup. Do not change its chip radii, content geometry or popup policies.
+Paint the exterior once; do not add a duplicate ordinary foreground stroke.
+
+Use the existing effective Focus/Capture and validation emphasis widths,
+colors, inner validation cues and public theme overrides, snapped using the
+same physical-width convention already used by the existing input-surface
+painter. Preserve the distinct Disabled appearance. No new global width
+or radius defaults, state precedence changes, hidden style overrides, new
+appearance API or activation of the retired HAL332 charter are admitted.
+Previously accepted logical theme-width resolution remains intact; this
+corrects the physical lowering and the default exterior shape, not the
+theme values. Keep the accepted open/joined popup topology, input seams,
+focus ownership, scrollbars, clipping and content layers.
+
+For ordinary standalone SpinBox, make the exterior of the decrement/value/
+increment assembly read as one restrained rectangular input with the same
+resolved outer corner radius and neutral perimeter color as the stock
+numeric value input. Round only the four outer corners of the two end
+affordances, using their existing bounded allocations and theme fills.
+The numeric value field retains its actual shared TextField surface and
+focus/Capture cue. Each internal seam is emitted once by its existing owner.
+Preserve button hover/press/disabled feedback, +/- symbols, hit regions,
+child editing geometry and numeric behavior. Do not add a second closed
+frame around the numeric field or expand its focus cue across the buttons.
+
+Apply the correction at the actual existing widget paint owners. Reuse the
+existing canonical snapped input-surface calculation where appropriate;
+do not create a new style subsystem. Keep custom selected appearances,
+integrated cell ownership, accepted ListView row/header/shared-edge behavior,
+ordinary popup geometry, text metrics, baseline placement, edit availability,
+drafts and layout unchanged. Qualify actual composed neutral borders and
+corners at 1x, 2x and a representative fractional scale, in both themes,
+with focused preservation of real Focus/Capture, validation, disabled and
+open popup states. Use the current TextField/ComboBox as the pixel reference
+rather than comparing nominal theme width values. Reuse existing focused
+tests; do not replay unrelated qualification campaigns.

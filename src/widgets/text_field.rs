@@ -4347,6 +4347,25 @@ pub(crate) fn paint_input_surface(
     style: &crate::core::theme::InputChrome,
     emphasized: bool,
 ) {
+    paint_input_surface_impl(cx, rect, style, emphasized, false);
+}
+
+pub(crate) fn paint_bounded_input_surface(
+    cx: &mut PaintContext,
+    rect: RectF,
+    style: &crate::core::theme::InputChrome,
+    emphasized: bool,
+) {
+    paint_input_surface_impl(cx, rect, style, emphasized, true);
+}
+
+fn paint_input_surface_impl(
+    cx: &mut PaintContext,
+    rect: RectF,
+    style: &crate::core::theme::InputChrome,
+    emphasized: bool,
+    bound_radius: bool,
+) {
     let chrome = style.chrome;
     let scale = cx.scale_factor;
     let one_px = cx.one_px();
@@ -4375,6 +4394,11 @@ pub(crate) fn paint_input_surface(
         cx.theme.geometry.text_field.radius,
         false,
     );
+    let radius = if bound_radius {
+        radius.clamp(0.0, bw.min(bh).max(0.0) * 0.5)
+    } else {
+        radius
+    };
     cx.scene.push_rounded_rect(
         RectF::new(bx, by, bw, bh),
         chrome.border_color,

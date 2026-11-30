@@ -1273,7 +1273,7 @@ impl Widget for TagInput {
         } else {
             style.chrome.fill.unwrap_or(t.colors.surfaces.content)
         };
-        let radius = ms
+        let body_radius = ms
             .radius
             .min(rect.width.max(0.0) * 0.5)
             .min(rect.height.max(0.0) * 0.5);
@@ -1294,7 +1294,7 @@ impl Widget for TagInput {
         let joined = self
             .popup_geometry(rect)
             .map(|geometry| geometry.snapped(cx.scale_factor));
-        if let Some(geometry) = joined {
+        let (affordance_body, affordance_radius, foreground_cue) = if let Some(geometry) = joined {
             let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
             let edge = if cx.has_capture() || cx.has_focus_cue() {
                 (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
@@ -1346,39 +1346,73 @@ impl Widget for TagInput {
                 );
             }
             cx.scene.end_clip();
+            (body, (body_radius - inset).max(0.0), None)
         } else {
+            use crate::core::math::snap_to_physical;
+
+            let scale = cx.scale_factor;
+            let left = snap_to_physical(rect.x, scale);
+            let top = snap_to_physical(rect.y, scale);
+            let bounds = RectF::new(
+                left,
+                top,
+                (snap_to_physical(rect.right(), scale) - left).max(0.0),
+                (snap_to_physical(rect.bottom(), scale) - top).max(0.0),
+            );
+            let max_inset = bounds.width.min(bounds.height) * 0.5;
+            let radius = t
+                .chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false)
+                .clamp(0.0, max_inset);
+            let emphasized = self.validation_error
+                || matches!(state, ControlChromeState::Focused | ControlChromeState::Captured);
+            let one_px = cx.one_px();
+            let edge = if emphasized {
+                (style.chrome.border_width * scale).round().max(1.0) / scale
+            } else {
+                one_px
+            }
+            .min(max_inset);
+            let inset = (edge + one_px).min(max_inset);
+            let inset_rect = |amount: f32| {
+                RectF::new(
+                    bounds.x + amount,
+                    bounds.y + amount,
+                    bounds.width - amount * 2.0,
+                    bounds.height - amount * 2.0,
+                )
+            };
+            let corners = RoundedCorners::uniform(radius);
+            let face = inset_rect(inset);
+            let face_radius = (radius - inset).max(0.0);
             cx.scene.push_rounded_rect(
-                rect,
+                bounds,
                 style.chrome.border_color,
-                RoundedCorners::uniform(radius),
+                corners,
                 LAYER_CONTENT - 2,
                 None,
             );
             cx.scene.push_rounded_rect(
-                RectF::new(
-                    rect.x + edge,
-                    rect.y + edge,
-                    (rect.width - edge * 2.0).max(0.0),
-                    (rect.height - edge * 2.0).max(0.0),
-                ),
+                inset_rect(edge),
                 style.inner_edge,
                 RoundedCorners::uniform((radius - edge).max(0.0)),
                 LAYER_CONTENT - 1,
                 None,
             );
             cx.scene.push_rounded_rect(
-                body,
+                face,
                 bg_color,
-                RoundedCorners::uniform((radius - inset).max(0.0)),
+                RoundedCorners::uniform(face_radius),
                 LAYER_CONTENT,
                 None,
             );
-        }
+            (face, face_radius, emphasized.then_some((bounds, corners, edge)))
+        };
         if aw > 0.0 {
+            let body = affordance_body;
             let left = (rect.right() - aw).max(body.x);
             let affordance = RectF::new(left, body.y, (body.right() - left).max(0.0), body.height);
             if affordance.width > 0.0 && affordance.height > 0.0 {
-                let inner_radius = (radius - inset).max(0.0);
+                let inner_radius = affordance_radius;
                 cx.scene.begin_clip(affordance, None);
                 cx.scene.push_rounded_rect(
                     RectF::new(
@@ -1704,14 +1738,15 @@ impl Widget for TagInput {
 
         cx.scene.end_clip();
         self.chip_rects.set(chip_rects_out);
-        // The joined shell already owns the open input/popup perimeter.
-        // Only the closed field needs this foreground border above its content.
-        if joined.is_none() && edge > 0.0 {
+        // The joined shell owns its perimeter. Only closed emphasis needs a cue above the content.
+        if let Some((bounds, corners, edge)) = foreground_cue
+            && edge > 0.0
+        {
             cx.scene.push_border_rounded_rect(
-                rect,
+                bounds,
                 style.chrome.border_color,
                 edge,
-                RoundedCorners::uniform(radius),
+                corners,
                 text_layer + 1,
                 None,
             );

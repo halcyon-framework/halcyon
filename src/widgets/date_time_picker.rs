@@ -1569,20 +1569,11 @@ impl Widget for DateTimePicker {
                 }
             }
         } else {
-            cx.scene.push_rounded_rect(
+            crate::widgets::text_field::paint_bounded_input_surface(
+                cx,
                 rect,
-                style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
-                RoundedCorners::uniform(radius),
-                LAYER_CONTENT,
-                cx.scene_key,
-            );
-            cx.scene.push_border_rounded_rect(
-                rect,
-                style.chrome.border_color,
-                style.chrome.border_width,
-                RoundedCorners::uniform(radius),
-                LAYER_CONTENT + 1,
-                None,
+                &style,
+                matches!(state, ControlChromeState::Focused | ControlChromeState::Captured),
             );
         }
         let affordance_width = theme.geometry.combo_box.affordance_width;

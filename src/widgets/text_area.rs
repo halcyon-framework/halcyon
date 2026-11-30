@@ -89,7 +89,7 @@ use crate::core::text_edit_delegate as delegate;
 use crate::core::text_edit_policy::{
     PolicyDecision, TextEditPolicy, TextEditingPolicy, decide_text_edit_policy,
 };
-use crate::core::theme::{ControlChromeCategory, ControlChromeState};
+use crate::core::theme::ControlChromeState;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
@@ -2129,7 +2129,6 @@ impl Widget for TextArea {
         let mut emit_text_count: u32 = 0;
 
         let t = cx.theme;
-        let geom = t.geometry.text_field; // Reuse text_field geometry for now
 
         let chrome_state = if !self.config.is_enabled {
             ControlChromeState::Disabled
@@ -2141,53 +2140,18 @@ impl Widget for TextArea {
             ControlChromeState::Idle
         };
         let style = t.text_area_chrome(chrome_state);
-        let radius = t
-            .chrome_radius(ControlChromeCategory::RecessedEditable, geom.radius, false)
-            .max(0.0)
-            .min(rect.width.max(0.0) * 0.5)
-            .min(rect.height.max(0.0) * 0.5);
-        let border_w = style
-            .chrome
-            .border_width
-            .max(0.0)
-            .min(rect.width.max(0.0) * 0.5)
-            .min(rect.height.max(0.0) * 0.5);
-        let inset = (border_w + cx.one_px())
-            .min(rect.width.max(0.0) * 0.5)
-            .min(rect.height.max(0.0) * 0.5);
-        // Keep every chrome band above section-container fills.
-        cx.scene.push_rounded_rect(
-            rect,
-            style.chrome.border_color,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT,
-            None,
+        let emphasized = matches!(
+            chrome_state,
+            ControlChromeState::Focused | ControlChromeState::Captured
         );
-        cx.scene.push_rounded_rect(
-            RectF::new(
-                rect.x + border_w,
-                rect.y + border_w,
-                (rect.width - border_w * 2.0).max(0.0),
-                (rect.height - border_w * 2.0).max(0.0),
-            ),
-            style.inner_edge,
-            RoundedCorners::uniform((radius - border_w).max(0.0)),
-            LAYER_CONTENT + 1,
-            None,
-        );
-        cx.scene.push_rounded_rect(
-            RectF::new(
-                rect.x + inset,
-                rect.y + inset,
-                (rect.width - inset * 2.0).max(0.0),
-                (rect.height - inset * 2.0).max(0.0),
-            ),
-            style.chrome.fill.unwrap_or(t.colors.surfaces.content),
-            RoundedCorners::uniform((radius - inset).max(0.0)),
-            LAYER_CONTENT + 2,
-            cx.scene_key,
-        );
-        emit_rect_count += 3;
+        crate::widgets::text_field::paint_bounded_input_surface(cx, rect, &style, emphasized);
+        emit_rect_count += if cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated
+        {
+            1
+        } else {
+            3 + u32::from(emphasized)
+        };
 
         let font_size = t.typography.input_font_size;
         // SPEC-HAL-141 FIX: Compute text viewport from paint rect (absolute coords),
