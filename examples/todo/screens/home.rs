@@ -5,6 +5,7 @@ use super::super::views::projects::{mount_projects, scope_for_node};
 use super::super::views::tasks::{TaskSource, mount_task_list, sort_field, sort_key};
 use super::super::views::{mounted_mut, set_label};
 use super::overlays::{MenuCommand, NewTask, PlannerMenu, TaskCommand, TaskContextMenu, TaskTargets, confirm_delete};
+use super::tour::{TodoTour, TourAction, TourControls, TourHint};
 use chrono::Local;
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::appearance::SwitchAppearance;
@@ -181,6 +182,18 @@ enum Intent {
     Apply(TaskId),
     Cancel(TaskId),
     RowContext(TaskId, Point, Vec<TaskId>),
+    TourStart,
+    TourNext,
+    TourEnd,
+}
+
+struct TourMount {
+    viewport: NodeId,
+    hint: NodeId,
+    buttons: NodeId,
+    primary: NodeId,
+    end: Option<NodeId>,
+    controls: TourControls,
 }
 
 struct Mounted {
@@ -188,6 +201,8 @@ struct Mounted {
     search: NodeId,
     counts: [NodeId; 4],
     sort: NodeId,
+    new_task: NodeId,
+    tour: TourMount,
     projects: NodeId,
     project_focus: Option<u64>,
     task_region: NodeId,
@@ -274,14 +289,17 @@ impl Mounted {
         model: &Rc<RefCell<Planner>>,
         status: &str,
         intents: &Rc<RefCell<Vec<Intent>>>,
-    ) {
+    ) -> bool {
+        let mut project_changed = false;
         let project_key = mounted_mut::<TreeView>(tree, self.projects)
             .selection_state()
             .focus_key;
         if self.project_focus != project_key {
             self.project_focus = project_key;
             if let Some(scope) = project_key.and_then(scope_for_node) {
-                model.borrow_mut().filter(|filters| filters.project = scope);
+                let mut planner = model.borrow_mut();
+                project_changed = planner.filters().project != scope;
+                planner.filter(|filters| filters.project = scope);
             }
         }
 
@@ -363,6 +381,7 @@ impl Mounted {
             selection.push_str(" · No tasks match");
         }
         set_label(tree, self.status, selection);
+        project_changed
     }
 }
 
@@ -380,6 +399,7 @@ pub struct TodoScreen {
     actions_menu: PlannerMenu,
     sort_menu: PlannerMenu,
     task_context: Option<TaskContextMenu>,
+    tour: TodoTour,
     delete: Option<PendingDelete>,
     dark: bool,
     rebuild: bool,
@@ -396,6 +416,7 @@ impl TodoScreen {
             actions_menu: PlannerMenu::new(),
             sort_menu: PlannerMenu::new(),
             task_context: None,
+            tour: TodoTour::new(),
             delete: None,
             dark: false,
             rebuild: true,
@@ -417,6 +438,7 @@ impl TodoScreen {
         if model.filters().query != text {
             model.filter(|filters| filters.query = text.into());
             self.status.clear();
+            self.tour.signal(TourAction::FilterOrSort);
         }
     }
 
@@ -477,6 +499,7 @@ impl TodoScreen {
                     format!("{count} selected tasks")
                 };
                 drop(model);
+                self.tour.obscured = true;
                 let dialog = confirm_delete(cx, label, count > 1);
                 self.delete = Some(PendingDelete { targets, dialog });
             }
@@ -490,6 +513,7 @@ impl TodoScreen {
         let model = self.model.borrow();
         let tasks: Option<Vec<_>> = targets.iter().map(|&id| model.task(id)).collect();
         if let Some(tasks) = tasks {
+            self.tour.obscured = true;
             self.task_context = Some(TaskContextMenu::open(cx, id, point, &tasks));
         }
     }
@@ -553,15 +577,19 @@ impl TodoScreen {
         match intent {
             Intent::Status(status) => {
                 self.status.clear();
-                self.model
-                    .borrow_mut()
-                    .filter(|filters| filters.status = status);
+                let mut model = self.model.borrow_mut();
+                if model.filters().status != status {
+                    model.filter(|filters| filters.status = status);
+                    self.tour.signal(TourAction::FilterOrSort);
+                }
             }
             Intent::Date(date) => {
                 self.status.clear();
-                self.model
-                    .borrow_mut()
-                    .filter(|filters| filters.date = date);
+                let mut model = self.model.borrow_mut();
+                if model.filters().date != date {
+                    model.filter(|filters| filters.date = date);
+                    self.tour.signal(TourAction::FilterOrSort);
+                }
             }
             Intent::Select(id) => {
                 let mut planner = self.model.borrow_mut();
@@ -582,6 +610,7 @@ impl TodoScreen {
                 cx.app.set_theme(theme);
             }
             Intent::NewTask => {
+                self.tour.obscured = true;
                 let intents = Rc::clone(&self.intents);
                 cx.nav_open_modal(Box::new(NewTask::new(
                     Rc::clone(&self.model),
@@ -590,8 +619,10 @@ impl TodoScreen {
                     },
                 )));
             }
-            Intent::Created(true) => self.notify(cx, "Task created."),
-            Intent::Created(false) => self.notify(cx, "Task created. Current filters hide it."),
+            Intent::Created(visible) => {
+                self.notify(cx, if visible { "Task created." } else { "Task created. Current filters hide it." });
+                self.tour.signal(TourAction::Created);
+            }
             Intent::RowCompleted(value) => {
                 self.status = if value {
                     "Task marked completed."
@@ -599,11 +630,16 @@ impl TodoScreen {
                     "Task reopened."
                 }
                 .into();
+                self.tour.signal(TourAction::Completed);
             }
             Intent::InspectorCompleted(id, value) => {
                 self.model.borrow_mut().edit(id, Edit::Completed(value));
             }
             Intent::Apply(id) => {
+                let completion_changed = {
+                    let model = self.model.borrow();
+                    model.task(id).zip(model.draft(id)).is_some_and(|(task, draft)| task.completed != draft.completed)
+                };
                 let result = self.model.borrow_mut().apply(id);
                 match result {
                     Ok(true) => {
@@ -613,6 +649,9 @@ impl TodoScreen {
                             "Changes applied. Current filters hide the task."
                         };
                         self.notify(cx, message);
+                        if !self.tour.signal(TourAction::Edited) && completion_changed {
+                            self.tour.signal(TourAction::Completed);
+                        }
                     }
                     Ok(false) => {}
                     Err(error) => self.notify(cx, error),
@@ -621,9 +660,13 @@ impl TodoScreen {
             Intent::Cancel(id) => {
                 if self.model.borrow_mut().cancel(id) {
                     self.status = "Unapplied edits discarded.".into();
+                    self.tour.signal(TourAction::Edited);
                 }
             }
             Intent::RowContext(id, point, targets) => self.open_task_context(cx, id, point, targets),
+            Intent::TourStart => self.tour.start(),
+            Intent::TourNext => self.tour.next(),
+            Intent::TourEnd => self.tour.end(),
         }
     }
 
@@ -646,7 +689,31 @@ impl TodoScreen {
         if let Some(items) = self.sort_menu.prepare_sort(field, direction) {
             mounted_mut::<DropdownMenu>(tree, mount.sort).set_actions(items);
             tree.mark_paint_dirty(mount.sort);
+            self.tour.signal(TourAction::FilterOrSort);
         }
+    }
+
+    fn project_tour(&mut self, tree: &mut WidgetTree) {
+        let Some(mount) = &mut self.mounted else { return };
+        let guide = &mut mount.tour;
+        let controls = self.tour.controls();
+        if guide.controls != controls {
+            tree.replace_widget_only(guide.primary, Box::new(tour_primary(controls, &self.intents)));
+            if controls == TourControls::Start {
+                if let Some(end) = guide.end.take() {
+                    tree.remove_node(end);
+                }
+            } else if guide.end.is_none() {
+                guide.end = Some(tree.add_child(guide.buttons,
+                    Box::new(button("End tour", true, &self.intents, || Intent::TourEnd).with_padding(5.0)), None, 0));
+            }
+            guide.controls = controls;
+        }
+        self.tour.place(tree, guide.hint, guide.viewport, [
+            mount.projects, mount.search, mount.new_task,
+            mount.inspector.as_ref().map_or(mount.tasks, |inspector| inspector.root),
+            mount.tasks, mount.tasks,
+        ]);
     }
 }
 
@@ -674,6 +741,15 @@ fn segments(
     SegmentedControl::new(labels.iter().copied().map(Segment::new).collect(), selected)
         .with_equal_width(false)
         .on_change(move |index| intents.borrow_mut().push(next(index)))
+}
+
+fn tour_primary(controls: TourControls, intents: &Rc<RefCell<Vec<Intent>>>) -> Button {
+    let (label, intent): (_, fn() -> Intent) = match controls {
+        TourControls::Start => ("Quick tour", || Intent::TourStart),
+        TourControls::Next => ("Next", || Intent::TourNext),
+        TourControls::Finish => ("Finish", || Intent::TourNext),
+    };
+    button(label, true, intents, intent).with_padding(5.0)
 }
 
 impl Screen for TodoScreen {
@@ -724,7 +800,15 @@ impl Screen for TodoScreen {
             .on_toggle_changed(move |dark| {
                 intents.borrow_mut().push(Intent::Theme(dark));
             });
-        tree.add_child(header, Box::new(theme), None, 0);
+        let chrome = tree.add_child(header, Box::new(Flex::row().with_spacing(12.0)
+            .with_align_items(Alignment::Center)), None, 0);
+        let tour_strip = tree.add_child(chrome, Box::new(Flex::row().with_align_items(Alignment::Center)), None, 0);
+        let tour_buttons = tree.add_child(tour_strip, Box::new(Flex::row().with_spacing(6.0)
+            .with_align_items(Alignment::Center)), None, 0);
+        let tour_button = tree.add_child(tour_buttons,
+            Box::new(tour_primary(TourControls::Start, &self.intents)), None, 0);
+        let tour_hint = tree.add_child(tour_strip, Box::new(TourHint::new(root)), None, 0);
+        tree.add_child(chrome, Box::new(theme), None, 0);
 
         let counts = [
             ("Total", Severity::Neutral),
@@ -778,7 +862,7 @@ impl Screen for TodoScreen {
             None,
             0,
         );
-        tree.add_child(
+        let new_task = tree.add_child(
             commands,
             Box::new(button("New task", true, &self.intents, || Intent::NewTask)),
             None,
@@ -887,6 +971,9 @@ impl Screen for TodoScreen {
             search,
             counts,
             sort,
+            new_task,
+            tour: TourMount { viewport: root, hint: tour_hint, buttons: tour_buttons,
+                primary: tour_button, end: None, controls: TourControls::Start },
             projects,
             project_focus: None,
             task_region: right,
@@ -906,6 +993,7 @@ impl Screen for TodoScreen {
         mounted.project(tree, &self.model, &self.status, &self.intents);
         self.mounted = Some(mounted);
         self.project_menus(tree);
+        self.project_tour(tree);
         &mut self.placeholder
     }
 
@@ -916,15 +1004,18 @@ impl Screen for TodoScreen {
     fn on_leave(&mut self, cx: &mut ScreenContext<'_>) {
         self.actions_menu.dismiss();
         self.sort_menu.dismiss();
+        self.tour.end();
         if let Some(menu) = self.task_context.take() {
             menu.dismiss();
         }
         if let Some(tree) = cx.tree.as_deref_mut() {
             self.project_context_row(tree);
+            self.project_tour(tree);
         }
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        self.tour.obscured = !cx.modals.is_empty();
         if let Some(tree) = cx.tree.as_deref_mut() {
             self.capture_edits(tree);
         }
@@ -935,13 +1026,19 @@ impl Screen for TodoScreen {
             self.settle(cx, intent);
         }
         self.settle_task_context(cx);
-        if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
-            mount.project(tree, &self.model, &self.status, &self.intents);
+        if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut())
+            && mount.project(tree, &self.model, &self.status, &self.intents)
+        {
+            self.tour.signal(TourAction::Project);
         }
         self.retire_stale_context(cx);
+        if !cx.modals.is_empty() && self.task_context.as_ref().is_some_and(TaskContextMenu::is_open) {
+            self.tour.signal(TourAction::Context);
+        }
         if let Some(tree) = cx.tree.as_deref_mut() {
             self.project_context_row(tree);
             self.project_menus(tree);
+            self.project_tour(tree);
         }
         if let Some(form) = self
             .mounted
@@ -956,10 +1053,13 @@ impl Screen for TodoScreen {
     fn update(&mut self, tree: &mut WidgetTree) {
         self.capture_edits(tree);
         self.model.borrow_mut().set_today(Local::now().date_naive());
-        if let Some(mount) = &mut self.mounted {
-            mount.project(tree, &self.model, &self.status, &self.intents);
+        if let Some(mount) = &mut self.mounted
+            && mount.project(tree, &self.model, &self.status, &self.intents)
+        {
+            self.tour.signal(TourAction::Project);
         }
         self.project_menus(tree);
+        self.project_tour(tree);
     }
 
     fn mark_rebuild(&mut self) {
