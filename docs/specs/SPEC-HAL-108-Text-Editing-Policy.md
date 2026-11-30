@@ -487,3 +487,75 @@ obsolete mounts and first retained output/peer reuse.
 For HAL-101 section 2.5, current dispatch includes its bounded child operations and host continuations. Complete that dispatch before applying requested availability. Preserve the existing between-original-events cutoff and nonrecursive lifecycle-request rule; no later original input crosses pending policy settlement.
 
 Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+
+### 13.6 Availability of the complete TODO inspector — 2026-11-30
+
+**Status: Binding scoped extension under the maintainer's explicit direction.**
+Extend the existing §13.5 engine-owned availability operation to the actual
+SpinBox, TagInput and ColorPickerField controls needed by the TODO inspector.
+This is an enabled/disabled admission only, not a new read-only policy.
+
+Reuse the closed widget_availability effective/publish adapter, existing
+mount-qualified request lane, lifecycle cutoff and focus/Capture cancellation.
+SpinBox retains its existing disabled state as the sole enabled authority.
+TagInput has one explicit enabled value, default true, independent of its
+existing operation policy (Full, ToggleOnly, Locked, ReadOnly). Disabling and
+re-enabling must not change that configured policy. ColorPickerField has one
+effective enabled value, default true. Use the established construction-time
+policy and effective getter convention where necessary; retain existing public
+construction APIs. Mounted changes for this application use the existing
+WidgetTree requests, not direct effective-policy mutation.
+
+Disabled controls display their actual committed/projected value with the
+existing theme's disabled appearance and unchanged control allocation. Deny
+ordinary pointer, keyboard, touch, scroll, text/IME and user mutation or
+activation, including delayed releases and composite child continuations.
+Preserve programmatic value synchronization. Retire owner-qualified popup,
+press, drag, hover, Capture and delegated editor interaction through the
+existing lifecycle before publishing disabled. SpinBox retains its committed
+number, TagInput its committed entries and configured operation policy, and
+ColorPickerField its last committed/projected color, not an unaccepted
+working popup selection. Use existing cancel/retirement semantics without
+manufacturing a commit. Re-enabling restores eligibility only, not a previous
+focus, input, popup or gesture. Equal requests are no-ops. Preserve ordinary
+enabled behavior and unrelated owners. No input-eating overlay, disabled
+visual-only facade, new availability scheduler, global policy registry,
+parallel effective state or replacement of a widget solely to disable it.
+
+For the canonical TODO inspector, the actual displayed TaskId-keyed draft
+(or committed task when no draft exists) is the sole completion authority.
+When it is completed, disable Name, Project, Priority, Color, Due date,
+Estimate, Tags and Notes. Completed remains operable. The existing Apply
+and Cancel actions are transaction controls, not editable task fields: retain
+their availability while an unapplied draft exists. The existing application
+draft-edit boundary rejects every non-completion edit while the displayed task
+is completed. A completion change does not discard previous valid draft edits,
+commit the draft automatically, change the provider order prematurely, or
+erase the displayed values. Unchecking Completed restores normal editing
+through the same deferred availability path. Apply/Cancel, switching the
+selected task, direct completion synchronization and legitimate widget
+replacement project the current completion policy before the next admitted
+input and presented scene. Preserve existing table operation capabilities and
+commands; this is an inspector policy, not a general change to table editing.
+
+This supersedes only the earlier TODO-inspector statement that the other
+fields remain editable in HAL-238's 2026-11-29 Runtime control availability
+addition. Its DateTimePicker lifecycle and read-only table behavior remain
+binding and unchanged.
+
+The inspector's existing Apply/Cancel controls and Unapplied edits indication
+belong in a compact fixed top action area outside the scrolling field content.
+The area exists visually only for a pending draft; no empty reservation when
+clean. Keep the existing actions, validation, callbacks and task identity.
+Both actions must remain visible and reachable when the fields are scrolled;
+use ordinary layout, including constrained-width wrapping, without changing
+the table/inspector split or forcing a screen rebuild.
+
+Qualify actual mounted disabled/open transitions for all eight editors,
+including active popup/delegated input retirement and re-enable, task and
+draft changes, stale input refusal, and preserved values. Cover Apply/Cancel
+and field scrolling through the real inspector at the existing supported
+desktop and constrained inspector sizes. Preserve focused selection, text
+centering, row edges, New Task initial Capture and ordinary enabled editor
+behavior. Reuse existing owner tests and ordinary native/WASM paths; no broad
+requalification or new timer/polling workaround.

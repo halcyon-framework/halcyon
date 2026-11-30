@@ -114,6 +114,10 @@ impl ColorPicker {
         self.value = v;
     }
 
+    pub(crate) fn end_drag(&mut self) {
+        self.drag_target = None;
+    }
+
     /// Get HSV components.
     pub fn hsv(&self) -> (f32, f32, f32) {
         (self.hue, self.saturation, self.value)
@@ -368,7 +372,7 @@ impl Widget for ColorPicker {
                             return false;
                         }
                         if self.drag_target.is_some() {
-                            self.drag_target = None;
+                            self.end_drag();
                             true
                         } else {
                             false

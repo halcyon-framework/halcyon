@@ -149,6 +149,7 @@ pub struct TagInput {
     // Config
     display_mode: TagDisplayMode,
     policy: TagInputPolicy,
+    enabled: bool,
     max_selections: Option<usize>,
     placeholder: String,
     // Widget state
@@ -245,7 +246,7 @@ impl TagInput {
         self.in_capture && self.can_interact() && self.inline_span.is_some()
     }
     pub(crate) fn composite_visible(&self) -> bool {
-        self.inline_span.is_some()
+        self.enabled && self.inline_span.is_some()
     }
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
@@ -333,6 +334,9 @@ impl TagInput {
     ) -> CompositeHostStep {
         if let CompositeTagContinuation::Retire { handled } = continuation {
             return CompositeHostStep::Done { handled };
+        }
+        if !self.enabled {
+            return CompositeHostStep::Done { handled: false };
         }
         if !self.composite_observe(&reply) {
             return CompositeHostStep::Done {
@@ -498,6 +502,7 @@ impl TagInput {
             popup_scroll_row: 0,
             display_mode: TagDisplayMode::default(),
             policy: TagInputPolicy::default(),
+            enabled: true,
             max_selections: None,
             placeholder: String::new(),
             focused: false,
@@ -556,6 +561,38 @@ impl TagInput {
     pub fn with_policy(mut self, policy: TagInputPolicy) -> Self {
         self.policy = policy;
         self
+    }
+
+    /// Configure availability before mounting, independently of the operation policy.
+    /// Mounted changes use `WidgetTree::request_widget_enabled`.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        if enabled {
+            self.inline_layout_dirty |= self.shows_inline_input();
+            return;
+        }
+        self.inline_layout_dirty |= self.inline_span.is_some();
+        self.focused = false;
+        self.in_capture = false;
+        if self.popup_open {
+            self.close_popup_commit();
+        }
+        self.scrollbar_v.end_drag();
+        self.set_ghost_completion(None);
+        self.validation_error = false;
+        self.chip_flash = None;
+        self.hovered_icon = None;
+        self.pressed_icon = None;
+        self.hovered_close = None;
     }
 
     pub fn with_display_mode(mut self, mode: TagDisplayMode) -> Self {
@@ -755,7 +792,7 @@ impl TagInput {
     }
 
     fn open_popup(&mut self) {
-        if self.tag_creation_mode == TagCreationMode::FreeFormOnly {
+        if !self.enabled || self.tag_creation_mode == TagCreationMode::FreeFormOnly {
             return;
         }
         if matches!(
@@ -1051,10 +1088,21 @@ impl TagInput {
     }
 
     fn can_interact(&self) -> bool {
-        matches!(
+        self.enabled && matches!(
             self.policy,
             TagInputPolicy::Full | TagInputPolicy::ToggleOnly
         )
+    }
+
+    fn shows_inline_input(&self) -> bool {
+        self.enabled && (self.in_capture
+            || self.tag_creation_mode != TagCreationMode::SelectOnly
+            || !self.inline_input.text().is_empty())
+    }
+
+    fn shows_placeholder(&self, selection_empty: bool) -> bool {
+        selection_empty && (!self.enabled
+            || (!self.in_capture && self.tag_creation_mode == TagCreationMode::SelectOnly))
     }
 }
 
@@ -1093,12 +1141,8 @@ impl Widget for TagInput {
         } else {
             &self.committed_order
         };
-        let placeholder = selection.is_empty()
-            && !self.in_capture
-            && self.tag_creation_mode == TagCreationMode::SelectOnly;
-        let show_inline = self.in_capture
-            || self.tag_creation_mode != TagCreationMode::SelectOnly
-            || !self.inline_input.text().is_empty();
+        let placeholder = self.shows_placeholder(selection.is_empty());
+        let show_inline = self.shows_inline_input();
         self.inline_span = None;
         self.inline_cursor_rect = None;
         self.visible_chip_count = 0;
@@ -1206,7 +1250,9 @@ impl Widget for TagInput {
         let font_size = t.typography.font_size;
         let text_padding = t.geometry.text_field.padding_x;
 
-        let state = if cx.has_capture() {
+        let state = if !self.enabled {
+            ControlChromeState::Disabled
+        } else if cx.has_capture() {
             ControlChromeState::Captured
         } else if cx.has_focus_cue() {
             ControlChromeState::Focused
@@ -1369,11 +1415,7 @@ impl Widget for TagInput {
             &self.committed_order
         };
 
-        let show_placeholder = selection_ref.is_empty()
-            && !self.in_capture
-            && self.tag_creation_mode == TagCreationMode::SelectOnly;
-
-        if show_placeholder {
+        if self.shows_placeholder(selection_ref.is_empty()) {
             if !self.placeholder.is_empty() {
                 let run = cx.text_engine.shape(&self.placeholder, font_size);
                 let baseline_y = rect.y
@@ -1462,7 +1504,7 @@ impl Widget for TagInput {
                             &label_run,
                             chip_x + ms.chip_padding_x,
                             label_y,
-                            t.colors.typography.primary,
+                            style.chrome.content_color,
                             vec![],
                             text_layer,
                             None,
@@ -1560,11 +1602,8 @@ impl Widget for TagInput {
                     }
 
                     // ── Inline input — delegate to TextField (caret, selection, text) ──
-                    let show_inline =
-                        self.in_capture || self.tag_creation_mode != TagCreationMode::SelectOnly;
-                    let input_text = self.inline_input.text();
-
-                    if show_inline || !input_text.is_empty() {
+                    if self.shows_inline_input() {
+                        let input_text = self.inline_input.text();
                         // TextField adds its own padding_x internally.
                         // chip_x already includes text_padding, so subtract it
                         // to avoid double-padding.
@@ -1622,7 +1661,7 @@ impl Widget for TagInput {
                         &run,
                         rect.x + text_padding,
                         text_y,
-                        t.colors.typography.primary,
+                        style.chrome.content_color,
                         vec![],
                         text_layer,
                         None,
@@ -1654,7 +1693,7 @@ impl Widget for TagInput {
                         &run,
                         rect.x + text_padding,
                         text_y,
-                        t.colors.typography.primary,
+                        style.chrome.content_color,
                         vec![],
                         text_layer,
                         None,
@@ -1686,7 +1725,7 @@ impl Widget for TagInput {
         let icon_size = 14.0;
         let icon_slot = 22.0;
         let aff_right = rect.x + rect.width;
-        let indicator_color = if matches!(
+        let indicator_color = if !self.enabled || matches!(
             self.policy,
             TagInputPolicy::Locked | TagInputPolicy::ReadOnly
         ) {
@@ -1820,14 +1859,14 @@ impl Widget for TagInput {
 
         // Select All + Clear All icons (only when threshold met)
         if self.show_action_icons() {
-            let sel_base = t.colors.accents.primary;
+            let sel_base = if self.enabled { t.colors.accents.primary } else { indicator_color };
             let sel_color = match (self.pressed_icon, self.hovered_icon) {
                 (Some(AffordanceIcon::SelectAll), _) => sel_base.darken(0.3),
                 (_, Some(AffordanceIcon::SelectAll)) => sel_base.lighten(0.3),
                 _ => sel_base,
             };
 
-            let clr_base = t.colors.semantic.error;
+            let clr_base = if self.enabled { t.colors.semantic.error } else { indicator_color };
             let clr_color = match (self.pressed_icon, self.hovered_icon) {
                 (Some(AffordanceIcon::ClearAll), _) => clr_base.darken(0.3),
                 (_, Some(AffordanceIcon::ClearAll)) => clr_base.lighten(0.3),
@@ -1859,6 +1898,9 @@ impl Widget for TagInput {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
+        if !self.enabled {
+            return;
+        }
         let Some(hit_geometry) = self.popup_geometry(rect) else {
             return;
         };
@@ -2157,6 +2199,9 @@ impl Widget for TagInput {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
+        if !self.enabled {
+            return false;
+        }
         // Scrollbar drag continuation
         if self.scrollbar_v.dragging {
             if let Event::Pointer(pe) = event {
@@ -2489,7 +2534,7 @@ impl Widget for TagInput {
     }
 
     fn focusable(&self) -> bool {
-        !matches!(self.policy, TagInputPolicy::ReadOnly)
+        self.enabled && !matches!(self.policy, TagInputPolicy::ReadOnly)
     }
 
     fn hit_testable(&self) -> bool {
@@ -2511,7 +2556,7 @@ impl Widget for TagInput {
     }
 
     fn wants_scroll(&self) -> bool {
-        self.popup_open
+        self.enabled && self.popup_open
     }
 
     fn capture_eligible(&self) -> bool {
@@ -2519,6 +2564,9 @@ impl Widget for TagInput {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        if !self.enabled {
+            return;
+        }
         self.inline_layout_dirty = true;
         self.in_capture = true;
         self.request_inline(
@@ -2543,6 +2591,16 @@ impl Widget for TagInput {
             self.close_popup_commit();
         }
         self.set_ghost_completion(None);
+    }
+
+    fn on_pointer_capture_cancel(
+        &mut self,
+        _: &mut EventContext,
+        _: crate::core::event::PointerId,
+        _: crate::core::event::CancellationReason,
+    ) {
+        self.scrollbar_v.end_drag();
+        self.pressed_icon = None;
     }
 
     fn debug_type_name(&self) -> &'static str {

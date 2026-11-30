@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 
-use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
+use crate::core::event::{CancellationReason, Event, EventPhase, KeyCode, PointerButton, PointerEventKind, PointerId};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size};
 use crate::core::paint::{Color, RoundedCorners, TextBackgroundSpan};
@@ -16,6 +16,7 @@ use crate::widgets::color_picker::ColorPicker;
 pub struct ColorPickerField {
     id: WidgetInternalId,
     picker: ColorPicker,
+    enabled: bool,
     popup_open: bool,
     focused: bool,
     hovered: bool,
@@ -48,13 +49,14 @@ pub struct ColorPickerField {
 
 impl ColorPickerField {
     pub(crate) fn cell_editor_visual_facts(&self) -> crate::core::appearance::CellEditorVisualFacts {
-        crate::core::appearance::CellEditorVisualFacts { disabled: false, hovered: self.hovered }
+        crate::core::appearance::CellEditorVisualFacts { disabled: !self.enabled, hovered: self.hovered }
     }
 
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
             picker: ColorPicker::new().with_embedded(true),
+            enabled: true,
             popup_open: false,
             focused: false,
             hovered: false,
@@ -76,8 +78,43 @@ impl ColorPickerField {
     }
 
     pub fn with_color(mut self, color: Color) -> Self {
-        self.picker.set_color(color);
+        self.set_color(color);
         self
+    }
+
+    /// Configure availability before mounting. Mounted changes use
+    /// `WidgetTree::request_widget_enabled`.
+    pub fn with_enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Project a committed color. If open, the new value also becomes the
+    /// baseline restored by Cancel or an availability transition.
+    pub fn set_color(&mut self, color: Color) {
+        self.pre_open_color = color;
+        self.picker.set_color(color);
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        if !enabled {
+            self.retire_popup();
+            self.focused = false;
+            self.hovered = false;
+            self.in_capture = false;
+        }
+        self.enabled = enabled;
+    }
+
+    fn retire_popup(&mut self) {
+        if std::mem::take(&mut self.popup_open) {
+            self.picker.set_color(self.pre_open_color);
+        }
+        self.picker.end_drag();
     }
 
     pub fn color(&self) -> Color {
@@ -166,6 +203,9 @@ impl Widget for ColorPickerField {
         self.cached_trigger_rect.set(rect);
         let t = cx.theme;
         let geom = &t.geometry.color_picker;
+        let disabled = (!self.enabled).then(|| {
+            t.input_chrome(crate::core::theme::ControlChromeState::Disabled).chrome
+        });
 
         if cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::CellIntegrated {
             cx.scene.push_rect(rect, t.colors.surfaces.content, 2, cx.scene_key);
@@ -174,7 +214,8 @@ impl Widget for ColorPickerField {
                 self.cell_swatch_size.width, self.cell_swatch_size.height);
             cx.scene.push_rounded_rect(mark, self.picker.color(),
                 RoundedCorners::uniform(geom.swatch_radius), 2, cx.scene_key);
-            cx.scene.push_border_rounded_rect(mark, t.colors.borders.default, cx.one_px(),
+            let border = disabled.map_or(t.colors.borders.default, |chrome| chrome.border_color);
+            cx.scene.push_border_rounded_rect(mark, border, cx.one_px(),
                 RoundedCorners::uniform(geom.swatch_radius), 3, None);
             return;
         }
@@ -183,8 +224,10 @@ impl Widget for ColorPickerField {
         let fill_color = self.picker.color();
 
         // Border
-        let (border_color, border_width) =
-            t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
+        let (border_color, border_width) = disabled.map_or_else(
+            || t.control_border(cx.has_focus_cue(), cx.has_capture(), false),
+            |chrome| (chrome.border_color, chrome.border_width),
+        );
 
         // Swatch fill
         cx.scene.push_rounded_rect(
@@ -207,7 +250,7 @@ impl Widget for ColorPickerField {
     }
 
     fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        if !self.popup_open {
+        if !self.enabled || !self.popup_open {
             return;
         }
 
@@ -351,7 +394,7 @@ impl Widget for ColorPickerField {
     }
 
     fn handle_event(&mut self, cx: &mut EventContext, event: &Event, phase: EventPhase) -> bool {
-        if phase != EventPhase::Target {
+        if !self.enabled || phase != EventPhase::Target {
             return false;
         }
 
@@ -504,11 +547,11 @@ impl Widget for ColorPickerField {
     }
 
     fn focusable(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn capture_eligible(&self) -> bool {
-        true
+        self.enabled
     }
 
     fn on_focus(&mut self, _cx: &mut EventContext) {
@@ -520,13 +563,28 @@ impl Widget for ColorPickerField {
     }
 
     fn on_capture_enter(&mut self, _cx: &mut EventContext) {
+        if !self.enabled {
+            return;
+        }
+        if !self.popup_open {
+            self.pre_open_color = self.picker.color();
+        }
         self.in_capture = true;
         self.popup_open = true;
     }
 
-    fn on_capture_leave(&mut self, _cx: &mut EventContext) {
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
-        self.popup_open = false;
+        if cx.is_availability_transition() {
+            // The router delivers Capture leave before publishing disabled.
+            self.retire_popup();
+        } else {
+            self.popup_open = false;
+        }
+    }
+
+    fn on_pointer_capture_cancel(&mut self, _: &mut EventContext, _: PointerId, _: CancellationReason) {
+        self.picker.end_drag();
     }
 
     fn hit_testable(&self) -> bool {

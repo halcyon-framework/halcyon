@@ -429,14 +429,16 @@ impl Planner {
             return false;
         };
         let before = self.drafts.get(&id).unwrap_or(committed);
+        if before.completed && !matches!(edit, Edit::Completed(_)) {
+            return false;
+        }
         let mut after = before.clone();
         match edit {
             Edit::Title(value) => after.title = value,
             Edit::Project(value) => after.project = value,
             Edit::Priority(value) => after.priority = value,
             Edit::Completed(value) => after.completed = value,
-            Edit::Due(value) if !after.completed => after.due = value,
-            Edit::Due(_) => return false,
+            Edit::Due(value) => after.due = value,
             Edit::Estimate(value) if value <= 1440 => after.estimate = value,
             Edit::Estimate(_) => return false,
             Edit::Color(value) => after.color = value,
@@ -637,28 +639,55 @@ mod tests {
     }
 
     #[test]
-    fn inspector_due_edit_follows_effective_completion_without_losing_other_drafts() {
+    fn inspector_edits_follow_effective_completion_without_losing_drafts() {
         let mut model = planner();
         let id = TaskId(19);
         let original = model.task(id).unwrap().clone();
-        let changed = original.due + Duration::days(2);
+        let due = original.due + Duration::days(2);
+        let edits = || [
+            Edit::Title("Pending task".into()),
+            Edit::Project(ProjectId::ALL[0]),
+            Edit::Priority(Priority::High),
+            Edit::Color([15, 80, 180]),
+            Edit::Due(due),
+            Edit::Estimate(120),
+            Edit::Tags(vec![TagId::Work]),
+            Edit::Notes("Pending notes".into()),
+        ];
         assert!(original.completed);
-        assert!(!model.edit(id, Edit::Due(changed)));
+        let revision = model.editor_revision();
+        for edit in edits() {
+            assert!(!model.edit(id, edit));
+        }
+        assert_eq!(model.editor_revision(), revision);
         assert!(!model.has_draft(id));
-        assert!(model.edit(id, Edit::Notes("Pending notes".into())));
-        assert!(!model.edit(id, Edit::Due(changed)));
-        assert_eq!(model.draft(id).unwrap().notes, "Pending notes");
         assert!(model.edit(id, Edit::Completed(false)));
-        assert!(model.edit(id, Edit::Due(changed)));
-        assert_eq!(model.draft(id).unwrap().due, changed);
+        for edit in edits() {
+            assert!(model.edit(id, edit));
+        }
+        let mut expected = model.draft(id).unwrap().clone();
+        assert_eq!(expected.title, "Pending task");
+        assert_eq!(expected.project, ProjectId::ALL[0]);
+        assert_eq!(expected.priority, Priority::High);
+        assert_eq!(expected.color, [15, 80, 180]);
+        assert_eq!(expected.due, due);
+        assert_eq!(expected.estimate, 120);
+        assert_eq!(expected.tags, [TagId::Work]);
+        assert_eq!(expected.notes, "Pending notes");
         assert!(model.edit(id, Edit::Completed(true)));
-        assert!(!model.edit(id, Edit::Due(changed + Duration::days(1))));
-        assert_eq!(model.draft(id).unwrap().due, changed);
+        expected.completed = true;
+        assert_eq!(model.draft(id), Some(&expected));
+        for edit in edits() {
+            assert!(!model.edit(id, edit));
+        }
+        assert!(!model.edit(id, Edit::Notes("Stale notes".into())));
+        assert_eq!(model.draft(id), Some(&expected));
+        assert_eq!(model.task(id), Some(&original));
         model.cancel(id);
         assert_eq!(model.draft(id), Some(&original));
         assert!(!model.has_draft(id));
         assert!(model.complete(id, false));
-        assert!(model.edit(id, Edit::Due(changed)));
+        assert!(model.edit(id, Edit::Due(due)));
     }
 
     #[test]

@@ -87,6 +87,7 @@ fn tags(model: &Rc<RefCell<Planner>>, owner: &Rc<Cell<TaskId>>, task: &Task) -> 
     let model = Rc::clone(model);
     let owner = Rc::clone(owner);
     TagInput::new()
+        .with_enabled(!task.completed)
         .with_items(
             TagId::ALL
                 .into_iter()
@@ -114,11 +115,12 @@ fn tags(model: &Rc<RefCell<Planner>>, owner: &Rc<Cell<TaskId>>, task: &Task) -> 
         })
 }
 
-fn notes(text: &str) -> TextArea {
+fn notes(task: &Task) -> TextArea {
     TextArea::new()
         .with_placeholder("Task notes")
         .with_fixed_height(88.0)
-        .with_text(text)
+        .with_text(&task.notes)
+        .with_enabled(!task.completed)
 }
 
 struct Fields {
@@ -141,6 +143,7 @@ impl Fields {
         parent: NodeId,
         model: &Rc<RefCell<Planner>>,
         task: Task,
+        on_completion: impl Fn(TaskId, bool) + 'static,
     ) -> Self {
         let scroll = tree.add_child(
             parent,
@@ -159,7 +162,7 @@ impl Fields {
         tree.add_child(root, Box::new(Label::new("Name")), None, 0);
         let name = tree.add_child(
             root,
-            Box::new(TextField::new().with_text(&task.title)),
+            Box::new(TextField::new().with_text(&task.title).with_enabled(!task.completed)),
             None,
             0,
         );
@@ -201,17 +204,20 @@ impl Fields {
             }
         });
         let priority = tree.add_child(priority_column, Box::new(priority), None, 0);
+        if task.completed {
+            for node in [project, priority] {
+                tree.request_widget_enabled(node, false)
+                    .expect("mounted inspector Choice availability");
+            }
+        }
 
         let state = field_row(tree, root);
         let completion = field_slot(tree, state, Flex::row().with_align_items(Alignment::Center));
-        let completed_model = Rc::clone(model);
         let completed_owner = Rc::clone(&owner);
         let mut completed = Checkbox::new().with_label("Completed");
         completed.set_checked(task.completed);
         let completed = completed.on_toggle_changed(move |value| {
-            completed_model
-                .borrow_mut()
-                .edit(completed_owner.get(), Edit::Completed(value));
+            on_completion(completed_owner.get(), value);
         });
         let completed = tree.add_child(completion, Box::new(completed), None, 0);
         let color_group = field_slot(
@@ -224,7 +230,9 @@ impl Fields {
         tree.add_child(color_group, Box::new(Label::new("Color")), None, 0);
         let color_model = Rc::clone(model);
         let color_owner = Rc::clone(&owner);
-        let mut color = ColorPickerField::new().with_color(task_color(&task));
+        let mut color = ColorPickerField::new()
+            .with_color(task_color(&task))
+            .with_enabled(!task.completed);
         color.set_on_committed(move |color| {
             color_model.borrow_mut().edit(
                 color_owner.get(),
@@ -254,7 +262,7 @@ impl Fields {
         let date = tree.add_child(due_column, Box::new(date), None, 0);
         let estimate_model = Rc::clone(model);
         let estimate_owner = Rc::clone(&owner);
-        let estimate = SpinBox::new()
+        let mut estimate = SpinBox::new()
             .with_min(0)
             .with_max(1440)
             .with_step(15)
@@ -264,12 +272,13 @@ impl Fields {
                     .borrow_mut()
                     .edit(estimate_owner.get(), Edit::Estimate(value as u16));
             });
+        estimate.set_disabled(task.completed);
         let estimate = tree.add_child(estimate_column, Box::new(estimate), None, 0);
 
         tree.add_child(root, Box::new(Label::new("Tags")), None, 0);
         let tags = tree.add_child(root, Box::new(tags(model, &owner, &task)), None, 0);
         tree.add_child(root, Box::new(Label::new("Notes")), None, 0);
-        let notes = tree.add_child(root, Box::new(notes(&task.notes)), None, 0);
+        let notes = tree.add_child(root, Box::new(notes(&task)), None, 0);
         Self {
             owner,
             name,
@@ -299,7 +308,6 @@ impl Fields {
         }
         if old.color != task.color || changed_owner {
             mounted_mut::<ColorPickerField>(tree, self.color)
-                .picker_mut()
                 .set_color(task_color(&task));
             tree.mark_paint_dirty(self.color);
         }
@@ -308,10 +316,6 @@ impl Fields {
         if date.value() != due {
             date.set_value(due).expect("date mode");
             tree.mark_paint_dirty(self.date);
-        }
-        if mounted_mut::<DateTimePicker>(tree, self.date).is_enabled() == task.completed {
-            tree.request_widget_enabled(self.date, !task.completed)
-                .expect("mounted DateTimePicker availability");
         }
         let estimate = mounted_mut::<SpinBox>(tree, self.estimate);
         if estimate.value() != i64::from(task.estimate) {
@@ -327,7 +331,15 @@ impl Fields {
             tree.replace_widget_only(self.tags, Box::new(tags(model, &self.owner, &task)));
         }
         if mounted_mut::<TextArea>(tree, self.notes).text() != task.notes {
-            tree.replace_widget_only(self.notes, Box::new(notes(&task.notes)));
+            tree.replace_widget_only(self.notes, Box::new(notes(&task)));
+        }
+        if old.completed != task.completed {
+            for node in [self.name, self.project, self.priority, self.color,
+                self.date, self.estimate, self.tags, self.notes]
+            {
+                tree.request_widget_enabled(node, !task.completed)
+                    .expect("mounted inspector field availability");
+            }
         }
         self.projected = task;
     }
@@ -335,6 +347,7 @@ impl Fields {
 
 pub(crate) struct TaskForm {
     pub(crate) root: NodeId,
+    actions_host: NodeId,
     actions: Option<NodeId>,
     fields: Fields,
     revision: u64,
@@ -401,6 +414,7 @@ impl TaskForm {
         parent: NodeId,
         model: &Rc<RefCell<Planner>>,
         id: TaskId,
+        on_completion: impl Fn(TaskId, bool) + 'static,
     ) -> Self {
         let planner = model.borrow();
         let task = planner.draft(id).expect("selected task").clone();
@@ -408,7 +422,7 @@ impl TaskForm {
         drop(planner);
         let root = tree.add_child(
             parent,
-            Box::new(Flex::column().with_spacing(8.0).with_padding(EdgeInsets {
+            Box::new(Flex::column().with_padding(EdgeInsets {
                 top: 2.0,
                 right: 6.0,
                 bottom: 2.0,
@@ -417,9 +431,11 @@ impl TaskForm {
             None,
             0,
         );
-        let fields = Fields::mount(tree, root, model, task);
+        let actions_host = tree.add_child(root, Box::new(Flex::column()), None, 0);
+        let fields = Fields::mount(tree, root, model, task, on_completion);
         Self {
             root,
+            actions_host,
             actions: None,
             fields,
             revision,
@@ -442,11 +458,13 @@ impl TaskForm {
             return;
         }
         let actions = tree.add_child(
-            self.root,
+            self.actions_host,
             Box::new(
                 Flex::row()
                     .with_spacing(6.0)
-                    .with_align_items(Alignment::Center),
+                    .with_align_items(Alignment::Center)
+                    .with_wrap()
+                    .with_padding(EdgeInsets::new(0.0, 0.0, 4.0, 0.0)),
             ),
             None,
             0,
@@ -459,6 +477,9 @@ impl TaskForm {
     }
 
     pub(crate) fn capture_edits(&self, tree: &mut WidgetTree, model: &mut Planner) {
+        if self.fields.projected.completed {
+            return;
+        }
         let id = self.fields.owner.get();
         let name = mounted_mut::<TextField>(tree, self.fields.name).text();
         if model.draft(id).is_some_and(|task| task.title != name) {
@@ -484,6 +505,11 @@ impl TaskForm {
         self.revision = revision;
         let task = planner.draft(id).expect("selected task").clone();
         drop(planner);
+        if self.fields.projected.id != task.id
+            && let Some(actions) = self.actions.take()
+        {
+            tree.remove_node(actions);
+        }
         self.fields.project(tree, model, task);
     }
 }

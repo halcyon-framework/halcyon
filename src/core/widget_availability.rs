@@ -5,6 +5,7 @@ use crate::core::widget_tree::WidgetTreeLifetimeToken;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::{
     button::Button, combo_box::ComboBox, text_area::TextArea, text_edit::TextEdit,
+    color_picker_field::ColorPickerField, spin_box::SpinBox, tag_input::TagInput,
     text_field::TextField,
     readout::{LabelValueReadout, StatusBadge},
     dropdown_menu::DropdownMenu,
@@ -44,6 +45,15 @@ pub(crate) struct EffectiveWidgetAvailability {
 
 pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailability> {
     let any = widget.as_any();
+    if let Some(spin) = any.downcast_ref::<SpinBox>() {
+        return Some(EffectiveWidgetAvailability { enabled: spin.is_enabled(), read_only: None });
+    }
+    if let Some(tags) = any.downcast_ref::<TagInput>() {
+        return Some(EffectiveWidgetAvailability { enabled: tags.is_enabled(), read_only: None });
+    }
+    if let Some(color) = any.downcast_ref::<ColorPickerField>() {
+        return Some(EffectiveWidgetAvailability { enabled: color.is_enabled(), read_only: None });
+    }
     if let Some(picker) = any.downcast_ref::<DateTimePicker>() {
         return Some(EffectiveWidgetAvailability { enabled: picker.is_enabled(), read_only: None });
     }
@@ -88,7 +98,13 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
 }
 
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
-    if let Some(picker) = widget.as_any_mut().downcast_mut::<DateTimePicker>() {
+    if let Some(spin) = widget.as_any_mut().downcast_mut::<SpinBox>() {
+        spin.apply_availability_policy(policy.enabled);
+    } else if let Some(tags) = widget.as_any_mut().downcast_mut::<TagInput>() {
+        tags.apply_availability_policy(policy.enabled);
+    } else if let Some(color) = widget.as_any_mut().downcast_mut::<ColorPickerField>() {
+        color.apply_availability_policy(policy.enabled);
+    } else if let Some(picker) = widget.as_any_mut().downcast_mut::<DateTimePicker>() {
         picker.apply_availability_policy(policy.enabled);
     } else if let Some(menu) = widget.as_any_mut().downcast_mut::<DropdownMenu>() {
         menu.apply_availability_policy(policy.enabled);

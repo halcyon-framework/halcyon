@@ -11,6 +11,7 @@ Local release candidate.
 - **Text baselines** — Snap one run baseline before oversampled bitmap bearings, preserve shaped offsets, and align bounded table/tree captions with the canonical font metrics without changing the platform rasterizers.
 - **TODO inspector** — Match Project and Priority popup widths to their actual triggers and remove the redundant task title above the editable Name field.
 - **TODO New Task** — Put Task name in keyboard Capture when the dialog opens so typing can start immediately.
+- **TODO completed-task inspector** — Lock edit fields on completed drafts while keeping Completed and pending draft actions available. Keep Apply and Cancel above the scrolling fields. Add deferred availability for SpinBox, TagInput and ColorPickerField.
 - **TODO fixtures** — Expand the reference data to 72 distinct tasks while preserving existing task IDs and initial near-term dates; allocate new identities beyond the maximum fixture ID.
 - **TODO reference application** — Add shared native and WebGPU entry points for the in-memory task planner, provider-owned sorting, resident cell editors, multi-selection, per-task drafts, and ordinary command menus and modals. Document application organization, parent mounting and the independently qualified registry-first starter; Starter Kits remain deferred.
 - **Menu alignment and TODO Sort** — Reserve a shared leading icon column on menu levels with icons and let TODO select a field and direction through a third-level submenu.

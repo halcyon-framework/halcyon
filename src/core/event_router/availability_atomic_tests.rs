@@ -23,6 +23,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "inspector_editor_availability_tests.rs"]
+mod inspector_editor_availability_tests;
+
 struct Fixture {
     tree: WidgetTree,
     root: NodeId,

@@ -1,5 +1,5 @@
 use super::super::app::todo_theme;
-use super::super::model::{DateFilter, Planner, SortField, StatusFilter, TaskId};
+use super::super::model::{DateFilter, Edit, Planner, SortField, StatusFilter, TaskId};
 use super::super::views::inspector::TaskForm;
 use super::super::views::projects::{mount_projects, scope_for_node};
 use super::super::views::tasks::{TaskSource, mount_task_list, sort_field, sort_key};
@@ -37,6 +37,10 @@ const VISIBLE_DIVIDER: SplitPaneInteractionPolicy = SplitPaneInteractionPolicy {
     divider_visibility: SplitPaneDividerVisibility::Always,
 };
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "inspector_tests.rs"]
+mod inspector_tests;
+
 enum Intent {
     Status(StatusFilter),
     Date(DateFilter),
@@ -46,8 +50,9 @@ enum Intent {
     NewTask,
     Created(bool),
     RowCompleted(bool),
-    Apply,
-    Cancel,
+    InspectorCompleted(TaskId, bool),
+    Apply(TaskId),
+    Cancel(TaskId),
 }
 
 struct Mounted {
@@ -111,7 +116,10 @@ impl Mounted {
         // Change the layout owner around the task list. The list and its
         // scrolling and selection owners keep their original nodes.
         let inspector = self.inspector.get_or_insert_with(|| {
-            let inspector = TaskForm::mount(tree, self.task_region, model, id);
+            let completion_intents = Rc::clone(intents);
+            let inspector = TaskForm::mount(tree, self.task_region, model, id, move |id, value| {
+                completion_intents.borrow_mut().push(Intent::InspectorCompleted(id, value));
+            });
             let ratio = Rc::clone(&self.task_split_ratio);
             let split = SplitPane::horizontal(self.task_pane, inspector.root)
                 .initial_ratio(ratio.get())
@@ -125,8 +133,8 @@ impl Mounted {
         inspector.project(tree, model, id);
         inspector.project_actions(tree, model.borrow().has_draft(id), || {
             [
-                button("Apply", true, intents, || Intent::Apply),
-                button("Cancel", true, intents, || Intent::Cancel),
+                button("Apply", true, intents, move || Intent::Apply(id)),
+                button("Cancel", true, intents, move || Intent::Cancel(id)),
             ]
         });
     }
@@ -383,29 +391,26 @@ impl TodoScreen {
                 }
                 .into();
             }
-            Intent::Apply => {
-                let id = self.model.borrow().current();
-                if let Some(id) = id {
-                    let result = self.model.borrow_mut().apply(id);
-                    match result {
-                        Ok(true) => {
-                            let message = if self.model.borrow().contains_visible(id) {
-                                "Changes applied in memory."
-                            } else {
-                                "Changes applied. Current filters hide the task."
-                            };
-                            self.notify(cx, message);
-                        }
-                        Ok(false) => {}
-                        Err(error) => self.notify(cx, error),
+            Intent::InspectorCompleted(id, value) => {
+                self.model.borrow_mut().edit(id, Edit::Completed(value));
+            }
+            Intent::Apply(id) => {
+                let result = self.model.borrow_mut().apply(id);
+                match result {
+                    Ok(true) => {
+                        let message = if self.model.borrow().contains_visible(id) {
+                            "Changes applied in memory."
+                        } else {
+                            "Changes applied. Current filters hide the task."
+                        };
+                        self.notify(cx, message);
                     }
+                    Ok(false) => {}
+                    Err(error) => self.notify(cx, error),
                 }
             }
-            Intent::Cancel => {
-                let id = self.model.borrow().current();
-                if let Some(id) = id
-                    && self.model.borrow_mut().cancel(id)
-                {
+            Intent::Cancel(id) => {
+                if self.model.borrow_mut().cancel(id) {
                     self.status = "Unapplied edits discarded.".into();
                 }
             }

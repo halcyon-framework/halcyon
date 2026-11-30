@@ -262,7 +262,7 @@ impl SpinBox {
         self.editing && !self.state.disabled
     }
     pub(crate) fn composite_visible(&self) -> bool {
-        self.editing
+        self.composite_active()
     }
     pub(crate) fn composite_policy(&self) -> crate::core::text_edit_policy::TextEditPolicy {
         crate::core::text_edit_policy::TextEditPolicy {
@@ -290,6 +290,9 @@ impl SpinBox {
     ) -> CompositeHostStep {
         if matches!(continuation, CompositeSpinContinuation::Retire) {
             return CompositeHostStep::Done { handled: true };
+        }
+        if self.state.disabled {
+            return CompositeHostStep::Done { handled: false };
         }
         if !self.editing_field.absorb(&reply) {
             if matches!(continuation, CompositeSpinContinuation::Entry) {
@@ -402,9 +405,28 @@ impl SpinBox {
         self.update_value_text();
     }
 
-    /// Set disabled state. Visual only — affects colors, not logic (INV-F1).
+    /// Set the initial disabled state. Use `WidgetTree::request_widget_enabled`
+    /// for mounted changes that must retire interaction.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.state.disabled = disabled;
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        !self.state.disabled
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        self.set_disabled(!enabled);
+        if !enabled {
+            self.pressed_region = None;
+            self.editing = false;
+            self.state.focused = false;
+            self.cell_hovered = false;
+            self.hover_t.set(0.0);
+            self.hover_anim.set(None);
+            self.focus_t.set(0.0);
+            self.focus_anim.set(None);
+        }
     }
 
     /// Get current value.
@@ -482,7 +504,7 @@ impl SpinBox {
     ///
     /// The pending Capture-entry notification must not seed the same edit twice.
     fn enter_edit_mode(&mut self, cx: &mut EventContext) {
-        if self.editing {
+        if self.state.disabled || self.editing {
             return;
         }
         self.editing = true;
@@ -1224,6 +1246,9 @@ impl Widget for SpinBox {
             CompositeEditOperation::RetireDelegation,
             CompositeHostContinuation::Spin(CompositeSpinContinuation::Retire),
         );
+        if self.state.disabled {
+            return;
+        }
         self.on_semantic_event(SpinBoxEvent::FocusLoss);
         let anim = Animation {
             from: self.focus_t.get(),
@@ -1241,6 +1266,15 @@ impl Widget for SpinBox {
 
     fn accepts_keyboard_activation(&self) -> bool {
         false
+    }
+
+    fn on_pointer_capture_cancel(
+        &mut self,
+        _: &mut EventContext,
+        _: crate::core::event::PointerId,
+        _: crate::core::event::CancellationReason,
+    ) {
+        self.pressed_region = None;
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
@@ -1304,6 +1338,9 @@ impl Widget for SpinBox {
 
     fn on_touch_tap(&mut self, cx: &mut EventContext, tap: crate::core::event::TouchTap) -> bool {
         use crate::core::event::TouchTarget;
+        if self.state.disabled {
+            return false;
+        }
         match tap.target {
             TouchTarget::Editor => cx
                 .request_composite_edit(
@@ -1340,7 +1377,12 @@ impl Widget for SpinBox {
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         if self.editing {
-            self.cancel_edit();
+            if cx.is_availability_transition() {
+                // The delegated text was provisional. Keep the current projected number.
+                self.editing = false;
+            } else {
+                self.cancel_edit();
+            }
             cx.invalidate_layout();
         }
         let _ = cx.request_composite_edit(
