@@ -203,3 +203,40 @@ A platform backend is compliant if:
 This amendment is **binding upon adoption**.
 
 All control text rendering paths MUST comply.
+
+## 12. Bounded-control placement defaults — 2026-11-30
+
+**Status: Binding scoped clarification and default-placement correction.**
+This section distinguishes the existing bounded-control placement parameter
+from the independent raster-only optical adjustment in sections 4–5.
+
+`TypographySpec::baseline_offset` is the existing signed logical,
+down-positive adjustment consumed by the canonical metric-based control
+placement helper. Its default is **0.0 on wasm32** and remains **-1.0 on
+native targets**. This removes the inherited upward displacement on the
+browser presentation path; it does not change font metrics, shaping,
+the common run baseline snapping contract, or the existing renderer
+optical adjustment (zero).
+
+For bounded control captions, judge placement relative to the actual
+allocated control content geometry and associated geometrically centered
+icons or affordances. With a neutral placement offset, the font metric
+box is centered vertically. Do not center each string by its individual
+ink bounds: descenders, accents, and different glyph heights are normal
+and must not move the line's semantic anchor.
+
+The existing theme field and explicit application overrides retain their
+semantics. Where an editable control derives caret and selection paint
+from that text placement, all such paint geometry follows its existing
+common anchor coherently. The existing line-height fit calculation remains
+authoritative. This is a default of an existing control placement input,
+not permission to introduce a raster-only displacement that changes
+layout or selection under INV-TYPO-OPT-1.
+
+Preserve native placement, free-flowing text, intentional application
+caption offsets, icon geometry, clipping, input and selection semantics.
+No widget-specific compensation, glyph-content heuristic, global renderer
+bias, new public API or application-specific workaround is admitted.
+Qualification must use actual mounted browser controls and their icon and
+content bounds, rather than require every caption's visible ink centroid
+to coincide with the control midpoint.

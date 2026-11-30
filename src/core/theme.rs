@@ -941,10 +941,12 @@ impl Default for TypographySpec {
             font_size: 13.0, // T-M token (SPEC-HAL-092 §4)
             input_font_size: 14.0,
             line_height: 20.0, // 5×4U grid (SPEC-HAL-092 §3)
-            // SPEC-HAL-092A: Optical baseline correction.
-            // Negative = move text up slightly to counteract visual sinking.
-            // Applied at paint time via compute_control_text_baseline_y().
-            baseline_offset: -1.0,
+            // SPEC-HAL-092A §12: bounded-control baseline placement.
+            baseline_offset: if cfg!(target_arch = "wasm32") {
+                0.0
+            } else {
+                -1.0
+            },
             placeholder_opacity: 0.45,
             caret_thickness: 1.5,
             caret_margin: 4.0,
@@ -2826,5 +2828,35 @@ impl Default for Theme {
     fn default() -> Self {
         // The framework default theme is light.
         Self::light()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TypographySpec;
+    use crate::core::text_engine::compute_control_text_baseline_y;
+
+    #[test]
+    fn bounded_control_default_baseline_placement() {
+        let typography = TypographySpec::default();
+        let control_height = 24.0;
+        let ascent = 12.5;
+        let descent = 3.25;
+        let baseline = compute_control_text_baseline_y(
+            control_height,
+            ascent,
+            descent,
+            typography.baseline_offset,
+        );
+        let top_gap = baseline - ascent;
+        let bottom_gap = control_height - (baseline + descent);
+
+        if cfg!(target_arch = "wasm32") {
+            assert_eq!(typography.baseline_offset, 0.0);
+            assert_eq!(top_gap, bottom_gap);
+        } else {
+            assert_eq!(typography.baseline_offset, -1.0);
+            assert_eq!(bottom_gap - top_gap, 2.0);
+        }
     }
 }

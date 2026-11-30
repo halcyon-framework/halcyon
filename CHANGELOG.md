@@ -6,10 +6,12 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **Browser control text placement** — Center bounded control text on its font metrics by default on WASM. Native placement and explicit theme offsets retain their existing behavior.
 - **Text baselines** — Snap one run baseline before oversampled bitmap bearings, preserve shaped offsets, and align bounded table/tree captions with the canonical font metrics without changing the platform rasterizers.
 - **TODO inspector** — Match Project and Priority popup widths to their actual triggers and remove the redundant task title above the editable Name field.
 - **TODO fixtures** — Expand the reference data to 72 distinct tasks while preserving existing task IDs and initial near-term dates; allocate new identities beyond the maximum fixture ID.
 - **TODO reference application** — Add shared native and WebGPU entry points for the in-memory task planner, provider-owned sorting, resident cell editors, multi-selection, per-task drafts, and ordinary command menus and modals. Document application organization, parent mounting and the independently qualified registry-first starter; Starter Kits remain deferred.
+- **Menu alignment and TODO Sort** — Reserve a shared leading icon column on menu levels with icons and let TODO select a field and direction through a third-level submenu.
 - **Cascading menus** — Realize nested MenuSurface declarations as a single owner-qualified session with prepared geometry, position-aware branch disclosure, keyboard navigation, first-exit pointer disarm and once-only leaf emission. Preserve flat menu hosts.
 - **DropdownMenu trigger and Capture** — Use the existing keyboard Capture lifecycle and deferred availability, registered caret, and opt-in V3 SDF trigger with independent open/hover cues and existing material custody.
 - **App modal composition** — Preserve complete modal-subtree ordering above the base screen across rendering pipelines, with owner-qualified window popups and compile-owned continuation ranges. Existing local Z values and input ownership remain unchanged.
