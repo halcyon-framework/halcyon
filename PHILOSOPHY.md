@@ -148,8 +148,8 @@ These principles do not eliminate the need for application engineering. They
 are intended to make it possible to concentrate that engineering on the
 application's actual purpose.
 
-Halcyon is currently in beta, with development focused on stabilization, API
-refinement, and broader platform validation. The scope described here is a
+Halcyon is in beta and is now undergoing stabilization, API refinement, and
+broader platform validation. The scope described here is a
 development philosophy and a direction for the framework, not a claim that it
 is already suitable for every listed domain, a guarantee of production
 readiness, or a commitment to a release schedule. Its capabilities must be
