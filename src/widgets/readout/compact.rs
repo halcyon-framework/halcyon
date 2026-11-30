@@ -394,15 +394,8 @@ impl CompactReadout {
                 .metrics_styled(Some(&text_style(size, weight)), size)
                 .expect("UI-TYPOGRAPHY-INPUT: Readout metrics failed");
             let i = icon.map_or(0.0, |_| icon_size.unwrap_or(size));
-            let gap = if i > 0.0 && !text.is_empty() {
-                4.0
-            } else {
-                0.0
-            };
-            // Natural region edges are integral logical pixels so ordinary
-            // physical snapping cannot round measured text into an ellipsis.
             (
-                fixed.unwrap_or((run.width + i + gap + padding.horizontal()).ceil()),
+                fixed.unwrap_or_else(|| natural_region_width(run.width, i, text, padding)),
                 (metrics.ascent + metrics.descent).max(i) + padding.vertical(),
                 metrics.ascent,
                 metrics.descent,
@@ -559,23 +552,11 @@ impl CompactReadout {
                 m.label_font_size,
             )
             .expect("UI-TYPOGRAPHY-INPUT: Readout label failed");
-        let icon_width = |icon: Option<IconId>, size: Option<f32>, font_size, text: &str| {
-            icon.map_or(0.0, |_| {
-                size.unwrap_or(font_size) + if text.is_empty() { 0.0 } else { 4.0 }
-            })
-        };
         let label_width = if self.label_present() {
-            m.label_width.unwrap_or(
-                (label_run.width
-                    + m.label_padding.horizontal()
-                    + icon_width(
-                        self.label_icon,
-                        m.label_icon_size,
-                        m.label_font_size,
-                        self.label.as_deref().unwrap_or(""),
-                    ))
-                .ceil(),
-            )
+            m.label_width.unwrap_or_else(|| {
+                let icon = self.label_icon.map_or(0.0, |_| m.label_icon_size.unwrap_or(m.label_font_size));
+                natural_region_width(label_run.width, icon, self.label.as_deref().unwrap_or(""), m.label_padding)
+            })
         } else {
             0.0
         };
@@ -586,6 +567,14 @@ impl CompactReadout {
             outer.y,
             (outer.x + outer.width - seam_x).max(0.0),
             outer.height,
+        );
+        // Fractional scale can shorten a snapped fill by a physical pixel.
+        // Fit the text in the completed logical allocation, using snapped
+        // geometry only for the shared chrome and vertical placement.
+        let text_label_width = label_width.min(rect.width);
+        let label_content = RectF::new(rect.x, outer.y, text_label_width, outer.height);
+        let value_content = RectF::new(
+            rect.x + text_label_width, outer.y, rect.width - text_label_width, outer.height,
         );
         let label_metrics = self.label_present().then(|| {
             cx.text_engine
@@ -665,7 +654,7 @@ impl CompactReadout {
         }
         paint_region(
             cx,
-            label,
+            label_content,
             self.label.as_deref().unwrap_or(""),
             self.label_icon,
             m.label_icon_size,
@@ -678,7 +667,7 @@ impl CompactReadout {
         );
         paint_region(
             cx,
-            value,
+            value_content,
             &self.value,
             self.value_icon,
             m.value_icon_size,
@@ -724,6 +713,11 @@ fn text_style(size: f32, weight: FontWeight) -> TextStyle {
         weight,
         ..TextStyle::default()
     }
+}
+
+fn natural_region_width(text_width: f32, icon_width: f32, text: &str, padding: Padding) -> f32 {
+    let gap = if icon_width > 0.0 && !text.is_empty() { 4.0 } else { 0.0 };
+    (text_width + icon_width + gap + padding.horizontal()).ceil()
 }
 
 #[allow(clippy::too_many_arguments)]

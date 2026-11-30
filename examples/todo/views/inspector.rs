@@ -3,66 +3,27 @@ use super::super::views::mounted_mut;
 use chrono::{Datelike, NaiveDate};
 use halcyon::core::app::ScreenContext;
 use halcyon::core::composite_text_edit::CompositeEditOutcome;
-use halcyon::core::layout::{Alignment, Constraints, EdgeInsets, FlexParams, LayoutResult};
-use halcyon::core::math::{RectF, Size, snap_to_physical};
+use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
 use halcyon::core::paint::Color;
 use halcyon::core::popup::{PopupInteractionPolicy, PopupWidthPolicy};
-use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::engines::cell_source::ComboBoxCellEditorSpec;
 use halcyon::model::date_value::DateValue;
 use halcyon::model::selection_resolver::{CommittedValue, OptionId};
 use halcyon::prelude::{Button, Flex, Label, TextField};
-use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::checkbox::Checkbox;
 use halcyon::widgets::color_picker_field::ColorPickerField;
 use halcyon::widgets::combo_box::ComboBox;
 use halcyon::widgets::date_time_picker::{DateTimePicker, DateTimeSelection};
+use halcyon::widgets::divider::Divider;
+use halcyon::widgets::groupbox::GroupBox;
 use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::section_header::{SectionHeader, SectionHeaderEmphasis};
 use halcyon::widgets::spin_box::SpinBox;
 use halcyon::widgets::tag_input::{TagEntry, TagInput, TagItem};
 use halcyon::widgets::text_area::TextArea;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-const INSPECTOR_HEADER_HEIGHT: f32 = 24.0;
-
-struct InspectorHeader(WidgetInternalId);
-
-impl WidgetDowncast for InspectorHeader {
-    fn as_any(&self) -> &dyn std::any::Any { self }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { self }
-}
-
-impl Widget for InspectorHeader {
-    fn id(&self) -> WidgetInternalId { self.0 }
-
-    fn hit_testable(&self) -> bool { false }
-
-    fn layout(&mut self, _: &mut LayoutContext, constraints: Constraints, _: &[NodeId]) -> LayoutResult {
-        let width = if constraints.max_width.is_finite() { constraints.max_width } else { constraints.min_width };
-        LayoutResult::fit(constraints.constrain(Size::new(width, INSPECTOR_HEADER_HEIGHT)))
-    }
-
-    fn paint(&self, cx: &mut PaintContext, rect: RectF, _: &[NodeId]) {
-        let theme = cx.theme;
-        let sf = cx.scene.scale_factor();
-        let run = cx.text_engine.shape("Inspector", theme.typography.font_size);
-        cx.scene.begin_clip(rect, None);
-        cx.scene.push_rect(rect, theme.colors.list.header_background, 0, None);
-        cx.text_engine.draw(
-            &run, snap_to_physical(rect.x, sf) + theme.list_geom.padding_x,
-            rect.y + (rect.height - run.height) * 0.5, theme.colors.typography.secondary, 2, cx.scene,
-        );
-        let width = 1.0 / sf;
-        let bottom = snap_to_physical(rect.bottom(), sf);
-        cx.scene.push_rect(
-            RectF::new(rect.x, bottom - width, rect.width, width),
-            theme.colors.borders.strong, 1, None,
-        );
-        cx.scene.end_clip();
-    }
-}
 
 fn srgb_byte(channel: f32) -> u8 {
     let channel = channel.clamp(0.0, 1.0);
@@ -98,6 +59,7 @@ fn choice(labels: Vec<String>, index: usize) -> ComboBox {
 }
 
 const MIN_FIELD_COLUMN_WIDTH: f32 = 128.0;
+const GROUP_PADDING: f32 = 6.0;
 
 fn field_row(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
     tree.add_child(
@@ -196,9 +158,21 @@ impl Fields {
         );
         tree.set_flex(scroll, FlexParams::flexible(1.0));
         let content = tree.add_child(scroll, Box::new(Flex::row()), None, 0);
-        let root = tree.add_child(content, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        let group = tree.add_child(content, Box::new(GroupBox::empty("Inspector")), None, 0);
+        let root = tree.add_child(group, Box::new(Flex::column().with_spacing(8.0)), None, 0);
+        tree.replace_widget_only(
+            group,
+            Box::new(
+                GroupBox::new(root, "Inspector")
+                    .with_padding(GROUP_PADDING)
+                    .with_label_size(13.0),
+            ),
+        );
         // Once the columns have wrapped, scroll a viewport narrower than one field.
-        tree.set_flex(root, FlexParams::new(1.0, 0.0, MIN_FIELD_COLUMN_WIDTH));
+        tree.set_flex(
+            group,
+            FlexParams::new(1.0, 0.0, MIN_FIELD_COLUMN_WIDTH + 2.0 * GROUP_PADDING),
+        );
         mounted_mut::<ScrollArea>(tree, scroll).wire_content(content);
         let owner = Rc::new(Cell::new(task.id));
 
@@ -320,7 +294,13 @@ impl Fields {
 
         tree.add_child(root, Box::new(Label::new("Tags")), None, 0);
         let tags = tree.add_child(root, Box::new(tags(model, &owner, &task)), None, 0);
-        tree.add_child(root, Box::new(Label::new("Notes")), None, 0);
+        tree.add_child(root, Box::new(Divider::horizontal()), None, 0);
+        tree.add_child(
+            root,
+            Box::new(SectionHeader::new("Notes").with_emphasis(SectionHeaderEmphasis::Subtle)),
+            None,
+            0,
+        );
         let notes = tree.add_child(root, Box::new(notes(&task)), None, 0);
         Self {
             root,
@@ -463,22 +443,13 @@ impl TaskForm {
         let task = planner.draft(id).expect("selected task").clone();
         let revision = planner.editor_revision();
         drop(planner);
-        let root = tree.add_child(parent, Box::new(Flex::column()), None, 0);
-        let header = tree.add_child(root, Box::new(InspectorHeader(WidgetInternalId::new())), None, 0);
-        tree.set_flex(header, FlexParams::fixed(INSPECTOR_HEADER_HEIGHT));
-        let form = tree.add_child(
-            root,
-            Box::new(Flex::column().with_padding(EdgeInsets {
-                top: 2.0,
-                right: 6.0,
-                bottom: 2.0,
-                left: 6.0,
-            })),
+        let root = tree.add_child(
+            parent,
+            Box::new(Flex::column().with_padding(EdgeInsets::all(2.0))),
             None,
             0,
         );
-        tree.set_flex(form, FlexParams::flexible(1.0));
-        let fields = Fields::mount(tree, form, model, task, on_completion);
+        let fields = Fields::mount(tree, root, model, task, on_completion);
         Self {
             root,
             actions: None,

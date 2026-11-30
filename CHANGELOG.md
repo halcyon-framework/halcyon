@@ -6,7 +6,9 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
-- **TODO panel chrome** — Restore the task list's single-pixel viewport edges and continue the column header band above the inspector.
+- **Compact readouts at fractional scale** — Fit captions and values to the assigned content regions so snapped borders and fills no longer trigger premature truncation.
+- **TODO panel chrome** — Restore the task list's single-pixel viewport edges and use a compact Inspector group with a separate Notes section inside the scrolling pane.
+- **Divider visibility** — Draw separators above GroupBox fills so the lines remain visible.
 - **Frosted Glass scratch reuse** — Share scratch textures between ordered glass passes and reuse completed backing with enough capacity. Keep the full sampling regions and existing memory limits while reducing backing allocation during refraction changes.
 - **Abutting TODO split seams** — Add construction-time `SplitPane::with_compact_gutter` with the existing three-unit default and no allocated gutter in compact mode. Both TODO dividers appear during interaction over their shared panel boundary. Retire handle hover on routed subtree exit.
 - **ListView row cursor** — Keep the focused-row perimeter continuous across integrated cells, with active editor cues owning their shared edges.

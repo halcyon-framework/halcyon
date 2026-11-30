@@ -4,7 +4,7 @@
 use crate::core::event::{Event, EventPhase};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, RoundedCorners};
+use crate::core::paint::{Color, LAYER_CONTENT};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
@@ -93,13 +93,10 @@ impl Widget for Divider {
         let by = crate::core::math::snap_to_physical(rect.y, scale);
         let br = crate::core::math::snap_to_physical(rect.x + rect.width, scale);
         let bb = crate::core::math::snap_to_physical(rect.y + rect.height, scale);
-        // Must use push_rounded_rect to route through path pipeline (renders after backgrounds).
-        // push_rect uses rect pipeline which renders BEFORE path pipeline — backgrounds overpaint it.
-        cx.scene.push_rounded_rect(
+        cx.scene.push_rect(
             RectF::new(bx, by, br - bx, bb - by),
             color,
-            RoundedCorners::uniform(0.0),
-            1,
+            LAYER_CONTENT,
             cx.scene_key,
         );
     }
