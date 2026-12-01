@@ -133,18 +133,27 @@ impl StaticSdfMaterial {
         pressed: bool,
     ) -> Result<Self, &'static str> {
         let mut material = Self::resting(dark, scale, half_size, center)?;
-        let srgb: f32 = if dark { 72.0 / 255.0 } else { 224.0 / 255.0 };
-        let base = Color::from_srgb(srgb, srgb, srgb, 1.0);
-        let deltas: [f32; 4] = [0.020, 0.035, 0.060, 0.045];
-        let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
+        let base = if dark {
+            let srgb = 72.0 / 255.0;
+            let base = Color::from_srgb(srgb, srgb, srgb, 1.0);
+            let deltas = [0.020, 0.035, 0.060, 0.045];
+            let linear = |value: f32| Color::from_srgb(value, value, value, 1.0).r;
+            material.light_linear = [
+                linear((srgb + deltas[0]).min(1.0)) - base.r,
+                base.r - linear((srgb - deltas[1]).max(0.0)),
+                linear((srgb + deltas[2]).min(1.0)) - base.r,
+                base.r - linear((srgb - deltas[3]).max(0.0)),
+            ];
+            material.shadow[3] = 0.30;
+            base
+        } else {
+            // HAL-012: this is the measured center of the encoded face profile.
+            // The private V3 shader owns its directional relief and contact falloff.
+            material.light_linear = [0.0; 4];
+            material.shadow = [0.0, 0.0, 1.0, 0.62];
+            Color::from_hex(0xBBBDBC)
+        };
         material.base_linear = [base.r, base.g, base.b, 1.0];
-        material.light_linear = [
-            linear((srgb + deltas[0]).min(1.0)) - base.r,
-            base.r - linear((srgb - deltas[1]).max(0.0)),
-            linear((srgb + deltas[2]).min(1.0)) - base.r,
-            base.r - linear((srgb - deltas[3]).max(0.0)),
-        ];
-        material.shadow[3] = if dark { 0.30 } else { 0.16 };
         material.press_progress = if pressed { 1.0 } else { 0.0 };
         material.validate()?;
         Ok(material)

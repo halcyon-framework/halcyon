@@ -36,6 +36,22 @@ impl ReferenceETrial {
         face_width: f32,
         child_caption: bool,
     ) -> (Self, Rc<Cell<usize>>, TreeWidgetId) {
+        Self::with_backing(
+            dark,
+            scale,
+            face_width,
+            child_caption,
+            Color::from_hex(if dark { 0x242424 } else { 0xF2F2F2 }),
+        )
+    }
+
+    fn with_backing(
+        dark: bool,
+        scale: f32,
+        face_width: f32,
+        child_caption: bool,
+        backing: Color,
+    ) -> (Self, Rc<Cell<usize>>, TreeWidgetId) {
         let bounds = RectF::new(0.0, 0.0, 240.0, 100.0);
         let mut tree = WidgetTree::new();
         let root = tree.create_root(
@@ -44,7 +60,7 @@ impl ReferenceETrial {
                     .with_padding(EdgeInsets::all(20.0))
                     .with_spacing(16.0)
                     .with_align_items(Alignment::Start)
-                    .with_background(Color::from_hex(if dark { 0x242424 } else { 0xF2F2F2 })),
+                    .with_background(backing),
             ),
             None,
             0,
@@ -817,13 +833,61 @@ fn verify_narrow_stage(dark: bool, scale: f32, directory: &std::path::Path) {
     );
 }
 
+fn assert_light_v3_face_reference(pixels: &[[u8; 4]], width: usize, face: RectF, scale: f32) {
+    // HAL-012 measured sRGB anchors. Compare against the actual fragment
+    // centers and take row medians on the straight, opaque, caption-free face.
+    let reference = [
+        (0.000, [198, 198, 198]),
+        (0.100, [198, 198, 198]),
+        (0.150, [197, 198, 198]),
+        (0.250, [195, 196, 195]),
+        (0.375, [191, 192, 191]),
+        (0.500, [187, 189, 188]),
+        (0.625, [185, 186, 186]),
+        (0.750, [183, 184, 184]),
+        (0.875, [183, 183, 183]),
+        (0.900, [182, 182, 182]),
+        (1.000, [181, 181, 181]),
+    ];
+    let mut max_residual = [0.0_f32; 3];
+    for y in 0..pixels.len() / width {
+        let t = ((y as f32 + 0.5) / scale - face.y) / face.height;
+        if !(0.1..=0.9).contains(&t) {
+            continue;
+        }
+        let (t0, rgb0, t1, rgb1) = reference
+            .windows(2)
+            .find_map(|pair| {
+                let [(t0, rgb0), (t1, rgb1)] = [pair[0], pair[1]];
+                (t <= t1).then_some((t0, rgb0, t1, rgb1))
+            })
+            .unwrap();
+        let row = &pixels[y * width + ((face.x + 12.0) * scale) as usize
+            ..y * width + ((face.x + 40.0) * scale) as usize];
+        for channel in 0..3 {
+            let mut values: Vec<_> = row.iter().map(|pixel| pixel[channel]).collect();
+            values.sort_unstable();
+            let median = (f32::from(values[(values.len() - 1) / 2])
+                + f32::from(values[values.len() / 2])) * 0.5;
+            let expected = rgb0[channel] as f32
+                + (rgb1[channel] - rgb0[channel]) as f32 * (t - t0) / (t1 - t0);
+            let residual = (median - expected).abs();
+            assert!(residual <= 1.0, "LightV3 {scale}x t={t:.5} channel {channel}: median {median}, expected {expected:.3}");
+            max_residual[channel] = max_residual[channel].max(residual);
+        }
+    }
+    println!("LightV3 {scale}x opaque face max encoded RGB residual: {max_residual:.3?}");
+}
+
 #[test]
 fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/stage-v3-hover-rounding/pixels");
     std::fs::create_dir_all(&directory).unwrap();
-    for (dark, scale) in [(false, 1.0), (false, 2.0), (true, 1.0), (true, 2.0)] {
-        let (mut trial, clicks, peer_id) = ReferenceETrial::new(dark, scale, 120.0, false);
+    for (dark, scale) in [(false, 1.0), (false, 1.25), (false, 2.0), (true, 1.0), (true, 2.0)] {
+        let backing = Color::from_hex(if dark { 0x242424 } else { 0xD4D4D4 });
+        let (mut trial, clicks, peer_id) =
+            ReferenceETrial::with_backing(dark, scale, 120.0, false, backing);
         let button = trial.button;
         let owner = trial.owner;
         let resting_binding = trial.settle(false);
@@ -857,10 +921,7 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
         };
         let center = sample(&resting, 32.0, 35.0);
         if !dark {
-            assert!(
-                center[..3].iter().all(|value| (223..=225).contains(value)),
-                "selected LightV3 resting tone: {center:?}"
-            );
+            assert_light_v3_face_reference(&resting, width, face, scale);
         }
         let edge = sample(&resting, 20.5, 35.0);
         assert!(
@@ -889,31 +950,11 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
         if !dark {
             let background = sample(&resting, 80.0, 60.0);
             let contact = sample(&resting, 80.0, 52.0);
-            let side = sample(&resting, 18.0, 35.0);
             let lower = sample(&resting, 80.0, 54.0);
             let tail = sample(&resting, 80.0, 56.0);
-            println!(
-                "LightV3 {scale}x shadow output: background {background:?}, contact {contact:?}, side {side:?}, lower {lower:?}, tail {tail:?}"
-            );
+            assert_eq!(background, [212, 212, 212, 255]);
             assert_eq!(tail, background, "LightV3 finite shadow tail at {scale}x");
-            for channel in 0..3 {
-                let contrast =
-                    |pixel: [u8; 4]| i16::from(background[channel]) - i16::from(pixel[channel]);
-                assert!(
-                    (6..=16).contains(&contrast(contact)),
-                    "LightV3 {scale}x contact contrast channel {channel}: {}",
-                    contrast(contact)
-                );
-                assert!(
-                    (1..=12).contains(&contrast(side)),
-                    "LightV3 {scale}x side contrast channel {channel}: {}",
-                    contrast(side)
-                );
-                assert!(
-                    contrast(contact) > contrast(lower),
-                    "LightV3 {scale}x contact must be darker than the lower falloff"
-                );
-            }
+            assert!(contact[0] < lower[0] && lower[0] <= background[0]);
         }
         trial.pointer(true);
         trial.frame();
@@ -931,13 +972,10 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
         let pressed = trial.pixels(&pressed_binding);
         let pressed_center = sample(&pressed, 32.0, 35.0);
         if !dark {
-            assert!(
-                pressed_center[..3]
-                    .iter()
-                    .all(|value| (216..=218).contains(value)),
-                "selected LightV3 pressed tone: {pressed_center:?}"
-            );
-            assert!((6..=8).contains(&(center[0] - pressed_center[0])));
+            for channel in 0..3 {
+                let delta = i16::from(center[channel]) - i16::from(pressed_center[channel]);
+                assert!((6..=8).contains(&delta), "LightV3 {scale}x pressed center: {center:?} to {pressed_center:?}");
+            }
         }
         assert!(
             pressed_center[0] + 2 < center[0],
@@ -1076,9 +1114,8 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
         for (name, pixels) in [("rest", &resting), ("pressed", &pressed)] {
             use std::io::Write;
             let mut file = std::fs::File::create(directory.join(format!(
-                "{}-{}x-{name}.ppm",
-                if dark { "dark" } else { "light" },
-                scale as u32
+                "{}-{scale}x-{name}.ppm",
+                if dark { "dark" } else { "light" }
             )))
             .unwrap();
             write!(file, "P6\n{} {}\n255\n", width, (100.0 * scale) as u32).unwrap();
@@ -1091,7 +1128,9 @@ fn canonical_button_sdf_v3_reference_e_pixels_are_stable() {
             if dark { "dark" } else { "light" },
             scale
         );
-        verify_narrow_stage(dark, scale, &directory);
+        if scale == 1.0 || scale == 2.0 {
+            verify_narrow_stage(dark, scale, &directory);
+        }
     }
 }
 

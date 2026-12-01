@@ -958,3 +958,87 @@ with focused preservation of real Focus/Capture, validation, disabled and
 open popup states. Use the current TextField/ComboBox as the pixel reference
 rather than comparing nominal theme width values. Reuse existing focused
 tests; do not replay unrelated qualification campaigns.
+
+## Reference-calibrated LightV3 Button material (2026-12-01)
+
+**Status: Adopted / Binding, scoped visual correction under HAL-404.** The
+maintainer selects the supplied neutral gray Button detail as the color and
+material reference, not as a layout, raster asset, or size requirement. Replace
+the previous LightV3 resting palette and optical calibration only. This
+supersedes the LightV3-specific fixed face/perimeter/lighting values and the
+fixed 0.16 LightV3 shadow opacity in INV-012-LIGHTV3-SHADOW-REFINEMENT insofar
+as required by the following calibration. It preserves the existing source
+family, ABI, SDF coverage and radius, finite admitted outsets and target
+mapping, deterministic grain, two-cell Rest/Pressed publication and all
+semantic, resource, focus, clipping and lifetime contracts.
+
+**INV-012-LIGHTV3-REFERENCE-COLOR:** Calibrate the actual displayed resting
+material in sRGB, not merely its shader uniform values. For normalized vertical
+position t measured downward through the existing canonical face F, the
+interior color field uses the following measured reference anchors away from
+text, corners and edge relief. Use continuous piecewise-linear interpolation
+between the encoded RGB anchors and the existing correct linear-light
+conversion before premultiplied composition. The small existing deterministic
+grain remains bounded; it does not change the intended row-median palette.
+
+| t | sRGB target |
+|---|---|
+| 0.000 | #C6C6C6 |
+| 0.100 | #C6C6C6 |
+| 0.150 | #C5C6C6 |
+| 0.250 | #C3C4C3 |
+| 0.375 | #BFC0BF |
+| 0.500 | #BBBDBC |
+| 0.625 | #B9BABA |
+| 0.750 | #B7B8B8 |
+| 0.875 | #B7B7B7 |
+| 0.900 | #B6B6B6 |
+| 1.000 | #B5B5B5 |
+
+The material has a fine, continuous, directional perimeter, not a separate
+widget border or FocusCue: upper exterior trough #9D9D9D, straight side
+contact #8C8C8C, lower exterior trough #808080, narrow inward upper highlight
+#E1E1E1, and restrained side highlight approximately #C0C0C0. These are
+measured composed raster targets, not blindly interchangeable raw material
+inputs. Use the existing SDF distance/normal and physical antialias coverage;
+preserve the current 3-logical-unit radius and canonical face size. Calibrate
+the light-only relief and finite shadow response against actual output.
+The shadow must read as contact depth, strongest below the face, falling
+smoothly to the existing backdrop without a hard second outline. At a neutral
+#D4D4D4 reference backing, the sampled lower falloff sequence after the dark
+contact edge is #A5A5A5, #B8B8B8, #C0C0C0, #C7C7C7, #CBCBCB, #CECECE,
+#D1D1D1, then the unchanged backdrop. These are reference observations of
+combined edge and shadow, not proof of a uniquely recoverable alpha kernel.
+Normalize the reference profile from the 78-sample-pixel face height to the
+ordinary 30-logical-unit reference face for optical comparison. Do not copy
+that raster extent into layout or bake the reference into a texture. Keep
+the existing bounded E envelope and no coverage beyond it; only the LightV3
+material's local optical values may be recalibrated.
+
+Preserve the actual dark and historical V1/V2/ChampagneV4 outputs and existing
+Standard and explicitly prepared appearances. LightV3 remains the same
+theme-selected/explicit SDF profile; no new public profile, theme selection,
+material producer or resource path. Its existing DropdownMenu consumer
+continues to consume that same calibrated material, with its independent
+single-trigger geometry and cues unchanged. Preserve genuine press depth
+and the existing relative darker pressed center (six to eight encoded levels
+below rest at the sampled central region), inverted relief and reduced shadow;
+the reference does not select a new hover, press, disabled, Focus or Capture
+semantic state. Actual state cues retain their existing owners.
+
+Acceptance uses real ordinary admitted V3 Rest/Pressed rendered output at
+the canonical 120x30 reference face and existing 1x/2x scales, with a
+representative fractional scale. Compare the row-median RGB values at actual
+sampled normalized positions against the interpolated reference field,
+within one encoded level per channel in the unaffected opaque interior.
+Measure edge troughs, highlight crest and bounded shadow falloff on a matching
+neutral backing, report their actual color residuals and sampled positions.
+Do not claim literal whole-raster identity across different scales,
+backgrounds or unknown source image resampling. Preserve the existing
+input/activation, retained pair identity, focus/capture, clip, grain stability
+and no-idle-work assertions; update only the superseded LightV3 optical
+expectations, keeping Dark expectations intact. Use actual native output and
+the real existing Showcase Button and TODO Button for maintainer visual
+review. A successful numeric comparison is technical evidence, not the
+maintainer's subjective acceptance. No other control family redesign or
+unrelated implementation follows from this correction.

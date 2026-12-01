@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Light SDF Button material** — Calibrate the LightV3 gray face, directional perimeter and contact shadow to the selected reference, including the shared DropdownMenu trigger material.
 - **Light control surfaces** — Add directional input edges, shallow faces and analytic shadows to standalone TextField and closed ComboBox controls, a blue connected SegmentedControl selection, and a blue Slider track with a neutral raised thumb. Preserve explicit appearances and product colors.
 
 ## [0.273.1-beta] — 2026-12-01
