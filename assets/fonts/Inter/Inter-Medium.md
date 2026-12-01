@@ -59,3 +59,7 @@ for index, (tag, value) in enumerate(sorted(tables.items())):
 pack_into(">I", font, adjustment, (0xB1B0AFBA - checksum(font)) & 0xFFFFFFFF)
 (directory / "Inter-Medium.ttf").write_bytes(font)
 ```
+
+## Inter Medium 475
+
+`Inter-Medium475.ttf` uses the same source, license, HarfBuzz version, and procedure. Set `wght=475` and keep `opsz=14`. Assert the parsed weight is 475. Keep name ID 1 as `Inter`, set ID 2 to `Medium 475` and ID 4 to `Inter Medium 475`, and use `Inter-Medium475` for ID 6 and as the final part of ID 3. Write the result to `Inter-Medium475.ttf`. The static face supplies the lighter stock Light PropertyEditor captions.

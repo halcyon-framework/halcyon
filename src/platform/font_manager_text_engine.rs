@@ -285,6 +285,8 @@ impl FontManagerTextEngine {
         assert_eq!(registered, font_id, "primary default identity remains unchanged");
         manager.register_default_ui_medium(system_font_provider::load_embedded_inter_medium())
             .expect("embedded Inter Medium must be admitted");
+        manager.register_ui_caption(system_font_provider::load_embedded_inter_medium_475())
+            .expect("embedded Inter 475 must be admitted");
         manager
     }
     /// Create a new FontManagerTextEngine with the legacy embedded Inter font.
@@ -395,6 +397,8 @@ impl FontManagerTextEngine {
         for face in self.catalog.faces() {
             let id = if self.catalog.is_default_ui_medium(face.binding.font_id()) {
                 manager.register_default_ui_medium(face.binding.data().clone())?
+            } else if self.catalog.is_ui_caption(face.binding.font_id()) {
+                manager.register_ui_caption(face.binding.data().clone())?
             } else {
                 manager.register_font_asset(FontAsset {
                     family_name: face.binding.family_name().to_string(),
@@ -855,7 +859,12 @@ mod tests {
         // This is the exact manager handoff used by WgpuRenderer bootstrap.
         let manager = bootstrap.bootstrap_font_manager().unwrap();
         let catalog = manager.face_catalog();
-        assert_eq!(catalog.faces().count(), 5);
+        assert_eq!(catalog.faces().count(), 6);
+        let caption_binding = catalog.ui_caption_binding(Default::default()).unwrap();
+        let caption_face = caption_binding.face();
+        let parsed = ttf_parser::Face::parse(caption_face.data(), 0).unwrap();
+        assert_eq!(parsed.weight().to_number(), 475);
+        assert!(!parsed.is_variable() && !parsed.is_italic());
         let backend =
             BootstrapRasterizer::from_font_data(bootstrap.font_data().clone(), bootstrap.font_id())
                 .unwrap();
@@ -924,6 +933,14 @@ mod tests {
                 "requested style must produce actual different ink"
             );
         }
+        assert!(ids.insert(caption_face.font_id()));
+        let (_, keys) = engine
+            .shape_bound_with_keys(caption, 24.0, &caption_binding)
+            .unwrap();
+        let bitmap = engine.rasterize_bound_glyph(&keys[0], 1.0).unwrap();
+        let coverage = |pixels: &[u8]| pixels.iter().map(|&alpha| u32::from(alpha)).sum::<u32>();
+        let ink = coverage(&bitmap.pixels);
+        assert!(coverage(&bitmaps[0].2) < ink && ink < coverage(&bitmaps[1].2));
     }
 
     #[test]

@@ -39,7 +39,6 @@ fn paint_tab_face(
     recipe: &TabBarRecipe,
     active: bool,
     hovered: bool,
-    focus_width: Option<f32>,
 ) {
     let extent = face.width.min(face.height);
     if extent <= 0.0 {
@@ -49,26 +48,85 @@ fn paint_tab_face(
     let layer = LAYER_CONTENT + 2;
     let surface = if active { &recipe.selected } else if hovered { &recipe.hovered } else { &recipe.inactive };
     let pixel = cx.one_px();
-    let edge_width = focus_width.unwrap_or(pixel);
-    let edge_color = if focus_width.is_some() {
-        cx.theme.colors.borders.focus
-    } else {
-        surface.edge
-    };
     // The asymmetric clip preserves all four radii through scene lowering.
     cx.scene.begin_clip(face, Some(RoundedCorners::new(radius, radius, 0.0, 0.0)));
-    cx.scene.push_rect(face, edge_color, layer, None);
+    cx.scene.push_rect(face, surface.edge, layer, None);
     cx.scene.end_clip();
     for (i, gradient) in [&surface.inner_edge, &surface.face].into_iter().enumerate() {
-        let inset = edge_width + pixel * i as f32;
+        let inset = pixel * (i + 1) as f32;
         if extent > 2.0 * inset {
-            let bounds = face.expand(-inset);
+            // Both layers reach the shared rail. Only the top and sides have a lip.
+            let bounds = RectF::new(face.x + inset, face.y + inset, face.width - 2.0 * inset, face.height - inset);
             let upper = (radius - inset).max(0.0);
             cx.scene.begin_clip(bounds, Some(RoundedCorners::new(upper, upper, 0.0, 0.0)));
             cx.scene.push_gradient_rect(bounds, 0.0, gradient, layer + i as u32 + 1, None);
             cx.scene.end_clip();
         }
     }
+}
+
+fn tab_focus_mark(
+    face: RectF,
+    clip: RectF,
+    caption: RectF,
+    center_y: f32,
+    stroke: f32,
+    scale: f32,
+) -> Option<(RectF, RoundedCorners)> {
+    // Work in physical pixels so snapping cannot consume either clearance.
+    let left = ((face.x * scale).round() + 1.0).max((clip.x * scale).ceil());
+    let right = ((face.right() * scale).round() - 1.0).min((clip.right() * scale).floor());
+    let top = ((face.y * scale).round() + 1.0).max((clip.y * scale).ceil());
+    let bottom = ((face.bottom() * scale).round() - 1.0).min((clip.bottom() * scale).floor());
+    if right - left < 1.0 || bottom - top < 1.0 {
+        return None;
+    }
+
+    let center_y = center_y * scale;
+    let centered_height = (2.0 * (center_y - top).min(bottom - center_y)).floor();
+    let preferred_diameter = (stroke * scale)
+        .round()
+        .max(2.0)
+        .min(centered_height)
+        .min(right - left);
+    let caption_left = (caption.x * scale).floor();
+    let caption_right = (caption.right() * scale).ceil();
+    for (edge, reserve, leading) in [
+        (caption_left, caption_left - left, true),
+        (caption_right, right - caption_right, false),
+    ] {
+        let gap = if reserve >= preferred_diameter + 3.0 { 3.0 } else { 1.0 };
+        let diameter = preferred_diameter.min(reserve - gap);
+        if diameter >= 2.0 {
+            let x = if leading {
+                (edge - gap - diameter).min(right - diameter)
+            } else {
+                (edge + gap).max(left)
+            };
+            let y = (center_y - diameter * 0.5).round();
+            let size = diameter / scale;
+            return Some((
+                RectF::new(x / scale, y / scale, size, size),
+                RoundedCorners::uniform(size * 0.5),
+            ));
+        }
+    }
+
+    let above = (caption.y * scale).floor().min(bottom) - 1.0;
+    let below = (caption.bottom() * scale).ceil().max(top);
+    let y = if above >= top {
+        above
+    } else if below + 1.0 <= bottom {
+        below
+    } else {
+        return None;
+    };
+    let width = (right - left).min(6.0);
+    let x = (caption.center().x * scale - width * 0.5).round().clamp(left, right - width);
+    Some((
+        RectF::new(x / scale, y / scale, width / scale, 1.0 / scale),
+        RoundedCorners::uniform(0.0),
+    ))
 }
 
 /// Opaque tab identity for external coordination.
@@ -288,12 +346,11 @@ impl Widget for TabBar {
         // overflow policy). Content outside the viewport is clipped.
         cx.scene.begin_clip(rect, None);
 
+        let rail_y = snap_to_physical(rect.bottom(), cx.scale_factor) - cx.one_px();
         if let Some(recipe) = &recipe {
             cx.scene.push_gradient_rect(rect, 0.0, &recipe.rail, LAYER_CONTENT, None);
-            let pixel = cx.one_px();
-            let bottom = snap_to_physical(rect.bottom(), cx.scale_factor);
             cx.scene.push_rect(
-                RectF::new(rect.x, bottom - pixel, rect.width, pixel),
+                RectF::new(rect.x, rail_y, rect.width, cx.one_px()),
                 recipe.boundary,
                 LAYER_CONTENT + 1,
                 None,
@@ -327,7 +384,7 @@ impl Widget for TabBar {
             // Background
             let is_active = self.active_tab == Some(*id);
             let is_hovered = self.hovered_index == Some(i) && *enabled && (!mechanical || !self.disabled);
-            if let Some(recipe) = &recipe {
+            let face = if let Some(recipe) = &recipe {
                 let scale = cx.scale_factor;
                 let inset = if abs_rect.width.min(abs_rect.height) > 2.0 { 1.0 } else { 0.0 };
                 let left = snap_to_physical(abs_rect.x, scale);
@@ -337,16 +394,9 @@ impl Widget for TabBar {
                 });
                 let right = snap_to_physical(boundary, scale);
                 let top = snap_to_physical(abs_rect.y + inset, scale);
-                let bottom = snap_to_physical(abs_rect.bottom() - inset, scale);
-                let face = RectF::new(left, top, right - left, bottom - top);
-                paint_tab_face(
-                    cx,
-                    face,
-                    recipe,
-                    is_active,
-                    is_hovered,
-                    focused.then_some(stroke),
-                );
+                let face = RectF::new(left, top, right - left, rail_y - top);
+                paint_tab_face(cx, face, recipe, is_active, is_hovered);
+                Some(face)
             } else {
                 let bg = if is_active {
                     controls.background_pressed
@@ -368,7 +418,8 @@ impl Widget for TabBar {
                         indicator_rect, cx.theme.colors.borders.focus, LAYER_CONTENT + 1, None,
                     );
                 }
-            }
+                None
+            };
 
             // Text label
             let text_color = if !*enabled || (mechanical && self.disabled) {
@@ -391,14 +442,31 @@ impl Widget for TabBar {
                 None,
             );
 
-            if focused && !mechanical {
-                cx.scene.push_border_rect(
-                    abs_rect,
-                    cx.theme.colors.borders.focus,
-                    stroke,
-                    LAYER_FOCUS,
-                    None,
-                );
+            if focused {
+                if let Some(face) = face {
+                    // A small graphite mark locates the keyboard target without
+                    // competing with the active tab's perimeter.
+                    let caption = RectF::new(text_x, text_y, run.width, run.height);
+                    if let Some((mark, corners)) = tab_focus_mark(
+                        face, rect, caption, abs_rect.center().y, stroke, cx.scale_factor,
+                    ) {
+                        cx.scene.push_rounded_rect(
+                            mark,
+                            cx.theme.light_authority_rim(false).0,
+                            corners,
+                            LAYER_CONTENT + 7,
+                            None,
+                        );
+                    }
+                } else {
+                    cx.scene.push_border_rect(
+                        abs_rect,
+                        cx.theme.colors.borders.focus,
+                        stroke,
+                        LAYER_FOCUS,
+                        None,
+                    );
+                }
             }
         }
 
@@ -563,6 +631,75 @@ mod tests {
     use crate::widgets::label::Label;
     use std::sync::Arc;
     use std::time::Instant;
+
+    #[test]
+    fn tab_bar_compact_focus_mark_fits_caption_reserve() {
+        use crate::core::text_engine::TextEngine;
+        use crate::core::theme::DensityMode;
+
+        let theme = Theme::light_with_density(DensityMode::Compact);
+        let mut control = TabBar::new(tab_bar_sink());
+        control.set_tabs(&[(TabId(1), "I", true)]);
+        control.set_active_tab(Some(TabId(1)));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(control), None, 0);
+        let owner = tree.widget_id_for_node(root).unwrap();
+        let mut text = FontManagerTextEngine::new();
+        text.set_scale(1.0);
+        let icons = crate::core::icons::builtin_registry();
+        let constraints = Constraints::tight(Size::new(80.0, theme.geometry.button.height));
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        harness.frame_with_appearance(
+            &mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY,
+        );
+        router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+        let frame = harness.frame_with_appearance(
+            &mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY,
+        );
+        assert!(frame.scene_built && !frame.needs_next_frame);
+
+        let fragment = harness.local_fragment(owner).unwrap();
+        let [SceneNode::Clip(clip)] = fragment.as_ref() else {
+            panic!("TabBar viewport");
+        };
+        let caption = clip.children.iter().find_map(|node| match node {
+            SceneNode::Text(text) => Some(text.position),
+            _ => None,
+        }).unwrap();
+        let marks: Vec<_> = clip.children.iter().filter_map(|node| match node {
+            SceneNode::RoundedRect(mark) if mark.z_index == LAYER_CONTENT + 7 => Some(mark),
+            _ => None,
+        }).collect();
+        let old_x = (caption.x - 2.0 - 3.0).round();
+        assert!(old_x < clip.rect.x + 2.0, "this Compact allocation rejected the old dot");
+        assert_eq!(marks.len(), 1);
+        let mark = marks[0];
+        assert_eq!((mark.rect.width, mark.rect.height), (2.0, 2.0));
+        assert_eq!(mark.color, theme.light_authority_rim(false).0.into());
+        assert!(mark.rect.x >= clip.rect.x + 1.0);
+        assert!(mark.rect.right() + 1.0 <= caption.x);
+        assert_eq!(mark.rect.center().y, clip.rect.center().y);
+
+        // The same placement keeps the cue visible if scrolling crops the leading reserve,
+        // and if the viewport is too narrow to expose a side reserve at all.
+        let face = RectF::new(0.0, 1.0, 14.0, 22.0);
+        let caption = RectF::new(4.0, 5.0, 6.0, 14.0);
+        let (scrolled, _) = tab_focus_mark(
+            face, RectF::new(0.0, 0.0, 4.0, 24.0), caption.translate(5.0, 0.0), 12.0, 1.0, 1.0,
+        ).unwrap();
+        assert_eq!(scrolled, RectF::new(2.0, 11.0, 2.0, 2.0));
+        let (trailing, _) = tab_focus_mark(
+            face, RectF::new(3.0, 0.0, 11.0, 24.0), caption, 12.0, 1.0, 1.0,
+        ).unwrap();
+        assert_eq!(trailing, RectF::new(11.0, 11.0, 2.0, 2.0));
+        let (line, _) = tab_focus_mark(
+            face, RectF::new(4.0, 0.0, 6.0, 24.0), caption, 12.0, 1.0, 1.0,
+        ).unwrap();
+        assert_eq!(line, RectF::new(4.0, 4.0, 6.0, 1.0));
+        assert!(!line.intersects(&caption));
+    }
 
     #[test]
     fn tab_bar_keyboard_navigation_skips_disabled_boundaries() {

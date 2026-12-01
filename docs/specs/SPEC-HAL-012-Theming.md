@@ -1317,15 +1317,30 @@ authority cue. Preserve its layout, actual text/child editor geometry and
 value semantics. The Track-specific drag appearance and cursor rule is
 unchanged; other track/dial/body materials are outside this correction.
 
-For the ordinary default Light TagInput, committed or currently working
-chips use a subtle raised neutral face (#F2F4F5 to #DFE3E6), a continuous
-one-physical-pixel #B5B9BC perimeter and a restrained inward highlight.
-Keep the existing chip bounds, radius, label, close affordance and
-overflow geometry. No detached shadow extending over a neighboring chip,
-no additional hit target, and no new selection or close state. Keep
-the existing real validation flash, unavailable/disabled presentation,
-hovered-close feedback and explicit custom colors. The chip is a value
-representation, not an ordinary action Button.
+For the ordinary enabled standalone stock Light TagInput in Chips mode,
+committed or currently working chips use a raised neutral face
+(#FBFCFC to #DDE3E7), a one-physical-pixel #B5B9BC perimeter
+and a one-physical-pixel inner band (#FFFFFF to #C9D1D6).
+Retain the existing chip material admission and actual chip radius,
+label, close rectangle, and overflow geometry. No detached shadow.
+
+The existing close region of an interactive non-flashing chip receives
+a small circular recessed well. At rest its rim is #A6B2B9, face
+#E4E9EC, and close ink #414D55. On actual close-region hover the rim
+is #858F97, face is the resolved controls.background_hover, and ink
+is the resolved typography.primary. Center the well in the actual
+close rectangle; its diameter is the smaller close extent minus
+two logical units, rounded down to physical pixels. Snap its position,
+use a one-physical-pixel rim, and paint the existing built-in vector
+CLOSE icon above the well in the same bounds. This is purely local
+decoration of the existing removal affordance, not a new Button,
+hit target, state, selection or commit mechanism. Where the well
+cannot contain a positive inner extent, the vector icon is unavailable,
+or the relevant close colors are explicitly customized, preserve
+the existing close-glyph path. Preserve validation flash,
+unavailable/disabled, integrated, no-match creation, Dark and
+custom appearance paths and all actual input/commit semantics.
+The chip remains a value representation, not an ordinary action.
 
 In the actual TagInput popup, the existing owner-painted per-item check
 indicator uses the same refined Light Checkbox palette and bounded
@@ -1535,47 +1550,69 @@ low-relief face within its allocation. The maintainer's direct
 correction of 2026-12-01 at 18:12 UTC removes the previous
 one-physical-pixel inter-cell clearance. Neighboring faces meet
 at the common snapped allocation boundary; the terminal face
-likewise ends at its snapped allocation edge. Keep existing
-face height/inset, radius 3 logical bounded by the face, and
-unchanged allocations. Round only the upper-left and upper-right
-corners; both lower corners remain square in every material
-layer and state. Reduce upper radii for the inner insets,
-preserving zero lower radii. Use existing asymmetric rounded
-geometry and bounded gradient clipping. Do not change the rail,
-logical allocations or hit/scroll geometry. Each face retains
-its actual fine perimeter; adjacent edges meet without an
-additional independent separator or artificial clearance.
+likewise ends at its snapped allocation edge. Keep
+the established top inset, radius 3 logical bounded by the face,
+and unchanged allocations. Round only the upper-left and upper-right
+corners; both lower corners remain square in every material layer
+and state. Reduce upper radii for the inner insets, preserving zero
+lower radii. Use existing asymmetric rounded geometry and bounded
+gradient clipping. The exterior, inner band and face all terminate
+at the top of the existing continuous snapped one-physical-pixel
+lower rail boundary. Only the top and side edges receive individual
+perimeters and inner bands: no individual bottom lip, baseline gap
+or raised tab displacement. Do not change the rail's allocation,
+logical tab allocations or hit/scroll geometry. Adjacent edges meet
+without an additional independent separator or artificial clearance.
 The normal inactive exterior is #B7BABD, inner band #FFFFFF
 to #D1D3D5, face #F5F6F6 to #E1E3E4. The enabled inactive hover
 exterior is #A3A6A8 and face #FCFCFC to #E9EBEC with the same
 bounded inner band. The actual externally selected tab reads
 as optically raised toward the viewer, not displaced upward.
-Its exterior is #929598, inner band #FFFFFF to #C2C6C9, and
+Its exterior is #6D757B, inner band #FFFFFF to #C2C6C9, and
 face #FDFEFE to #E0E4E6. Ordinary rest outer and inner-band
-widths are one physical pixel each. No detached shadow or
-change to face placement. Remove the blue selection indicator
-from the stock Light presentation. The selected material is
-the selection indication.
-The maintainer's 18:06 and 18:07 UTC corrections require the
-keyboard cue to follow the same tab silhouette and the text
-not to change apparent size on selection. All stock Light tab
-captions use the same Regular shaping, existing font size,
-primary enabled foreground and existing centered placement.
-Preserve the established selection-independent maximum
-Regular/Medium measurement reservation. Preserve disabled
+widths are one physical pixel each. No detached shadow.
+The higher-contrast selected top/side perimeter belongs solely
+to the actual selected TabId, independently of framework focus.
+It remains present while working inside the selected content.
+The selected material is the selection indication; the stock
+Light blue selection hint remains removed.
+
+All stock Light tab captions use the same Regular shaping,
+existing font size, primary enabled foreground and existing
+centered placement. Preserve the established selection-independent
+maximum Regular/Medium measurement reservation. Preserve disabled
 muted foreground and no active hover on unavailable items.
-The actual qualified current roving-focus cue uses the
-existing configured focus color and width as the exterior
-edge of that same upper-rounded, lower-square material, with
-the inner band and face inset accordingly. No independent
-square focus enclosure. The cue follows actual keyboard
-ownership, not active selection. Preserve explicit product
-colors and Dark. These scoped appearance decisions supersede
-the earlier Light tab clearance, selected inset lip, selected
-Medium caption, blue selection accent and separate rectangular
-focus projection, not HAL-219/HAL-404's semantic contracts.
-Do not add navigation capability, new layout state, or modify
-SDF Button material.
+The maintainer's latest direct correction supersedes the earlier
+focus-as-perimeter decision. The independent current eligible
+roving keyboard focus is indicated by a small graphite dot
+(#505457) in the existing leading caption reserve, not by altering
+the selected or inactive material. The dot diameter is the
+existing positive finite focused width snapped to physical pixels,
+with a minimum of two physical pixels; its center is vertically
+aligned to the tab, with a preferred three physical pixels
+of clearance before the centered caption. Snap its position.
+Where that preferred gap does not fit, reduce the gap to one
+physical pixel and bound the diameter by the actual available
+leading reserve. Keep at least one physical pixel of separation
+from the edge and caption. Use the same rule for trailing
+reserve only when the leading reserve cannot fit a mark.
+If neither side can fit, use a short graphite horizontal mark
+within the available interior reserve above or below the caption
+(one physical pixel thick, at most six physical pixels long).
+Do not overlap caption ink or extend allocated geometry. This
+fallback is needed in compact density and narrow configured
+geometry; the ordinary eligible cue must not disappear merely
+because the preferred clearances fail. Only a genuinely
+degenerate/clipped extent that cannot contain a physical-pixel
+mark may omit it. No focus-dependent material perimeter.
+A zero configured focus width retains its existing explicit suppression meaning.
+Preserve existing actual keyboard eligibility, internal focus
+identity, reveal, clip and retirement; preserve nonstock palette
+and Dark presentation. These scoped appearance decisions
+supersede the prior full perimeter/inset and focus-as-perimeter
+clauses, not HAL-219/HAL-404's semantic contracts. Do not add
+navigation capability, new layout state, or modify SDF Button
+material.
 
 Qualification: actual ordinary native Showcase and TODO, nearest
 existing focused selector, Slider/RangeSlider, navigation and
@@ -1717,17 +1754,20 @@ click affordances to PropertyEditor or TreeView headers that
 do not possess those operations.
 
 Use ordinary primary foreground and genuine Medium (500)
-for stock Light column titles at the existing font size,
-with the existing text inset and canonical baseline. Retain
-the existing fixed column widths, heights, density and clips.
-Where the current view has title-dependent autosize, measure
-the actual new styled title in its existing measurement path,
-including existing indicator/clip reservation. Existing
-layout-published font metrics may carry the resolved
-measurement style; do not add a second geometry owner, font
-bootstrap or scan rows outside the existing visible-row
-autosize contract. Explicit typography overrides and Dark
-retain their existing presentation.
+for stock Light ListView and TreeView column titles. The stock
+Light PropertyEditor column titles instead use the explicitly
+admitted genuine upright Inter 475 caption face under HAL-048's
+scoped caption extension. This lighter optical weight is local
+to PropertyEditor, not a change to ordinary Medium resolution.
+Keep the existing font sizes, text insets, canonical baselines,
+fixed column widths, heights, density and clips. Where the
+current view has title-dependent autosize, measure the actual
+styled title in its existing measurement path, including
+existing indicator/clip reservation. Existing layout-published
+font metrics may carry the resolved measurement style; no
+second geometry or font owner and no scan outside the existing
+visible-row autosize contract. Explicit typography overrides
+and Dark retain their existing presentation.
 
 Keep the data body calm and flat, without repeated rounded
 cards or gradients across rows. The ordinary ListView's
@@ -1751,7 +1791,8 @@ menus, dropdowns, standalone controls or other consumers.
 PropertyEditor Section and SubSection remain continuous
 nonselectable full-width bands under HAL-260A. Stock Light
 Section face #ECEEEF to #DDE0E2; SubSection face #F3F4F4
-to #E7E9EA. The actual band caption uses real Medium at the
+to #E7E9EA. The actual band caption uses the same admitted
+Inter 475 face as the PropertyEditor column titles, at the
 existing size and indentation/baseline. Preserve current
 band hover and focus overlay modulation and complete
 band-width label clip. Retain the single existing archetype
@@ -1835,3 +1876,70 @@ Build ordinary native Showcase and TODO and check ordinary
 locked WASM for both changed consumers. No new rendering,
 layout, data, input or release mechanism. The maintainer
 owns subjective visual acceptance.
+
+## Light canvas and recessed GroupBox (2026-12-01)
+
+**Status: Adopted / Binding appearance refinement.** The maintainer
+approved the proposed warmer background and recessed functional grouping
+treatment. This is a Theme/GroupBox appearance correction under HAL-404,
+not a new container, layout, clipping or interaction contract.
+
+The stock Light main canvas role (SurfaceColors::base0) is #ECEBE8,
+replacing #F7F7F7. It remains a flat opaque color, without an
+application-wide gradient, texture or shadow. Use the existing Theme
+surface role and existing root/Panel background path; do not hardcode a
+Showcase-only backdrop. Other surface roles, actual data backgrounds,
+control recipes, semantic accents, Dark and explicitly authored
+backgrounds retain their existing values. Check the actual consumers of
+base0 so the new default does not disable a stock recipe accidentally.
+
+The ordinary stock Light GroupBox is a shallow recessed functional
+region rather than a raised card. Its single opaque interior is
+#E7E6E3. The frame uses a bounded radius of 4 logical units and a
+one-physical-pixel exterior band (#C8C6C3 at the top to #D0CECB at
+the bottom). A one-physical-pixel inner band runs from #D8D6D3 to
+#F6F5F2. Reduce the radius with each inset; bound all extents to the
+actual allocated frame and omit a band when no positive interior
+remains. This is a restrained directional inset relief, with no external
+drop shadow and no separate decorative title badge.
+
+Retain the existing Layout-owned fieldset legend position, top-edge
+opening, content padding, child allocation, intrinsic height and
+content_size propagation, including both the wrapped-child and
+standalone multiple-child constructions. The caption uses genuine
+Medium shaping at the actual configured label_size, with matching
+measurement and painting through the existing text owner. Preserve
+explicit font size, actual baseline policy and clipped long-title
+behavior; only metrics legitimately required by the resolved style
+may affect the existing legend layout. Use the existing label position
+and bounded gap in the top edge of BOTH perimeter bands. The title
+has no separate chip fill, rectangular/rounded outline or elevation.
+Leave a genuine opening in the edge, not an opaque rectangle that
+erases a previously painted border or assumes the color behind the
+GroupBox. The body remains one calm flat surface. A blank title leaves
+an uninterrupted top edge. Caption and decoration stay within the
+actual GroupBox bounds, with correct existing local Z below child
+controls and their overlays. No change to descendant clipping, hit
+testing, focus, layout ownership or overlay geometry.
+
+Resolve optical values in the existing Theme owner. Admit the new
+GroupBox material only for the ordinary stock Light palette without
+an explicit instance background, border or label-color override.
+Preserve existing explicit backgrounds, borders, label colors and
+nonstock/Dark presentation, including their existing legend path.
+Explicit padding and label_size remain effective in the new ordinary
+material. Do not introduce a second font resolver or change global
+weight semantics. Reuse existing scene gradients, rounded clipping,
+physical snapping and retained paint owners; no new renderer pipeline,
+feature gate, scheduler, public appearance API or child widget.
+
+Verify the actual ordinary Showcase Inputs and Controls, Workbench
+wrapping and TODO Inspector. Nearest focused GroupBox legend,
+title-change/retention, FlowGrid, actual Metal GroupBox/TagInput and
+existing custom appearance cases suffice. Confirm genuine bounded
+edge interruption, no caption chip, text visible at configured size,
+long and empty captions, narrow/zero-padding geometry, 1x and
+fractional/2x output, unchanged child allocations and settled reuse.
+Preserve valid earlier custom/Dark evidence; qualify only changed
+optical expectations. No broad replay. The maintainer retains
+subjective visual acceptance.

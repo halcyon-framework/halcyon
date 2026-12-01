@@ -226,7 +226,7 @@ switching.
 | Scroll in popup | Scroll item list |
 | Hover popup item | Update highlight + recompute ghost |
 | Hover affordance icon | Visual feedback (background highlight + color shift) |
-| Hover chip × | Visual feedback (circular background + darkened × text) |
+| Hover chip close region | Visual feedback under INV-276-R7; removal ownership unchanged |
 
 ---
 
@@ -421,12 +421,18 @@ All affordance regions show hover feedback (rounded background via
 Icon colors shift on hover (brighten +30% lerp toward white) and press
 (darken ×0.7 RGB).
 
-**INV-276-R7: Chip × Hover Feedback**
+**INV-276-R7: Chip Close Hover Feedback**
 
-When the mouse hovers over a chip's × region, a circular background appears
-behind the × character (`controls.background_hover`, border-radius = 50%)
-and the × text color shifts from `typography.muted` to `typography.primary`.
-This provides clear affordance that the × is clickable.
+For the ordinary stock Light chip admitted by HAL-012's "Numeric fields
+and TagInput values" clause, the existing close region uses the recessed
+well and vector CLOSE mark specified there. Its actual hovered-close
+state changes the well and icon appearance; it does not change hit
+geometry, activation, or the committed/working-set transaction.
+
+For all other chip presentations, retain the existing circular hover
+background (controls.background_hover, radius 50%) and close text color
+shift from typography.muted to typography.primary. No new close-state
+owner or independent action is introduced.
 
 ---
 

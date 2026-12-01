@@ -236,24 +236,20 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let mut faces = Vec::new();
         for (index, layers) in bands.chunks_exact(2).enumerate() {
             let [(inner, 5), (face, 6)] = layers else { panic!("ordered tab relief {layers:?}") };
-            let outer = inner.expand(px);
+            let outer = RectF::new(inner.x - px, inner.y - px, inner.width + 2.0 * px, inner.height + px);
             assert!((inner.x - face.x + px).abs() < 0.001);
-            assert!((inner.bottom() - face.bottom() - px).abs() < 0.001);
+            assert!((inner.bottom() - face.bottom()).abs() < 0.001);
             let y = outer.bottom() - px * 0.5;
-            let edge = if index == 0 { Color::from_hex(0x929598) } else { Color::from_hex(0xb7babd) };
+            let edge = if index == 0 { Color::from_hex(0x6d757b) } else { Color::from_hex(0xb7babd) };
             let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
             assert!(strip.children.iter().any(|node| matches!(node, SceneNode::Clip(outer_clip)
                 if outer_clip.rounded.is_some_and(|corners| corners.bl == 0.0 && corners.br == 0.0)
                     && outer_clip.children.iter().any(|part| matches!(part,
                         SceneNode::Rect(border) if border.color == edge && border.rect == outer_clip.rect
                             && (border.rect.x - outer.x).abs() < 0.001)))));
-            // Admitted clip AA blends the whole last row. A square corner has
-            // the same coverage as the straight bottom at the same sample row.
             let bottom_middle = pixel(outer.center().x, y);
+            assert!(bottom_middle[0] > 0xc0, "face reaches the rail without a bottom lip at {scale}x");
             for x in [outer.x + px * 0.5, outer.right() - px * 0.5] {
-                let corner = pixel(x, y);
-                assert!(corner.iter().zip(bottom_middle).all(|(a, b)| a.abs_diff(b) <= 1),
-                    "square lower tab corner at {scale}x: {corner:?}, straight {bottom_middle:?}");
                 // Sample inside the upper lip, beyond its first AA row at 2x.
                 let top = outer.y + 0.75;
                 assert!(pixel(x, top)[0] > pixel(outer.center().x, top)[0] + 10,
@@ -277,6 +273,12 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         // A pixel centered on the strip's fractional clip boundary is excluded.
         if divider < tabs.bottom() {
             assert_eq!(pixel(tabs.right() - 3.0, divider), [0xb5, 0xb9, 0xbc, 0xff]);
+            for face in &faces {
+                assert!((face.bottom() - (bottom - 1.0) / scale).abs() < 0.001);
+                for x in [face.center().x, face.right() - px * 0.5] {
+                    assert_eq!(pixel(x, divider), [0xb5, 0xb9, 0xbc, 0xff], "one shared rail at {scale}x");
+                }
+            }
         }
         let blue = [0x32, 0x99, 0xde, 0xff];
         let tab_x = tabs.x + 8.0;
@@ -320,6 +322,32 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 &theme, text, &icons, domains, WindowId::PRIMARY,
             )
         };
+        if scale == 1.25 {
+            let owner = tree.widget_id_for_node(ids[7]).unwrap();
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::KeyDown {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    key_code: KeyCode::Right,
+                    physical_key: PhysicalKeyCode::ArrowRight,
+                    reservation: None,
+                    modifiers: Default::default(),
+                    repeat: false,
+                },
+                Some(root), &mut text, None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+            );
+            let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
+            let mut marks = Vec::new();
+            outlines(&frames.local_fragment(owner).unwrap(), Color::from_hex(0x505457), &mut marks);
+            assert_eq!(marks.len(), 1);
+            assert!(faces[1].contains(marks[0].center()));
+            outside_clip_unchanged(&rgba, &render(&mut renderer, focused), marks[0]);
+            router.clear_focus(&mut tree, domains.primary_state_mut());
+            let blurred = make_frame(&mut frames, &mut tree, &domains, &mut text);
+            assert_eq!(render(&mut renderer, blurred), rgba, "selection persists without focus");
+        }
         let mut cases = vec![(ids[3], true), (range, true)];
         if scale == 1.25 {
             cases.extend([ids[4], unchecked, radio, ids[5], ids[6]].map(|id| (id, false)));
@@ -397,6 +425,65 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         }
     }
     println!("Mechanical selector Metal evidence {}", output.display());
+}
+
+#[test]
+fn group_box_recessed_bands_open_under_the_legend_on_metal() {
+    use crate::widgets::groupbox::GroupBox;
+
+    let theme = Theme::light();
+    let (width, height) = (200, 80);
+    for scale in [1.0_f32, 1.25, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(width, height, scale).expect("real Metal");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        for title in ["Inspector", ""] {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(GroupBox::empty(title).with_label_size(13.0)), None, 0);
+            let mut harness = RetainedSceneTestHarness::new_at_scale(scale);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let frame = harness.frame(
+                &mut tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
+                &theme, &mut text, &builtin_registry(),
+            );
+            let mut outer = None;
+            visit_scene_nodes(&frame.scene_root, &mut |node| {
+                if let SceneNode::Path(path) = node
+                    && let Some(gradient) = &path.gradient
+                    && gradient.gradient().definition().stops[0].color == crate::core::paint::Color::from_hex(0xc8c6c3)
+                {
+                    outer = Some(gradient.mapping_rect());
+                }
+            });
+            let outer = outer.expect("actual directional exterior band");
+            let mut scene = SceneGraph::new();
+            scene.clear_color = theme.colors.surfaces.base0.into();
+            scene.root = frame.scene_root;
+            let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            let px = |value: f32| (value * scale).round() as u32;
+            let pixel = |x, y| pixel_at(&pixels, px(width as f32), x, y);
+            let approx = |sample: [u8; 4], target: [u8; 3]| {
+                assert!(sample[..3].iter().zip(target).all(|(&a, b)| a.abs_diff(b) <= 3), "{sample:?} vs {target:?}");
+            };
+            let top = px(outer.y);
+            let bottom = px(outer.bottom());
+            let x = px(170.0);
+            approx(pixel(x, top), [0xc8, 0xc6, 0xc3]);
+            approx(pixel(x, top + 1), [0xd8, 0xd6, 0xd3]);
+            assert_eq!(pixel(x, top + 3), [0xe7, 0xe6, 0xe3, 0xff]);
+            approx(pixel(x, bottom - 2), [0xf6, 0xf5, 0xf2]);
+            approx(pixel(x, bottom - 1), [0xd0, 0xce, 0xcb]);
+            let gap = px(theme.padding.m + 2.0);
+            if title.is_empty() {
+                approx(pixel(gap, top), [0xc8, 0xc6, 0xc3]);
+                approx(pixel(gap, top + 1), [0xd8, 0xd6, 0xd3]);
+            } else {
+                for y in [top, top + 1] {
+                    assert_eq!(pixel(gap, y), [0xec, 0xeb, 0xe8, 0xff], "unpainted legend opening");
+                }
+            }
+        }
+    }
 }
 
 #[test]

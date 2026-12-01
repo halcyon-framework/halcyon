@@ -797,9 +797,7 @@ impl Widget for PropertyEditor {
                 .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
 
             if let Some(title) = title {
-                let run = title_style.as_ref()
-                    .and_then(|style| cx.text_engine.shape_styled(title, Some(style), font_size).ok())
-                    .unwrap_or_else(|| cx.text_engine.shape(title, font_size));
+                let run = super::shape_caption(cx.text_engine, title, title_style.as_ref(), font_size);
                 // SPEC-HAL-092 §8A: canonical baseline placement. Header
                 // height differs from row height but the rule is the same
                 // — use ascent+descent, not run.height.

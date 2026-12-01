@@ -7505,6 +7505,8 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
     let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
     let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
+    let close_idle: Color = theme.light_tag_chip_close_colors(false).unwrap().0.into();
+    let close_hover: Color = theme.light_tag_chip_close_colors(true).unwrap().0.into();
     let mut paint = |tree: &mut WidgetTree,
                      renderer: &mut WgpuRenderer,
                      expected_rows: &[&str],
@@ -7520,17 +7522,17 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
         let mut rows = Vec::new();
         let mut chip_close = None;
         visit_scene_nodes(&frame.scene_root, &mut |node| {
+            if let SceneNode::RoundedRect(mark) = node
+                && (mark.color == close_idle || mark.color == close_hover)
+                && chip_close.is_none()
+            {
+                chip_close = Some((mark.rect.center(), mark.color == close_hover));
+            }
             if let SceneNode::Text(text) = node {
                 assert!(
                     !text.text.contains(['\u{2610}', '\u{2611}']),
                     "TagInput checkbox state must not create font glyph demand"
                 );
-                if text.text == "\u{00d7}" && chip_close.is_none() {
-                    chip_close = Some(Point::new(
-                        text.position.x + 1.0,
-                        text.position.y + theme.typography.font_size / 2.0,
-                    ));
-                }
                 if text.z_index == LAYER_OVERLAY + 2 {
                     if let Some(background) = text.backgrounds.first() {
                         rows.push((
@@ -7556,6 +7558,10 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
         scene.clear_color = theme.colors.surfaces.base0.into();
         let pixels = render_scene_at_scale(renderer, &compositor, surface_id, scene, SCALE);
         let physical_width = (TARGET_WIDTH as f32 * SCALE) as u32;
+        if let Some((close, _)) = chip_close {
+            let ink = pixel_at(&pixels, physical_width, (close.x * SCALE) as u32, (close.y * SCALE) as u32);
+            assert!(ink[..3].iter().all(|&channel| channel < 110), "visible close cross: {ink:?}");
+        }
         for (label, origin) in rows {
             let background = pixel_at(
                 &pixels,
@@ -7651,8 +7657,18 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
             },
         );
     }
-    let chip_close = paint(&mut tree, &mut renderer, &labels, &labels[..3])
+    let (chip_close, hovered) = paint(&mut tree, &mut renderer, &labels, &labels[..3])
         .expect("selected chip close control");
+    assert!(!hovered);
+    dispatch(&mut tree, &mut renderer, FusedInputEvent::PointerMove {
+        window_id: WindowId::PRIMARY,
+        time: Instant::now(),
+        pos: chip_close,
+        delta: (0.0, 0.0),
+        buttons: Default::default(),
+        device: PointerDevice::Mouse,
+    });
+    assert_eq!(paint(&mut tree, &mut renderer, &labels, &labels[..3]), Some((chip_close, true)));
     dispatch(&mut tree, &mut renderer, pointer_down(chip_close));
     paint(&mut tree, &mut renderer, &labels, &labels[1..3]);
     let selected = tree

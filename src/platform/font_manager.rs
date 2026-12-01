@@ -27,6 +27,7 @@ pub struct FontFaceCatalog {
     faces: Arc<HashMap<u64, CatalogFace>>,
     families: Arc<HashMap<String, Vec<u64>>>,
     default_ui_medium: Option<u64>,
+    ui_caption: Option<u64>,
 }
 
 impl FontFaceCatalog {
@@ -56,6 +57,7 @@ impl FontFaceCatalog {
             )])),
             families: Arc::new(HashMap::from([(family, vec![id])])),
             default_ui_medium: None,
+            ui_caption: None,
         }
     }
 
@@ -113,6 +115,18 @@ impl FontFaceCatalog {
         self.default_ui_medium == Some(id)
     }
 
+    pub(crate) fn is_ui_caption(&self, id: u64) -> bool {
+        self.ui_caption == Some(id)
+    }
+
+    pub(crate) fn ui_caption_binding(
+        &self,
+        gap: crate::core::text_shaper::ClusterGap,
+    ) -> Option<crate::core::text_engine::TextBinding> {
+        let face = self.get(self.ui_caption?)?;
+        Some(crate::core::text_engine::TextBinding::new(face.binding.clone(), gap))
+    }
+
     pub(crate) fn same_generation(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.faces, &other.faces) && Arc::ptr_eq(&self.families, &other.families)
     }
@@ -130,7 +144,7 @@ impl FontFaceCatalog {
     ) -> Option<ResolvedFontFace> {
         let ids = self.families.get(family)?;
         ids.iter()
-            .filter(|id| !self.is_default_ui_medium(**id))
+            .filter(|&&id| !self.is_default_ui_medium(id) && !self.is_ui_caption(id))
             .filter_map(|id| self.faces.get(id))
             .filter(|face| face.resolved.italic == italic)
             .min_by_key(|face| {
@@ -539,6 +553,7 @@ pub struct FontManager {
     families: HashMap<String, Vec<u64>>,
     // Admitted for the default-family Medium request, outside generic matching.
     default_ui_medium: Option<u64>,
+    ui_caption: Option<u64>,
 }
 
 impl FontManager {
@@ -574,6 +589,7 @@ impl FontManager {
             ),
             families: Arc::new(self.families.clone()),
             default_ui_medium: self.default_ui_medium,
+            ui_caption: self.ui_caption,
         }
     }
     /// Create a new empty FontManager.
@@ -593,6 +609,20 @@ impl FontManager {
 
     pub(crate) fn is_default_ui_medium(&self, id: u64) -> bool {
         self.default_ui_medium == Some(id)
+    }
+
+    pub(crate) fn register_ui_caption(&mut self, data: Arc<Vec<u8>>) -> Result<u64, FontLoadError> {
+        let face = ttf_parser::Face::parse(&data, 0).map_err(|_| FontLoadError::InvalidFont)?;
+        if face.weight().to_number() != 475 || face.is_italic() || face.is_variable() {
+            return Err(FontLoadError::InvalidFont);
+        }
+        let id = self.load_font_memory(data, Some("Inter".to_owned()))?;
+        self.ui_caption = Some(id);
+        Ok(id)
+    }
+
+    pub(crate) fn is_ui_caption(&self, id: u64) -> bool {
+        self.ui_caption == Some(id)
     }
 
     /// Register a font asset and return the stable font_id.
@@ -746,7 +776,7 @@ impl FontManager {
 
         font_ids
             .iter()
-            .filter(|id| !self.is_default_ui_medium(**id))
+            .filter(|&&id| !self.is_default_ui_medium(id) && !self.is_ui_caption(id))
             .filter_map(|id| self.loaded.get(id))
             .filter(|face| face.italic == italic)
             .min_by_key(|face| {

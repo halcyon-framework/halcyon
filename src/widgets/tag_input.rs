@@ -38,6 +38,33 @@ use crate::widgets::scrollbar::ScrollbarV;
 const ROW_HEIGHT: f32 = 24.0;
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
+fn paint_light_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, layer: u32) -> bool {
+    let Some((rim, fill, ink)) = cx.theme.light_tag_chip_close_colors(hovered) else {
+        return false;
+    };
+    let Some(icon) = cx.icon_registry.get(IconId::CLOSE) else {
+        return false;
+    };
+    let px = cx.one_px();
+    let scale = cx.scale_factor;
+    let size = ((close.width.min(close.height) - 2.0) * scale).floor() / scale;
+    if size <= 2.0 * px {
+        return false;
+    }
+    let x = snap_to_physical(close.center().x - size * 0.5, scale);
+    let y = snap_to_physical(close.center().y - size * 0.5, scale);
+    let radius = size * 0.5;
+    cx.scene.push_rounded_rect(
+        RectF::new(x, y, size, size), rim, RoundedCorners::uniform(radius), layer, None,
+    );
+    cx.scene.push_rounded_rect(
+        RectF::new(x + px, y + px, size - 2.0 * px, size - 2.0 * px),
+        fill, RoundedCorners::uniform(radius - px), layer + 1, None,
+    );
+    cx.scene.push_icon(icon, x, y, size, ink, layer + 2);
+    true
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1589,48 +1616,43 @@ impl Widget for TagInput {
                         let close_x = chip_x + chip_w - close_w;
                         let close_rect = RectF::new(close_x, chip_y, close_w, chip_h);
 
-                        // Hover feedback: circular background behind × when hovered
                         let close_hovered = self.hovered_close.as_ref() == Some(entry);
-                        if close_hovered {
-                            let bg_size = close_w.min(chip_h) - 2.0;
-                            let bg_x = close_x + (close_w - bg_size) / 2.0;
-                            let bg_y = chip_y + (chip_h - bg_size) / 2.0;
-                            cx.scene.push_rounded_rect(
-                                RectF::new(bg_x, bg_y, bg_size, bg_size),
-                                t.colors.controls.background_hover,
-                                RoundedCorners::uniform(bg_size / 2.0),
-                                detail_layer + 1 + extra_layer,
+                        let styled_close = raised_chip.is_some() && self.can_interact()
+                            && paint_light_chip_close(cx, close_rect, close_hovered, detail_layer + 2);
+                        if !styled_close {
+                            if close_hovered {
+                                let bg_size = close_w.min(chip_h) - 2.0;
+                                let bg_x = close_x + (close_w - bg_size) / 2.0;
+                                let bg_y = chip_y + (chip_h - bg_size) / 2.0;
+                                cx.scene.push_rounded_rect(
+                                    RectF::new(bg_x, bg_y, bg_size, bg_size),
+                                    t.colors.controls.background_hover,
+                                    RoundedCorners::uniform(bg_size / 2.0),
+                                    detail_layer + 1 + extra_layer,
+                                    None,
+                                );
+                            }
+
+                            let x_color = if close_hovered {
+                                t.colors.typography.primary
+                            } else {
+                                t.colors.typography.muted
+                            };
+                            let x_run = cx.text_engine.shape("\u{00D7}", font_size.min(close_w) * 0.8);
+                            let baseline_y = chip_y
+                                + crate::core::text_engine::compute_control_text_baseline_y(
+                                    chip_h, x_run.ascent, x_run.descent, t.typography.baseline_offset,
+                                );
+                            cx.scene.push_text_with_backgrounds(
+                                &x_run,
+                                close_x + (close_w - x_run.width) / 2.0,
+                                baseline_y - x_run.ascent,
+                                x_color,
+                                vec![],
+                                text_layer + extra_layer,
                                 None,
                             );
                         }
-
-                        let x_color = if close_hovered {
-                            t.colors.typography.primary
-                        } else {
-                            t.colors.typography.muted
-                        };
-
-                        let x_run = cx
-                            .text_engine
-                            .shape("\u{00D7}", font_size.min(close_w) * 0.8);
-                        let baseline_y = chip_y
-                            + crate::core::text_engine::compute_control_text_baseline_y(
-                                chip_h,
-                                x_run.ascent,
-                                x_run.descent,
-                                t.typography.baseline_offset,
-                            );
-                        let x_text_y = baseline_y - x_run.ascent;
-                        let x_text_x = close_x + (close_w - x_run.width) / 2.0;
-                        cx.scene.push_text_with_backgrounds(
-                            &x_run,
-                            x_text_x,
-                            x_text_y,
-                            x_color,
-                            vec![],
-                            text_layer + extra_layer,
-                            None,
-                        );
 
                         let local_close_rect = RectF::new(
                             close_rect.x - rect.x,

@@ -1433,7 +1433,7 @@ impl ColorSpec {
         // with a separate restrained accent and unchanged semantic roles.
         let surfaces = SurfaceColors {
             chrome: Color::from_hex(0xE7E7E7), // Title bar, toolstrip, status chrome
-            base0: Color::from_hex(0xF7F7F7),  // Main canvas
+            base0: Color::from_hex(0xECEBE8),  // Main canvas
             content: Color::from_hex(0xFDFDFD), // Text fields, table cells, data surfaces.
             level1: Color::from_hex(0xF2F2F2), // Sidebars, panels
             level2: Color::from_hex(0xE9E9E9), // Hover states, selected rows
@@ -2184,6 +2184,12 @@ pub(crate) struct InsetSurfaceRecipe {
     pub inner_edge: GradientDef,
 }
 
+pub(crate) struct GroupBoxRecipe {
+    pub fill: Color,
+    pub radius: f32,
+    pub bands: [crate::core::paint::SurfaceGradient; 2],
+}
+
 pub(crate) struct TabBarRecipe {
     pub rail: GradientDef,
     pub boundary: Color,
@@ -2400,6 +2406,29 @@ impl Theme {
         }
     }
 
+    pub(crate) fn ordinary_light_group_box(&self) -> bool {
+        let defaults = ColorSpec::light();
+        !self.is_dark
+            && self.colors.surfaces.base0 == defaults.surfaces.base0
+            && self.colors.surfaces.level1 == defaults.surfaces.level1
+            && self.colors.borders.default == defaults.borders.default
+            && self.colors.borders.subtle == defaults.borders.subtle
+            && self.colors.typography.primary == defaults.typography.primary
+    }
+
+    pub(crate) fn recessed_group_box(&self) -> GroupBoxRecipe {
+        let band = |top, bottom| {
+            crate::core::paint::SurfaceGradient::new(Self::vertical_control_gradient(
+                Color::from_hex(top), Color::from_hex(bottom),
+            )).expect("fixed GroupBox band colors are valid")
+        };
+        GroupBoxRecipe {
+            fill: Color::from_hex(0xe7e6e3),
+            radius: 4.0,
+            bands: [band(0xc8c6c3, 0xd0cecb), band(0xd8d6d3, 0xf6f5f2)],
+        }
+    }
+
     pub(crate) fn light_checkbox_recipe(
         &self,
         check: f32,
@@ -2466,9 +2495,28 @@ impl Theme {
         if !self.has_input_surface_recipe(style) || self.colors.borders.subtle != ColorSpec::light().borders.subtle {
             return None;
         }
-        Some(Self::inset_surface_recipe(
-            Color::from_hex(0xb5b9bc), Color::from_hex(0xf2f4f5), Color::from_hex(0xdfe3e6),
-        ))
+        Some(InsetSurfaceRecipe {
+            edge: Color::from_hex(0xb5b9bc),
+            inner_edge: Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xc9d1d6)),
+            face: Self::vertical_control_gradient(Color::from_hex(0xfbfcfc), Color::from_hex(0xdde3e7)),
+        })
+    }
+
+    pub(crate) fn light_tag_chip_close_colors(&self, hovered: bool) -> Option<(Color, Color, Color)> {
+        let defaults = ColorSpec::light();
+        let text = &self.colors.typography;
+        let hover = self.colors.controls.background_hover;
+        if text.primary != defaults.typography.primary
+            || text.muted != defaults.typography.muted
+            || hover != defaults.controls.background_hover
+        {
+            return None;
+        }
+        if hovered {
+            Some((Color::from_hex(0x858f97), hover, text.primary))
+        } else {
+            Some((Color::from_hex(0xa6b2b9), Color::from_hex(0xe4e9ec), Color::from_hex(0x414d55)))
+        }
     }
 
     pub(crate) fn light_tag_popup_checked_fill(&self, style: &InputChrome) -> Option<Color> {
@@ -2506,7 +2554,7 @@ impl Theme {
                 face: Self::vertical_control_gradient(Color::from_hex(0xf5f6f6), Color::from_hex(0xe1e3e4)),
             },
             selected: InsetSurfaceRecipe {
-                edge: Color::from_hex(0x929598),
+                edge: Color::from_hex(0x6d757b),
                 inner_edge: Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xc2c6c9)),
                 face: Self::vertical_control_gradient(Color::from_hex(0xfdfefe), Color::from_hex(0xe0e4e6)),
             },

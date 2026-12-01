@@ -720,3 +720,42 @@ selected captions in the existing mounted Metal witness. Do not
 substitute custom app assets or a test-only catalog for ordinary
 bootstrap conformance. Keep this within the current coherent control
 unit and its existing build/verification cycle.
+
+## Scoped PropertyEditor caption face (2026-12-01)
+
+**Status: Adopted / Binding appearance and font-owner extension.**
+HAL-012 selects a slightly lighter genuine upright 475 weight for
+the ordinary stock Light PropertyEditor column titles and Section/
+SubSection captions. Admit the single static Inter-Medium475.ttf
+face derived from the bundled InterVariable.ttf 4.001 source with
+wght=475, opsz=14 and the same existing license and reproducible
+asset preparation documented in assets/fonts/Inter/Inter-Medium.md.
+Preserve truthful face bytes, actual parsed weight, stable identity,
+copyright/license and upright non-variable metadata. This extends
+the preceding scoped bootstrap rule by exactly this caption face.
+
+Use the existing FontManager and immutable catalog bootstrap and
+handoff, with a separately identified caption face and an explicit
+bound-text request. The face is excluded from generic family/weight
+matching. The actual 475 numeric weight is in its font metadata;
+the existing coarse FontWeight classification does not constitute
+a claim that it is an exact 500 face. Do not change FontWeight
+semantics, synthetic weight, default-family Medium selection,
+ordinary Regular, explicit family matching, other component styles
+or OS font handling. No new resolver, runtime variation, dependency
+or per-widget font registration.
+
+The existing PropertyEditor caption shaping owner may request this
+specific catalog binding only under its stock Light title-style
+admission, using the existing configured size and canonical baseline.
+Preserve the previous styled and ordinary shaping fallback when the
+caption binding is unavailable or rejected. No change to body row
+captions, value text, ListView/TreeView titles, GroupBox legends,
+Dark or custom appearance. The genuine 500 bootstrap and all its
+existing admission rules remain binding.
+
+The actual face, ordinary bootstrap/handoff, distinct rasterized ink
+and mounted caption projection require existing focused font-owner
+and PropertyEditor proof. Preserve the existing license and actual
+asset provenance. This clause does not adopt any broader typography
+or variation facility.

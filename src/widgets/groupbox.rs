@@ -1,19 +1,24 @@
 // GroupBox Widget - Fieldset-style group box with inline caption
 
 use crate::core::layout::{Constraints, LayoutResult, Padding};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ZIndex};
+use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paint::{Color, LAYER_CONTENT, PathGradient, RoundedCorners, ZIndex};
+use crate::core::paragraph::TextStyle;
 use crate::core::text_engine::compute_control_text_baseline_y;
-use crate::core::theme::ControlChromeCategory;
+use crate::core::theme::{ControlChromeCategory, GroupBoxRecipe, Theme};
 use crate::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
+use crate::platform::font_manager::FontWeight;
+use crate::renderer::path::{Path, StrokeParams};
 use crate::utils::id::WidgetInternalId;
 
 const GROUPBOX_LABEL_TEXT_LAYER: ZIndex = LAYER_CONTENT + 4;
+const GROUPBOX_BACKGROUND_LAYER: ZIndex = LAYER_CONTENT - 1;
 
 #[derive(Default)]
 struct LegendLayout {
     font_size: f32,
+    style: Option<TextStyle>,
     width: f32,
     height: f32,
     frame_center_y: f32,
@@ -21,6 +26,66 @@ struct LegendLayout {
     margin_left: f32,
     gap: f32,
     radius: f32,
+}
+
+fn frame_clips(frame: RectF, gap_start: f32, gap_end: f32, gap_depth: f32) -> [RectF; 3] {
+    [
+        RectF::new(frame.x, frame.y, gap_start - frame.x, frame.height),
+        RectF::new(gap_end, frame.y, frame.right() - gap_end, frame.height),
+        RectF::new(gap_start, frame.y + gap_depth, gap_end - gap_start, frame.height - gap_depth),
+    ]
+}
+
+fn inset_frame(frame: RectF, inset: f32) -> RectF {
+    RectF::new(frame.x + inset, frame.y + inset, frame.width - 2.0 * inset, frame.height - 2.0 * inset)
+}
+
+fn paint_recessed_frame(
+    cx: &mut PaintContext,
+    frame: RectF,
+    gap_start: f32,
+    gap_end: f32,
+    recipe: &GroupBoxRecipe,
+) {
+    let extent = frame.width.min(frame.height);
+    if extent <= 0.0 {
+        return;
+    }
+    let radius = recipe.radius.min(extent * 0.5);
+    let px = cx.one_px();
+    let bands = usize::from(extent > 2.0 * px) + usize::from(extent > 4.0 * px);
+    let depth = bands as f32 * px;
+    // The plate and the two rings occupy adjacent insets on the same
+    // background layer. None of their coverage sits above child controls.
+    cx.scene.push_rounded_rect(
+        inset_frame(frame, depth), recipe.fill, RoundedCorners::uniform((radius - depth).max(0.0)),
+        GROUPBOX_BACKGROUND_LAYER, cx.scene_key,
+    );
+    for (index, band) in recipe.bands.iter().take(bands).enumerate() {
+        let inset = index as f32 * px;
+        let band_bounds = inset_frame(frame, inset);
+        let centerline = inset_frame(band_bounds, 0.5 * px);
+        let path = Path::rounded_rect(
+            centerline.x, centerline.y, centerline.width, centerline.height,
+            (radius - inset - 0.5 * px).max(0.0),
+        );
+        let Ok(gradient) = PathGradient::new(band_bounds, band.clone()) else { continue };
+        for clip in frame_clips(frame, gap_start, gap_end, (index as f32 + 1.0) * px) {
+            if clip.width > 0.0 && clip.height > 0.0 {
+                cx.scene.begin_clip(clip, None);
+                if cx.scene.push_gradient_stroked_path(
+                    path.clone(), StrokeParams { width: px, ..Default::default() }, gradient.clone(),
+                    GROUPBOX_BACKGROUND_LAYER, None,
+                ).is_err() {
+                    cx.scene.push_border_rounded_rect(
+                        band_bounds, band.definition().stops[0].color, px,
+                        RoundedCorners::uniform((radius - inset).max(0.0)), GROUPBOX_BACKGROUND_LAYER, None,
+                    );
+                }
+                cx.scene.end_clip();
+            }
+        }
+    }
 }
 
 /// GroupBox widget - fieldset-style container with inline caption
@@ -134,6 +199,13 @@ impl GroupBox {
             .unwrap_or_else(|| Padding::all(theme_padding))
     }
 
+    fn uses_recessed_appearance(&self, theme: &Theme) -> bool {
+        self.background.is_none()
+            && self.border_color.is_none()
+            && self.label_color.is_none()
+            && theme.ordinary_light_group_box()
+    }
+
     fn paint_legend(
         &self,
         cx: &mut PaintContext,
@@ -148,29 +220,21 @@ impl GroupBox {
         if self.label.is_empty() || gap_end <= gap_start {
             return;
         }
-        let one_px = cx.one_px();
-        let chip = RectF::new(
-            gap_start,
-            text_y - 2.0 * one_px,
-            gap_end - gap_start,
-            self.legend.height + 4.0 * one_px,
-        );
-        let Some(chip) = chip.intersection(&bounds) else {
-            return;
-        };
-        let corners = RoundedCorners::uniform(self.legend.radius);
-        if let Some(panel_fill) = panel_fill {
-            cx.scene
-                .push_rounded_rect(chip, panel_fill, corners, 3, cx.scene_key);
+        if self.legend.style.is_none() {
+            let one_px = cx.one_px();
+            let chip = RectF::new(
+                gap_start, text_y - 2.0 * one_px, gap_end - gap_start, self.legend.height + 4.0 * one_px,
+            );
+            let Some(chip) = chip.intersection(&bounds) else { return };
+            let corners = RoundedCorners::uniform(self.legend.radius);
+            if let Some(panel_fill) = panel_fill {
+                cx.scene.push_rounded_rect(chip, panel_fill, corners, 3, cx.scene_key);
+            }
+            cx.scene.push_border_rounded_rect(
+                chip, self.border_color.unwrap_or(cx.theme.colors.borders.subtle),
+                one_px, corners, 5, cx.scene_key,
+            );
         }
-        cx.scene.push_border_rounded_rect(
-            chip,
-            self.border_color.unwrap_or(cx.theme.colors.borders.subtle),
-            one_px,
-            corners,
-            5,
-            cx.scene_key,
-        );
         let clip_right = if title_fits {
             gap_end
         } else {
@@ -183,7 +247,8 @@ impl GroupBox {
             RectF::new(gap_start, bounds.y, clip_right - gap_start, bounds.height),
             None,
         );
-        let run = cx.text_engine.shape(&self.label, self.legend.font_size);
+        let run = cx.text_engine.shape_styled(&self.label, self.legend.style.as_ref(), self.legend.font_size)
+            .unwrap_or_else(|_| cx.text_engine.shape(&self.label, self.legend.font_size));
         cx.text_engine.draw(
             &run,
             text_x,
@@ -222,7 +287,18 @@ impl Widget for GroupBox {
 
         // 1. Measure the configured legend size; Paint uses these same metrics.
         let label_font_size = self.label_size;
-        let metrics = cx.text_engine.font_metrics(label_font_size);
+        let style = self.uses_recessed_appearance(cx.theme).then(|| TextStyle {
+            font_size: label_font_size, weight: FontWeight::Medium, ..TextStyle::default()
+        });
+        let styled_width = style.as_ref().and_then(|style| {
+            cx.text_engine.shape_styled(&self.label, Some(style), label_font_size).ok().map(|run| run.width)
+        });
+        let metrics = if styled_width.is_some() {
+            cx.text_engine.metrics_styled(style.as_ref(), label_font_size)
+                .unwrap_or_else(|_| cx.text_engine.font_metrics(label_font_size))
+        } else {
+            cx.text_engine.font_metrics(label_font_size)
+        };
         let glyph_height = metrics.ascent + metrics.descent;
         let label_height = metrics
             .line_height
@@ -236,7 +312,8 @@ impl Widget for GroupBox {
         let frame_center_y = text_top + glyph_height * 0.5;
         self.legend = LegendLayout {
             font_size: label_font_size,
-            width: cx.text_engine.measure(&self.label, label_font_size).0,
+            style,
+            width: styled_width.unwrap_or_else(|| cx.text_engine.measure(&self.label, label_font_size).0),
             height: glyph_height,
             frame_center_y,
             text_top_y: text_top,
@@ -366,10 +443,10 @@ impl Widget for GroupBox {
         let border_y = rect.y + self.legend.frame_center_y - rule_height * 0.5;
 
         // Snap the frame only; legend placement remains owned by Layout.
-        let bx = crate::core::math::snap_to_physical(rect.x, scale);
-        let by = crate::core::math::snap_to_physical(border_y, scale);
-        let br = crate::core::math::snap_to_physical(rect.x + rect.width, scale);
-        let bb = crate::core::math::snap_to_physical(rect.y + rect.height, scale);
+        let bx = snap_to_physical(rect.x, scale);
+        let by = snap_to_physical(border_y, scale);
+        let br = snap_to_physical(rect.right(), scale);
+        let bb = snap_to_physical(rect.bottom(), scale);
         let bw = br - bx;
         let bh = bb - by;
 
@@ -379,11 +456,6 @@ impl Widget for GroupBox {
 
         let frame = RectF::new(bx, by, bw, bh);
         let corners = RoundedCorners::uniform(self.legend.radius);
-        if let Some(bg_color) = panel_fill {
-            cx.scene
-                .push_rounded_rect(frame, bg_color, corners, 1, cx.scene_key);
-        }
-
         // Text keeps its Layout-owned position; only the thin rule snaps to pixels.
         let label_y = rect.y + self.legend.text_top_y;
 
@@ -404,28 +476,23 @@ impl Widget for GroupBox {
             gap_start + self.legend.gap
         };
 
-        // Retain the caption opening without painting an eraser over the frame.
-        for clip in [
-            RectF::new(bx, by, gap_start - bx, bh),
-            RectF::new(gap_end, by, br - gap_end, bh),
-            RectF::new(
-                gap_start,
-                by + rule_height,
-                gap_end - gap_start,
-                (bh - rule_height).max(0.0),
-            ),
-        ] {
-            if clip.width > 0.0 && clip.height > 0.0 {
-                cx.scene.begin_clip(clip, None);
-                cx.scene.push_border_rounded_rect(
-                    frame,
-                    border_color,
-                    rule_height,
-                    corners,
-                    4,
-                    cx.scene_key,
-                );
-                cx.scene.end_clip();
+        if self.legend.style.is_some() {
+            let (start, end) = if self.label.is_empty() { (bx, bx) } else { (gap_start, gap_end) };
+            let recipe = cx.theme.recessed_group_box();
+            paint_recessed_frame(cx, frame, start, end, &recipe);
+        } else {
+            if let Some(bg_color) = panel_fill {
+                cx.scene.push_rounded_rect(frame, bg_color, corners, GROUPBOX_BACKGROUND_LAYER, cx.scene_key);
+            }
+            // Retain the caption opening without painting an eraser over the frame.
+            for clip in frame_clips(frame, gap_start, gap_end, rule_height) {
+                if clip.width > 0.0 && clip.height > 0.0 {
+                    cx.scene.begin_clip(clip, None);
+                    cx.scene.push_border_rounded_rect(
+                        frame, border_color, rule_height, corners, 4, cx.scene_key,
+                    );
+                    cx.scene.end_clip();
+                }
             }
         }
         self.paint_legend(
@@ -560,6 +627,7 @@ mod text_z_order_tests {
         for theme in [Theme::light(), Theme::dark()] {
             for scale in [1.0, 1.5] {
                 for flat in [false, true] {
+                    let recessed = !theme.is_dark() && !flat;
                     for (title, width, padding) in [
                         ("Calibration", 320.0, None),
                         ("Long acquisition configuration legend", 96.0, None),
@@ -611,14 +679,36 @@ mod text_z_order_tests {
                             .iter()
                             .find(|rect| rect.z_index == 5)
                             .map(|rect| rect.rect);
-                        let top = rects
-                            .iter()
-                            .filter(|rect| rect.z_index == 4)
-                            .map(|rect| rect.rect.y)
-                            .min_by(f32::total_cmp)
-                            .unwrap();
+                        let top = if recessed {
+                            assert!(chip.is_none());
+                            assert_eq!(rects.len(), 1, "only the recessed opaque body");
+                            assert_eq!(rects[0].z_index, GROUPBOX_BACKGROUND_LAYER);
+                            let bands: Vec<_> = local.iter().filter_map(|node| {
+                                let SceneNode::Clip(clip) = node else { return None };
+                                let [SceneNode::Path(path)] = clip.children.as_slice() else { return None };
+                                let gradient = path.gradient.as_ref().unwrap();
+                                assert_eq!(path.z_index, GROUPBOX_BACKGROUND_LAYER);
+                                Some((clip.rect, gradient.mapping_rect()))
+                            }).collect();
+                            assert!(bands.len() >= 4);
+                            let top = bands.iter().map(|(_, rect)| rect.y).min_by(f32::total_cmp).unwrap();
+                            assert!(bands.iter().any(|(_, rect)| (rect.y - top - 1.0 / scale).abs() < 0.001));
+                            for (clip, band) in bands {
+                                if clip.x < caption.position.x && clip.right() > caption.position.x {
+                                    assert!(clip.y + 0.001 >= band.y + 1.0 / scale);
+                                }
+                            }
+                            top
+                        } else {
+                            rects.iter().filter(|rect| rect.z_index == 4).map(|rect| rect.rect.y)
+                                .min_by(f32::total_cmp).unwrap()
+                        };
                         let rule_height = if flat { 3.0 / scale } else { 1.0 / scale };
-                        let metrics = text_engine.font_metrics(caption.font_size);
+                        let style = TextStyle { font_size: caption.font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+                        let metrics = text_engine.metrics_styled(recessed.then_some(&style), caption.font_size).unwrap();
+                        if recessed {
+                            assert_eq!(caption.binding.as_ref().unwrap().face().weight(), FontWeight::Medium);
+                        }
                         let glyph_center =
                             caption.position.y + (metrics.ascent + metrics.descent) * 0.5;
                         assert!(
@@ -648,7 +738,7 @@ mod text_z_order_tests {
                             })
                             .expect("caption has a local clip");
                         assert!(clip.x >= bounds.x && clip.right() < bounds.right());
-                        let text_width = text_engine.measure(title, caption.font_size).0;
+                        let text_width = text_engine.shape_styled(title, recessed.then_some(&style), caption.font_size).unwrap().width;
                         if title == "Calibration" {
                             assert!(caption.position.x + text_width <= clip.right() + 0.001);
                             let left_gap = caption.position.x - clip.x;

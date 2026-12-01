@@ -599,11 +599,12 @@ impl Widget for PropertyEditorBody {
                         let max_w =
                             label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
                         if max_w > 0.0 && !vr.label.is_empty() {
-                            let run = band_title_style.as_ref()
-                                .and_then(|style| {
-                                    cx.text_engine.shape_styled(&vr.label, Some(style), font_size).ok()
-                                })
-                                .unwrap_or_else(|| cx.text_engine.shape(&vr.label, font_size));
+                            let run = super::shape_caption(
+                                cx.text_engine,
+                                &vr.label,
+                                band_title_style.as_ref(),
+                                font_size,
+                            );
                             let metrics = cx.text_engine.font_metrics(font_size);
                             let baseline_y = row_y
                                 + compute_control_text_baseline_y(
@@ -1543,7 +1544,6 @@ mod text_z_order_tests {
     use crate::core::theme::Theme;
     use crate::core::widget_tree::WidgetTree;
     use crate::engines::cell_source::{CellSource, PropertyValue};
-    use crate::platform::font_manager::FontWeight;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
     use crate::widgets::property_editor::{PropertyDataSource, PropertyEditor, PropertyNode};
     use crate::widgets::scroll_area::ScrollArea;
@@ -1651,7 +1651,10 @@ mod text_z_order_tests {
             ("SubSection", 0xf3f4f4, 0xe7e9ea, LAYER_CONTENT - 1),
         ] {
             let text = texts.iter().find(|text| text.text == caption).unwrap();
-            assert_eq!(text.binding.as_ref().unwrap().face().weight(), FontWeight::Medium);
+            let binding = text.binding.as_ref().unwrap().face();
+            let face = ttf_parser::Face::parse(binding.data(), 0).unwrap();
+            assert_eq!(face.weight().to_number(), 475);
+            assert!(!face.is_variable() && !face.is_italic());
             let band = bands.iter().find(|band| {
                 band.z_index == layer
                     && band.gradient.stops[0].color == Color::from_hex(top)
