@@ -91,8 +91,9 @@ the normal leave/unmount lifecycle. See the [concrete source seam](../../example
 The 72 fixtures have stable TaskId and ProjectId values, and civil due dates
 relative to the local date at launch. NodeId identifies mounted widgets,
 separately from domain identity. TreeView focus testimony selects project scope;
-ListView focus/activation identifies the exact task to edit. The initial screen
-has no fabricated row selection or reserved empty form.
+ListView focus drives Actions. Double-click or Enter activation opens the
+inspector for that TaskId. The initial screen has no fabricated row selection
+or reserved empty form.
 
 Project, status, date and case-insensitive search predicates combine immediately.
 The task adapter confirms semantic sort requests from real headers and the Sort
@@ -119,15 +120,18 @@ existing deferred widget-availability operation. Project and Priority popups use
 `PopupWidthPolicy::MatchTrigger`; the task name is shown once in the Name field.
 Apply validates and publishes the full draft; Cancel restores committed values.
 Apply, Cancel and the Unapplied edits indicator appear directly below Notes and
-scroll with the form while a draft is pending. Selection/filter changes and
-ordinary row Escape retain unapplied drafts while releasing the form allocation.
+scroll with the form while a draft is pending. Double-click or Enter opens the
+TaskId-bound inspector. It retains its target while selection and focus move.
+Filtering out that task and ordinary row Escape close the form and preserve
+unapplied drafts. A later selection alone leaves the inspector closed.
 The original ListView and scroll owners remain mounted. Counts and progress
 always describe committed tasks. Data is discarded on exit; there is no persistence.
 
 The task ListView supports the existing multi-row selection policy. The
-selection count comes from the ListView reducer, while the contextual form and
-task commands retain the single focused TaskId. Cell editors act independently
-of row selection; the application does not maintain a second selection set.
+selection count comes from the ListView reducer. Focus drives the Actions
+dropdown, activation opens the TaskId-bound inspector, and context commands use
+their immutable invocation set. Cell editors act independently of row selection;
+the application does not maintain a second selection set.
 
 Mounted ComboBox values synchronize through the public post-route
 `ScreenContext::with_composite_editors` operation. Widget callbacks enqueue

@@ -514,7 +514,7 @@ impl TaskForm {
     ) {
         let planner = model.borrow();
         let revision = planner.editor_revision();
-        if self.revision == revision {
+        if self.revision == revision && self.fields.projected.id == id {
             return;
         }
         self.revision = revision;

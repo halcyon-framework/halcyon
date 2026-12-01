@@ -53,8 +53,21 @@ struct Form {
 
 #[derive(Clone, Debug, PartialEq)]
 struct Observation {
+    input: Option<Instant>,
     rows: [Option<Point>; 2],
+    focused: Option<TaskId>,
+    current: Option<TaskId>,
+    focused_visible: bool,
+    focused_completed: Option<bool>,
+    selection: usize,
+    editor_revision: u64,
+    table: (TreeWidgetId, TreeWidgetId, RectF),
+    cells: Vec<(TreeWidgetId, WidgetInternalId, RectF)>,
     form: Option<Form>,
+    open_filter: Option<Point>,
+    all_filter: Option<Point>,
+    actions: Option<Point>,
+    reopen_action: Option<Point>,
 }
 
 fn caption(nodes: &[SceneNode], label: &str) -> Option<Point> {
@@ -75,7 +88,7 @@ fn center(rect: RectF) -> Point {
 
 fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Form> {
     let model = todo.model.borrow();
-    let id = model.current()?;
+    let id = todo.inspected?;
     let task = model.draft(id)?;
     let children = tree.children(root);
     let &[scroll] = children.as_slice() else {
@@ -84,7 +97,10 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
     let &[content] = tree.children(scroll).as_slice() else {
         return None;
     };
-    let &[fields_root] = tree.children(content).as_slice() else {
+    let &[group] = tree.children(content).as_slice() else {
+        return None;
+    };
+    let &[fields_root] = tree.children(group).as_slice() else {
         return None;
     };
     let field_children = tree.children(fields_root);
@@ -217,7 +233,12 @@ struct ObservedTodo {
     todo: TodoScreen,
     scenes: Arc<SceneSwapchain>,
     outgoing: mpsc::Sender<Observation>,
-    previous: Option<Observation>,
+    watch: mpsc::Receiver<Instant>,
+    entered: mpsc::Sender<Instant>,
+    requested: Option<Instant>,
+    pending: Option<(Instant, Instant)>,
+    last_input: Option<Instant>,
+    initial_sent: bool,
 }
 
 impl Screen for ObservedTodo {
@@ -229,11 +250,47 @@ impl Screen for ObservedTodo {
         self.todo.on_leave(cx);
     }
 
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+        if let FusedInputEvent::PointerDown { time, .. }
+        | FusedInputEvent::PointerUp { time, .. }
+        | FusedInputEvent::PointerMove { time, .. }
+        | FusedInputEvent::DragStart { time, .. }
+        | FusedInputEvent::DragUpdate { time, .. }
+        | FusedInputEvent::DragEnd { time, .. }
+        | FusedInputEvent::KeyDown { time, .. }
+        | FusedInputEvent::KeyUp { time, .. }
+        | FusedInputEvent::TextInput { time, .. }
+        | FusedInputEvent::Scroll { time, .. } = event
+            && self.last_input != Some(*time)
+        {
+            self.last_input = Some(*time);
+            if self.requested.is_none() {
+                self.requested = self.watch.try_recv().ok();
+            }
+            if self.requested == Some(*time) {
+                self.requested = None;
+                self.pending = Some((*time, Instant::now()));
+            }
+            let _ = self.entered.send(*time);
+        }
+        self.todo.handle_input(event, cx)
+    }
+
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         self.todo.flush_pending_actions(cx);
-        let (Some(tree), Some(frame)) = (cx.tree.as_deref(), self.scenes.latest()) else {
+        let (Some(tree), Some(frame), Some(mount)) = (
+            cx.tree.as_deref(), self.scenes.latest(), self.todo.mounted.as_ref(),
+        ) else {
             return;
         };
+        let input = match self.pending {
+            Some((time, admitted)) if frame.build_time > admitted => Some(time),
+            None if !self.initial_sent => None,
+            _ => return,
+        };
+        if tree.node(tree.root().unwrap()).is_none_or(|node| node.dirty_layout) {
+            return;
+        }
         let rows = [
             caption(&frame.scene.root, FIRST),
             caption(&frame.scene.root, SECOND),
@@ -251,11 +308,52 @@ impl Screen for ObservedTodo {
         } else {
             None
         };
-        let observation = Observation { rows, form };
-        if self.previous.as_ref() != Some(&observation) {
-            self.previous = Some(observation.clone());
-            let _ = self.outgoing.send(observation);
+        let list = tree.node(mount.tasks).unwrap().widget().as_any()
+            .downcast_ref::<ListView<TaskSource>>().unwrap();
+        let body = tree.get_absolute_paint_rect(mount.task_body).unwrap();
+        if rows.iter().flatten().any(|point| point.y < body.y || point.y >= body.bottom()) {
+            return;
         }
+        let mut cells = Vec::new();
+        let mut nodes = vec![mount.tasks];
+        while let Some(node) = nodes.pop() {
+            let mounted = tree.node(node).unwrap();
+            let widget = mounted.widget();
+            if widget.as_any().is::<ComboBox>() || widget.as_any().is::<DateTimePicker>() {
+                let (x, y) = tree.cumulative_scroll_offset(node);
+                let rect = tree.get_absolute_paint_rect(node).unwrap().translate(-x, -y);
+                if rows.iter().flatten().any(|point| point.y >= rect.y && point.y < rect.bottom()) {
+                    cells.push((mounted.id(), widget.id(), rect));
+                }
+            }
+            nodes.extend(tree.children(node));
+        }
+        if !self.initial_sent && (rows.iter().any(Option::is_none) || cells.len() < 3) {
+            return;
+        }
+        let planner = self.todo.model.borrow();
+        let focused = list.focused_row().map(|id| TaskId(id.raw()));
+        let actions = tree.node(mount.actions).unwrap().widget().focusable()
+            .then(|| center(tree.get_absolute_paint_rect(mount.actions).unwrap()));
+        let observation = Observation {
+            input, rows, form, cells,
+            focused,
+            current: planner.current(),
+            focused_visible: focused.is_some_and(|id| planner.contains_visible(id)),
+            focused_completed: focused.and_then(|id| planner.task(id)).map(|task| task.completed),
+            selection: list.selection_count(),
+            editor_revision: planner.editor_revision(),
+            table: (tree.widget_id_for_node(mount.tasks).unwrap(),
+                tree.widget_id_for_node(mount.task_body).unwrap(),
+                tree.get_absolute_paint_rect(mount.task_body).unwrap()),
+            open_filter: caption(&frame.scene.root, "Open"),
+            all_filter: caption(&frame.scene.root, "All"),
+            actions,
+            reopen_action: caption(&frame.scene.root, "Reopen"),
+        };
+        let _ = self.outgoing.send(observation);
+        self.pending = None;
+        self.initial_sent = true;
     }
 
     fn update(&mut self, tree: &mut WidgetTree) {
@@ -274,6 +372,8 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let scenes = SceneSwapchain::new();
     let (input, events) = mpsc::channel();
     let (outgoing, observed) = mpsc::channel();
+    let (watch, requests) = mpsc::channel();
+    let (entered, entered_input) = mpsc::channel();
     let mut config = UiThreadConfig::new(
         todo_theme(false),
         Box::new(FontManagerTextEngine::new_with_system_ui()),
@@ -285,7 +385,12 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             todo: TodoScreen::new(),
             scenes: observed_scenes,
             outgoing,
-            previous: None,
+            watch: requests,
+            entered,
+            requested: None,
+            pending: None,
+            last_input: None,
+            initial_sent: false,
         })
     }));
     let worker = spawn_ui_thread(
@@ -299,13 +404,18 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         scenes,
     );
 
+    let required = Cell::new(None);
+    let clock = Cell::new(Instant::now() - Duration::from_secs(60));
+    let pointer = Cell::new(Point::new(16.0, 16.0));
     let wait = |label: &str, predicate: &dyn Fn(&Observation) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let state = observed
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 .unwrap_or_else(|error| panic!("expected {label}: {error}"));
-            if predicate(&state) {
+            if required.get().is_none_or(|time| state.input.is_some_and(|actual| actual >= time))
+                && predicate(&state)
+            {
                 return state;
             }
         }
@@ -313,36 +423,121 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let wait_form = |label, predicate: &dyn Fn(&Form) -> bool| {
         wait(label, &|state| state.form.as_ref().is_some_and(predicate))
     };
-    let click = |position: Point| {
-        for state in [RawButtonState::Pressed, RawButtonState::Released] {
-            input
-                .send(RawInputEvent::PointerButton {
-                    window_id: WindowId::PRIMARY,
-                    time: Instant::now(),
-                    device: PointerDevice::Mouse,
-                    button: PointerButton::Primary,
-                    state,
-                    position,
-                })
-                .unwrap();
-        }
+    let entered_at = |time| loop {
+        let actual = entered_input.recv_timeout(Duration::from_secs(5)).unwrap();
+        if actual == time { break }
     };
-    let row = |point: Point| click(Point::new(point.x + 10.0, point.y + 8.0));
+    let send = |events: Vec<RawInputEvent>, time, position| {
+        required.set(Some(time));
+        watch.send(time).unwrap();
+        for event in events { input.send(event).unwrap(); }
+        entered_at(time);
+        for offset in 1..=2 {
+            let sample = time + Duration::from_millis(offset);
+            input.send(RawInputEvent::PointerMoved {
+                window_id: WindowId::PRIMARY, time: sample, device: PointerDevice::Mouse,
+                position, delta: (0.0, 0.0),
+            }).unwrap();
+            entered_at(sample);
+        }
+        clock.set(time + Duration::from_millis(2));
+        pointer.set(position);
+    };
+    let press = |time, position, state| RawInputEvent::PointerButton {
+        window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+        button: PointerButton::Primary, state, position,
+    };
+    let click = |position: Point| {
+        let time = clock.get() + Duration::from_millis(250);
+        send(vec![press(time, position, RawButtonState::Pressed),
+            press(time + Duration::from_millis(1), position, RawButtonState::Released)],
+            time + Duration::from_millis(1), position);
+    };
+    let row = |point: Point| {
+        let position = Point::new(point.x + 10.0, point.y + 8.0);
+        let time = clock.get() + Duration::from_millis(250);
+        let mut events = Vec::new();
+        for offset in [0, 30] {
+            events.push(press(time + Duration::from_millis(offset), position, RawButtonState::Pressed));
+            events.push(press(time + Duration::from_millis(offset + 1), position, RawButtonState::Released));
+        }
+        send(events, time + Duration::from_millis(31), position);
+    };
     let text = |value: &str| {
-        input
-            .send(RawInputEvent::TextInput {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                text: value.into(),
-                modifiers: Modifiers::default(),
-            })
-            .unwrap()
+        let time = clock.get() + Duration::from_millis(250);
+        send(vec![RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time,
+            text: value.into(),
+            modifiers: Modifiers::default(),
+        }], time, pointer.get());
+    };
+    let raw_key = |time, key_code, physical_key, state, modifiers| RawInputEvent::Key {
+        window_id: WindowId::PRIMARY, time, key_code, physical_key,
+        reservation: None, state, repeat: false, modifiers,
+    };
+    let key = |code, physical| {
+        let time = clock.get() + Duration::from_millis(250);
+        send(vec![
+            raw_key(time, code, physical, KeyState::Down, Modifiers::default()),
+            raw_key(time + Duration::from_millis(1), code, physical, KeyState::Up, Modifiers::default()),
+        ], time + Duration::from_millis(1), pointer.get());
     };
 
     let initial = wait("initial task rows", &|state| {
         state.form.is_none() && state.rows.iter().all(Option::is_some)
     });
-    row(initial.rows[0].unwrap());
+    click(Point::new(initial.rows[0].unwrap().x + 10.0, initial.rows[0].unwrap().y + 8.0));
+    let selected = wait("single selection without an inspector", &|state| {
+        state.form.is_none() && state.focused == Some(TaskId(9)) && state.selection == 1
+    });
+    assert_eq!(selected.table, initial.table);
+    assert_eq!(selected.cells, initial.cells);
+    let second_point = Point::new(selected.rows[1].unwrap().x + 10.0, selected.rows[1].unwrap().y + 8.0);
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![
+        raw_key(time, KeyCode::Control, PhysicalKeyCode::ControlLeft, KeyState::Down,
+            Modifiers { ctrl: true, ..Default::default() }),
+        press(time + Duration::from_millis(1), second_point, RawButtonState::Pressed),
+        press(time + Duration::from_millis(2), second_point, RawButtonState::Released),
+        raw_key(time + Duration::from_millis(3), KeyCode::Control, PhysicalKeyCode::ControlLeft,
+            KeyState::Up, Modifiers::default()),
+    ], time + Duration::from_millis(3), second_point);
+    let toggled = wait("Ctrl toggle without an inspector", &|state| {
+        state.form.is_none() && state.focused == Some(TaskId(1)) && state.selection == 2
+    });
+    assert_eq!(toggled.table, initial.table);
+    assert_eq!(toggled.cells, initial.cells);
+    let first_point = Point::new(toggled.rows[0].unwrap().x + 10.0, toggled.rows[0].unwrap().y + 8.0);
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![
+        raw_key(time, KeyCode::Shift, PhysicalKeyCode::ShiftLeft, KeyState::Down,
+            Modifiers { shift: true, ..Default::default() }),
+        press(time + Duration::from_millis(1), first_point, RawButtonState::Pressed),
+    ], time + Duration::from_millis(1), first_point);
+    let armed = wait("Shift press without reveal", &|state| state.form.is_none());
+    assert_eq!(armed.table, initial.table);
+    assert_eq!(armed.cells, initial.cells);
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![RawInputEvent::PointerMoved {
+        window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse, position: second_point,
+        delta: (second_point.x - first_point.x, second_point.y - first_point.y),
+    }], time, second_point);
+    let dragged = wait("Shift range drag without reveal", &|state| state.form.is_none() && state.selection == 2);
+    assert_eq!(dragged.table, initial.table);
+    assert_eq!(dragged.cells, initial.cells);
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![
+        press(time, second_point, RawButtonState::Released),
+        raw_key(time + Duration::from_millis(1), KeyCode::Shift, PhysicalKeyCode::ShiftLeft,
+            KeyState::Up, Modifiers::default()),
+    ], time + Duration::from_millis(1), second_point);
+    key(KeyCode::Home, PhysicalKeyCode::Home);
+    let navigated = wait("row navigation without reveal", &|state| {
+        state.form.is_none() && state.focused == Some(TaskId(9))
+    });
+    assert_eq!(navigated.table, initial.table);
+    key(KeyCode::Enter, PhysicalKeyCode::Enter);
     let checked = wait_form("initial completed task", &|form| {
         form.draft.title == FIRST && form.draft.completed
     })
@@ -351,32 +546,29 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     assert!(checked.fields.iter().all(|field| !field.enabled));
     assert!(checked.action_row.is_none(), "Notes ends the clean form");
 
-    for state in [KeyState::Down, KeyState::Up] {
-        input
-            .send(RawInputEvent::Key {
-                window_id: WindowId::PRIMARY,
-                time: Instant::now(),
-                key_code: KeyCode::Escape,
-                physical_key: PhysicalKeyCode::Escape,
-                reservation: None,
-                state,
-                repeat: false,
-                modifiers: Modifiers::default(),
-            })
-            .unwrap();
-    }
+    key(KeyCode::Escape, PhysicalKeyCode::Escape);
     let closed = wait("closed clean inspector", &|state| state.form.is_none());
-    row(closed.rows[1].unwrap());
+    click(Point::new(closed.rows[1].unwrap().x + 10.0, closed.rows[1].unwrap().y + 8.0));
+    let focused = wait("single selection stays closed after Escape", &|state| {
+        state.form.is_none() && state.focused == Some(TaskId(1))
+    });
+    row(focused.rows[1].unwrap());
     let open = wait_form("initial open task", &|form| {
         form.draft.title == SECOND && !form.draft.completed
     });
     let open_form = open.form.as_ref().unwrap();
     assert!(open_form.fields.iter().all(|field| field.enabled));
-    row(open.rows[0].unwrap());
+    click(Point::new(open.rows[0].unwrap().x + 10.0, open.rows[0].unwrap().y + 8.0));
+    let pinned = wait("focus changes without retargeting the open form", &|state| {
+        state.focused == Some(TaskId(9)) && state.form.as_ref().is_some_and(|form| form.draft.title == SECOND)
+    });
+    let revision = pinned.editor_revision;
+    row(pinned.rows[0].unwrap());
     let switched = wait_form("retained form showing completed task", &|form| {
         form.draft.id == checked.draft.id
     });
     let switched_form = switched.form.as_ref().unwrap();
+    assert_eq!(switched.editor_revision, revision, "explicit retarget also projects with an unchanged editor revision");
     assert_eq!(switched_form.owner, open_form.owner);
     click(center(switched_form.name));
     text("stale completed edit");
@@ -416,7 +608,19 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         }));
     };
     after_notes(pending_form);
-    row(pending.rows[1].unwrap());
+    click(Point::new(pending.rows[1].unwrap().x + 10.0, pending.rows[1].unwrap().y + 8.0));
+    let pinned = wait("dirty inspected task survives a new focus", &|state| {
+        state.focused == Some(TaskId(1))
+            && state.form.as_ref().is_some_and(|form| form.draft == pending_form.draft)
+    });
+    assert_eq!(pinned.form.as_ref().unwrap().owner, pending_form.owner);
+    key(KeyCode::Escape, PhysicalKeyCode::Escape);
+    let dismissed = wait("row Escape dismisses the dirty form and preserves its draft", &|state| state.form.is_none());
+    click(Point::new(dismissed.rows[1].unwrap().x + 10.0, dismissed.rows[1].unwrap().y + 8.0));
+    let selected = wait("single selection after dirty dismissal stays closed", &|state| {
+        state.form.is_none() && state.focused == Some(TaskId(1))
+    });
+    row(selected.rows[1].unwrap());
     let second = wait_form("open task while first draft is pending", &|form| {
         form.draft.title == SECOND
     });
@@ -440,15 +644,17 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let restored = wait_form("restored completed draft", &|form| {
         form.draft == pending_form.draft
     });
-    assert_eq!(restored.form.as_ref().unwrap().owner, pending_form.owner);
+    assert_eq!(restored.form.as_ref().unwrap().owner, second_form.owner);
 
-    input
-        .send(RawInputEvent::Resize {
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![RawInputEvent::Resize {
             window_id: WindowId::PRIMARY,
             width: 640.0,
             height: 345.0,
-        })
-        .unwrap();
+        }, RawInputEvent::PointerMoved {
+            window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+            position: pointer.get(), delta: (0.0, 0.0),
+        }], time, pointer.get());
     let narrow = wait_form("constrained inspector", &|form| {
         form.viewport.width < pending_form.viewport.width
             && form.viewport.height < pending_form.viewport.height
@@ -461,15 +667,15 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     assert!(buttons[2].y > buttons[0].y, "status wraps below the action buttons");
     assert!(buttons[0].y >= narrow.viewport.bottom());
     assert!(!narrow.action_hits);
-    input
-        .send(RawInputEvent::PointerWheel {
+    let time = clock.get() + Duration::from_millis(250);
+    let wheel_point = Point::new(narrow.viewport.x + 8.0, narrow.viewport.y + 10.0);
+    send(vec![RawInputEvent::PointerWheel {
             window_id: WindowId::PRIMARY,
-            time: Instant::now(),
+            time,
             device: PointerDevice::Mouse,
             delta: WheelDelta::Pixels(0.0, -1000.0),
-            position: Point::new(narrow.viewport.x + 8.0, narrow.viewport.y + 10.0),
-        })
-        .unwrap();
+            position: wheel_point,
+        }], time, wheel_point);
     let scrolled = wait_form("scrolled fields and hittable actions", &|form| {
         form.scroll > narrow.scroll && form.action_hits
     });
@@ -486,6 +692,36 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         form.committed == pending_form.draft && form.actions.is_none()
     });
     assert!(applied.form.as_ref().unwrap().action_row.is_none());
+
+    let task = pending_form.draft.id;
+    assert_eq!(applied.focused, Some(task));
+    assert_eq!(applied.current, Some(task));
+    assert_eq!(applied.focused_completed, Some(true));
+    assert!(applied.actions.is_some());
+    let label_hit = |point: Point| Point::new(point.x + 4.0, point.y + 8.0);
+    click(label_hit(applied.open_filter.unwrap()));
+    let hidden = wait("focused task hidden by the Open filter", &|state| !state.focused_visible);
+    assert_eq!(hidden.focused, Some(task));
+    assert_eq!(hidden.selection, applied.selection);
+    assert_eq!(hidden.current, None);
+    assert!(hidden.actions.is_none());
+    assert!(hidden.form.is_none());
+
+    click(label_hit(hidden.all_filter.unwrap()));
+    let visible_again = wait("retained focus visible after removing the filter", &|state| state.focused_visible);
+    assert_eq!(visible_again.focused, Some(task));
+    assert_eq!(visible_again.selection, hidden.selection);
+    assert_eq!(visible_again.current, Some(task));
+    assert!(visible_again.form.is_none());
+    click(visible_again.actions.expect("Actions is enabled for the restored task"));
+    let menu = wait("restored task's Actions menu", &|state| state.reopen_action.is_some());
+    assert!(menu.form.is_none());
+    click(label_hit(menu.reopen_action.unwrap()));
+    let reopened = wait("Actions reopens the restored task", &|state| state.focused_completed == Some(false));
+    assert_eq!(reopened.focused, Some(task));
+    assert_eq!(reopened.current, Some(task));
+    assert!(reopened.form.is_none());
+    println!("TODO Actions recovered retained focus {task:?} after filtering and reopened it without an inspector");
 
     println!(
         "TODO inspector viewports {:?} and {:?}; field scroll {}; reachable action and indicator rects {:?} below Notes {:?}",

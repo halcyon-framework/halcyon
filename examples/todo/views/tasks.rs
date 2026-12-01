@@ -18,7 +18,7 @@ use halcyon::widgets::tabular_view::data_adapter::{
     SortKey, SortOperation, SortRequest, SortRequestOutcome, SortSpec, SortTerm, UniverseMode,
     ValueState,
 };
-use halcyon::widgets::tabular_view::intent_policy::{ActivationMode, TabularIntentPolicy};
+use halcyon::widgets::tabular_view::intent_policy::TabularIntentPolicy;
 use halcyon::widgets::tabular_view::intents::SortDirection;
 use halcyon::widgets::tabular_view::row::RowId;
 use std::cell::{Cell, RefCell};
@@ -669,7 +669,8 @@ pub(crate) fn mount_task_list(
     tree: &mut WidgetTree,
     parent: NodeId,
     model: Rc<RefCell<Planner>>,
-    on_inspect: impl Fn(Option<TaskId>) + 'static,
+    on_focus: impl Fn(Option<TaskId>) + 'static,
+    on_inspect: impl Fn(TaskId) + 'static,
     on_completion: impl Fn(TaskId, bool) + 'static,
     on_context: impl Fn(TaskId, Point, Vec<TaskId>) + 'static,
 ) -> (NodeId, NodeId) {
@@ -679,17 +680,11 @@ pub(crate) fn mount_task_list(
     };
     let mut list = ListView::new(source).with_exterior_edges(true);
     list.set_cell_painter(Box::new(painter));
-    list.set_intent_policy(TabularIntentPolicy {
-        activation_mode: ActivationMode::OnClick,
-        ..TabularIntentPolicy::multi()
-    });
-    let on_inspect = Rc::new(on_inspect);
-    let on_focus = Rc::clone(&on_inspect);
+    list.set_intent_policy(TabularIntentPolicy::multi());
     list.set_focused_row_callback(move |row| {
         on_focus(row.map(|row| TaskId(row.raw())));
     });
-    // The list can retain row focus while a filter excludes that task.
-    list.set_activation_callback(move |row| on_inspect(Some(TaskId(row.raw()))));
+    list.set_activation_callback(move |row| on_inspect(TaskId(row.raw())));
     list.set_row_context_callback(move |row, point, targets| {
         on_context(TaskId(row.raw()), point, targets.iter().map(|id| TaskId(id.raw())).collect());
     });

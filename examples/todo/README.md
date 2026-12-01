@@ -38,6 +38,8 @@ todo/
 
 `app.rs` creates the standalone App and theme. `TodoScreen` mounts and updates the retained UI. The model owns stable TaskId/ProjectId identities, civil dates, filters, drafts and commands. The task adapter is the sole confirmed row-order authority. The custom cell painter consumes prepared presentation facts; real Checkbox, Choice and DateTimePicker controls own cell input. Completed table dates show a read-only Completed caption. The form retains the actual date and disables its date picker while the displayed task or draft is completed; reopening restores date editing. The ordinary task form edits a per-task draft; Apply publishes valid changes, Cancel restores committed values. Data is discarded on exit.
 
+Double-click a task or press Enter on the focused row to open its inspector. The form stays on that task while selection and focus move. Actions follows the focused task, and a row context menu uses its captured selection. Ordinary row Escape closes the inspector after editor and popup handling. Filtering out its task also closes it. Both paths preserve unapplied drafts, which return when that task is explicitly opened again.
+
 ## Mounting under an existing App
 
 Import `main.rs` as a Rust module, following the same source-sharing convention as Showcase. Construct `todo::TodoScreen::new()` as an ordinary Screen. Importing the module does not start an App; call `todo::run()` only for the standalone entry. `todo::todo_theme(false)` constructs the example's initial theme.

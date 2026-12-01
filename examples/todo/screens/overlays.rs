@@ -867,7 +867,7 @@ mod tests {
                 let model = Rc::new(RefCell::new(Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(Flex::column()), None, 0);
-                let (list, _) = mount_task_list(&mut tree, root, model, |_| {}, |_, _| {}, |_, _, _| {});
+                let (list, _) = mount_task_list(&mut tree, root, model, |_| {}, |_| {}, |_, _| {}, |_, _, _| {});
                 let list = mounted_mut::<ListView<TaskSource>>(&mut tree, list);
                 let _ = list.request_sort(SortOperation::SetDirection {
                     key: sort_key(actual_field), direction: actual_direction, additive: false,

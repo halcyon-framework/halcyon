@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **TODO inspector activation** — Open the task inspector with double-click or Enter and retain its target while selection and focus move. Preserve drafts when row Escape or filtering closes it.
 - **TODO Quick tour** — Guide users through the mounted planner controls in six steps, with optional action-driven progress, a manual Next or Finish button, and End tour.
 - **TODO task context menu** — Right-click a selected task to act on the whole selection, or right-click another task to select and target it. Duplicate and completion use the captured tasks, and Delete asks once for confirmation.
 - **Rounded clip preparation** — Bind every admitted rectangle and image clip, including frames that exceed the initial 64 slots. Keep clip uniforms separate for each render target.

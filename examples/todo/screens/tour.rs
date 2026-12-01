@@ -14,7 +14,7 @@ const STEPS: [(&str, &str); 6] = [
     ("1/6   Pick a project to filter tasks.", "project-changed"),
     ("2/6   Search, filter by status or date, and sort.", "filter-or-sort-changed"),
     ("3/6   Use New task to add a task.", "task-created"),
-    ("4/6   Select and edit a task. Apply or Cancel.", "inspector-edits-settled"),
+    ("4/6   Double-click a task to edit. Apply or Cancel.", "inspector-edits-settled"),
     ("5/6   Table checks save now. Inspector needs Apply.", "completion-committed"),
     ("6/6   Right-click a task for its commands.", "task-menu-opened"),
 ];
