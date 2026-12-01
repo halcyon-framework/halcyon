@@ -2,7 +2,9 @@
 
 All notable changes to the Halcyon UI framework.
 
-## [Unreleased]
+## [0.273.1-beta] — 2026-12-01
+
+Local release candidate.
 
 - **Package metadata** — Add the official website, documentation, author, discovery keywords and categories, and README badges.
 - **Package targets** — Remove the historical standalone demonstration executable. Preserve the library, examples, tests, and native conformance tool.
