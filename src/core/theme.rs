@@ -1,5 +1,5 @@
 use crate::core::appearance::ButtonMaterialPolicy;
-use crate::core::paint::Color;
+use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind};
 use crate::core::style::StyleSpec;
 
 // ============================================================================
@@ -2163,6 +2163,28 @@ pub(crate) struct InputChrome {
     pub caret: Color,
 }
 
+pub(crate) struct InputSurfaceRecipe {
+    pub face: GradientDef,
+    pub inner_edge: GradientDef,
+    pub affordance: GradientDef,
+}
+
+pub(crate) struct SegmentedControlRecipe {
+    pub face: GradientDef,
+    pub selected: GradientDef,
+    pub selected_edge: Color,
+    pub edge: Color,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct SliderTrackRecipe {
+    pub fill: Color,
+    pub fill_hover: Color,
+    pub thumb: Color,
+    pub thumb_hover: Color,
+    pub thumb_edge: Color,
+}
+
 // ============================================================================
 // Theme: The single authoritative theme struct
 // ============================================================================
@@ -2207,6 +2229,89 @@ pub struct Theme {
 }
 
 impl Theme {
+    fn vertical_control_gradient(top: Color, bottom: Color) -> GradientDef {
+        GradientDef {
+            kind: GradientKind::Linear,
+            stops: vec![
+                ColorStop { offset: 0.0, color: top },
+                ColorStop { offset: 1.0, color: bottom },
+            ],
+            p0: (0.0, 0.0),
+            p1: (0.0, 1.0),
+        }
+    }
+
+    /// Paint-only values for the ordinary standalone Light input shell.
+    pub(crate) fn input_surface_recipe(&self, style: &InputChrome) -> Option<InputSurfaceRecipe> {
+        if self.is_dark {
+            return None;
+        }
+        let face = style.chrome.fill?;
+        Some(InputSurfaceRecipe {
+            face: Self::vertical_control_gradient(face, Color::from_hex(0xe8e9ea)),
+            inner_edge: Self::vertical_control_gradient(Color::WHITE, style.inner_edge),
+            affordance: Self::vertical_control_gradient(
+                face.lerp(style.affordance, 0.22),
+                style.affordance,
+            ),
+        })
+    }
+
+    /// Shared depth values; callers retain the casting geometry and local order.
+    pub(crate) fn light_control_shadow(&self) -> ((f32, f32), f32, Color) {
+        ((0.0, 0.75), 1.5, Color::from_srgb(0.0, 0.0, 0.0, 0.13))
+    }
+
+    fn stock_light_selector_colors(&self) -> bool {
+        if self.is_dark {
+            return false;
+        }
+        let defaults = ColorSpec::light();
+        self.colors.controls.background == defaults.controls.background
+            && self.colors.borders.default == defaults.borders.default
+            && self.colors.accents.primary == defaults.accents.primary
+            && self.colors.accents.hover == defaults.accents.hover
+    }
+
+    pub(crate) fn segmented_control_recipe(&self, enabled: bool) -> Option<SegmentedControlRecipe> {
+        if !self.stock_light_selector_colors()
+            || self.colors.surfaces.content != ColorSpec::light().surfaces.content
+        {
+            return None;
+        }
+        let face_top = Color::from_hex(0xfafafa);
+        let face_bottom = Color::from_hex(0xe8e9ea);
+        let mut selected_top = Color::from_hex(0xa2d1f1);
+        let mut selected_bottom = Color::from_hex(0x79b5e4);
+        let mut selected_edge = Color::from_hex(0x4598d0);
+        if !enabled {
+            selected_top = selected_top.lerp(face_top, 0.55);
+            selected_bottom = selected_bottom.lerp(face_bottom, 0.55);
+            selected_edge = selected_edge.lerp(self.colors.borders.default, 0.55);
+        }
+        Some(SegmentedControlRecipe {
+            face: Self::vertical_control_gradient(face_top, face_bottom),
+            selected: Self::vertical_control_gradient(selected_top, selected_bottom),
+            selected_edge,
+            edge: self.input_chrome(ControlChromeState::Idle).chrome.border_color,
+        })
+    }
+
+    pub(crate) fn slider_track_recipe(&self, captured: bool) -> Option<SliderTrackRecipe> {
+        if captured || !self.stock_light_selector_colors() {
+            return None;
+        }
+        let fill = Color::from_hex(0x3299de);
+        let thumb = Color::from_hex(0xf1f2f2);
+        Some(SliderTrackRecipe {
+            fill,
+            fill_hover: fill.lighten(0.06),
+            thumb,
+            thumb_hover: thumb.lighten(0.04),
+            thumb_edge: self.input_chrome(ControlChromeState::Idle).chrome.border_color,
+        })
+    }
+
     /// The caller qualifies keyboard Capture for this exact paint owner/part.
     pub(crate) fn track_accent_colors(&self, keyboard_captured: bool) -> (Color, Color) {
         if keyboard_captured {

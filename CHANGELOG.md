@@ -2,6 +2,10 @@
 
 All notable changes to the Halcyon UI framework.
 
+## [Unreleased]
+
+- **Light control surfaces** — Add directional input edges, shallow faces and analytic shadows to standalone TextField and closed ComboBox controls, a blue connected SegmentedControl selection, and a blue Slider track with a neutral raised thumb. Preserve explicit appearances and product colors.
+
 ## [0.273.1-beta] — 2026-12-01
 
 Local release candidate.

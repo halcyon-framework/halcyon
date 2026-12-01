@@ -146,6 +146,18 @@ pub(crate) fn paint_track_thumb(
     disabled: bool,
     z: ZIndex,
 ) {
+    paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
+}
+
+fn paint_track_thumb_with_edge(
+    cx: &mut PaintContext,
+    rect: RectF,
+    color: Color,
+    edge_color: Color,
+    pressed: bool,
+    disabled: bool,
+    z: ZIndex,
+) {
     let radius = rect.height * 0.5;
     if disabled {
         cx.scene
@@ -160,11 +172,11 @@ pub(crate) fn paint_track_thumb(
             stops: vec![
                 ColorStop {
                     offset: 0.0,
-                    color: color.darken(0.12),
+                    color: edge_color.darken(0.12),
                 },
                 ColorStop {
                     offset: 1.0,
-                    color: color.darken(0.32),
+                    color: edge_color.darken(0.32),
                 },
             ],
             p0: (0.0, 0.0),
@@ -924,6 +936,10 @@ impl Slider {
         let geom = &theme.geometry.slider;
         let (accent, accent_hover) =
             theme.track_accent_colors(cx.has_capture() && !self.value_editing);
+        let recipe = theme.slider_track_recipe(cx.has_capture() && !self.value_editing);
+        let (accent, accent_hover) = recipe.map_or((accent, accent_hover), |recipe| {
+            (recipe.fill, recipe.fill_hover)
+        });
 
         let _track_length = geom.track_length;
         let track_thickness = geom.track_thickness;
@@ -1022,14 +1038,20 @@ impl Slider {
             accent.lerp(accent_hover, self.hover_t.get())
         };
 
-        paint_track_thumb(
-            cx,
-            painted_thumb,
-            thumb_color,
-            self.state.active,
-            self.state.disabled,
-            5,
-        );
+        if let Some(recipe) = recipe.filter(|_| !self.state.disabled) {
+            let (offset, blur, color) = theme.light_control_shadow();
+            cx.paint_drop_shadow_spread(
+                painted_thumb, painted_thumb.height * 0.5, offset, 0.0, blur, color, 5,
+            );
+            paint_track_thumb_with_edge(
+                cx, painted_thumb, recipe.thumb.lerp(recipe.thumb_hover, self.hover_t.get()),
+                recipe.thumb_edge, self.state.active, false, 6,
+            );
+        } else {
+            paint_track_thumb(
+                cx, painted_thumb, thumb_color, self.state.active, self.state.disabled, 5,
+            );
+        }
 
         self.paint_focus_cue(cx, thumb_rect, rect);
         self.paint_label(cx, rect);

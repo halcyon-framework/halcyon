@@ -100,6 +100,24 @@ fn collect_presentation(
                 presentation.indicator_z = Some(thumb.z_index);
                 presentation.indicator_color = Some(thumb.color);
             }
+            SceneNode::RoundedRect(field) if field.z_index == 2 => {
+                presentation.value_fields.push(field.rect);
+            }
+            SceneNode::GradientRect(gradient) if gradient.z_index == 2 => {
+                presentation.track = Some(gradient.rect);
+            }
+            SceneNode::GradientRect(thumb)
+                if thumb.radius > 0.0 && thumb.rect.width == thumb.rect.height
+                    && (5..=7).contains(&thumb.z_index) =>
+            {
+                if presentation.indicator.is_none() {
+                    presentation.indicator = Some((thumb.rect, thumb.rect.height * 0.5));
+                    presentation.indicator_z = Some(thumb.z_index);
+                }
+                if let Some(core) = thumb.gradient.stops.iter().find(|stop| stop.offset == 0.45) {
+                    presentation.indicator_color = Some(core.color.into());
+                }
+            }
             SceneNode::Rect(handle) if handle.z_index == 4 => {
                 // Keep the indicator already found before the owned value-field chrome.
                 if presentation.indicator.is_none() && handle.rect.height > handle.rect.width {
@@ -299,7 +317,7 @@ fn slider_focus_appearance_capture_modulates_the_existing_shape() {
             assert!(active.width > idle.width && active.height > idle.height);
             assert_eq!(
                 captured.indicator_color,
-                Some(theme.colors.accents.primary.into())
+                Some(theme.track_accent_colors(true).0.into())
             );
         }
         for region in &captured.value_fields {

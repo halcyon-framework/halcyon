@@ -1399,6 +1399,7 @@ impl TextField {
         font_size: f32,
         caret_height: f32,
         caret_color: Color,
+        text_layer: crate::core::paint::ZIndex,
     ) -> bool {
         if !self.config.is_password || self.embedded {
             return false;
@@ -1466,7 +1467,7 @@ impl TextField {
                 text_x + index as f32 * advance,
                 text_top_y,
                 cx.theme.colors.typography.primary,
-                TEXT_FIELD_TEXT_LAYER,
+                text_layer,
                 cx.scene,
             );
         }
@@ -2515,6 +2516,7 @@ impl TextField {
         font_size: f32,
         caret_height: f32,
         caret_color: Color,
+        text_layer: crate::core::paint::ZIndex,
     ) -> bool {
         if self.config.is_password {
             return false;
@@ -2610,7 +2612,7 @@ impl TextField {
                     text_x + fragment.offset,
                     text_top_y,
                     cx.theme.colors.typography.primary,
-                    TEXT_FIELD_TEXT_LAYER,
+                    text_layer,
                     cx.scene,
                 );
                 cx.scene.end_clip();
@@ -2696,7 +2698,7 @@ impl TextField {
             text_x,
             text_top_y,
             cx.theme.colors.typography.primary,
-            TEXT_FIELD_TEXT_LAYER,
+            text_layer,
             cx.scene,
         );
         cx.scene.end_clip();
@@ -2717,7 +2719,7 @@ impl TextField {
                 boundary_x - boundary.destination.x,
                 text_top_y,
                 cx.theme.colors.typography.primary,
-                TEXT_FIELD_TEXT_LAYER,
+                text_layer,
                 cx.scene,
             );
             cx.scene.end_clip();
@@ -2864,6 +2866,13 @@ impl TextField {
         };
         let style = t.input_chrome(chrome_state);
         let content_color = style.chrome.content_color;
+        let surface_recipe = (!self.embedded
+            && self.input_surface_appearance.is_none()
+            && cx.cell_editor_presentation()
+                == crate::core::appearance::CellEditorPresentation::Standalone)
+            .then(|| t.input_surface_recipe(&style))
+            .flatten();
+        let text_layer = TEXT_FIELD_TEXT_LAYER + u32::from(surface_recipe.is_some());
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
@@ -2881,7 +2890,7 @@ impl TextField {
                     self.hover,
                 );
             } else {
-                paint_input_surface(cx, rect, &style, emphasized);
+                paint_input_surface_impl(cx, rect, &style, emphasized, false, surface_recipe.as_ref());
             }
         }
 
@@ -2907,7 +2916,7 @@ impl TextField {
                 snap_to_physical(rect.y + centered_top + offset, cx.scale_factor),
                 size,
                 content_color,
-                LAYER_CONTENT + 2,
+                LAYER_CONTENT + 2 + 2 * u32::from(surface_recipe.is_some()),
             );
             cx.scene.end_clip();
         }
@@ -2957,6 +2966,7 @@ impl TextField {
             font_size,
             caret_height,
             caret_color,
+            text_layer,
         ) || self.paint_caret_boundary(
             cx,
             rect,
@@ -2965,6 +2975,7 @@ impl TextField {
             font_size,
             caret_height,
             caret_color,
+            text_layer,
         ) {
             cx.scene.end_clip();
             return;
@@ -3003,7 +3014,7 @@ impl TextField {
                             fresh_text_x + index as f32 * mask_advance,
                             fresh_text_top_y,
                             content_color,
-                            TEXT_FIELD_TEXT_LAYER,
+                            text_layer,
                             cx.scene,
                         );
                     }
@@ -3021,7 +3032,7 @@ impl TextField {
                             let run = fresh.shape_run(text, face_run, cx.text_engine)
                                 .expect("UI-TYPOGRAPHY-INPUT: TextField stale paint binding failed");
                             cx.text_engine.draw(&run, run_x, fresh_baseline_y + line_y - run.ascent,
-                                content_color, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                                content_color, text_layer, cx.scene);
                             run_x += face_run.width;
                         }
                         line_y += line.height;
@@ -3066,7 +3077,7 @@ impl TextField {
                             text_top_y,
                             t.colors.typography.primary,
                             backgrounds,
-                            TEXT_FIELD_TEXT_LAYER,
+                            text_layer,
                             cx.scene,
                         );
                     }
@@ -3078,7 +3089,7 @@ impl TextField {
                             text_x + index as f32 * mask_advance,
                             text_top_y,
                             content_color,
-                            LAYER_CONTENT + 3,
+                            text_layer,
                             cx.scene,
                         );
                     }
@@ -3166,7 +3177,7 @@ impl TextField {
                                 background.y_offset -= run_y - text_top_y;
                             }
                             cx.text_engine.draw_with_backgrounds(&run, run_x, run_y,
-                                content_color, run_backgrounds, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                                content_color, run_backgrounds, text_layer, cx.scene);
                             run_x += face_run.width;
                         }
                         line_y += line.height;
@@ -3187,7 +3198,7 @@ impl TextField {
                         let run = placeholder_cache.shape_run(placeholder, face_run, cx.text_engine)
                             .expect("UI-TYPOGRAPHY-INPUT: TextField placeholder binding failed");
                         cx.text_engine.draw(&run, run_x, baseline_y + line_y - run.ascent,
-                            color, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                            color, text_layer, cx.scene);
                         run_x += face_run.width;
                     }
                     line_y += line.height;
@@ -3211,7 +3222,7 @@ impl TextField {
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,
-                    TEXT_FIELD_TEXT_LAYER,
+                    text_layer,
                     cx.scene,
                 );
             }
@@ -3233,7 +3244,7 @@ impl TextField {
                     text_top_y,
                     t.colors.typography.primary,
                     caret_bg,
-                    TEXT_FIELD_TEXT_LAYER,
+                    text_layer,
                     cx.scene,
                 );
             }
@@ -4348,7 +4359,7 @@ pub(crate) fn paint_input_surface(
     style: &crate::core::theme::InputChrome,
     emphasized: bool,
 ) {
-    paint_input_surface_impl(cx, rect, style, emphasized, false);
+    paint_input_surface_impl(cx, rect, style, emphasized, false, None);
 }
 
 pub(crate) fn paint_bounded_input_surface(
@@ -4357,7 +4368,7 @@ pub(crate) fn paint_bounded_input_surface(
     style: &crate::core::theme::InputChrome,
     emphasized: bool,
 ) {
-    paint_input_surface_impl(cx, rect, style, emphasized, true);
+    paint_input_surface_impl(cx, rect, style, emphasized, true, None);
 }
 
 fn paint_input_surface_impl(
@@ -4366,6 +4377,7 @@ fn paint_input_surface_impl(
     style: &crate::core::theme::InputChrome,
     emphasized: bool,
     bound_radius: bool,
+    recipe: Option<&crate::core::theme::InputSurfaceRecipe>,
 ) {
     let chrome = style.chrome;
     let scale = cx.scale_factor;
@@ -4400,38 +4412,49 @@ fn paint_input_surface_impl(
     } else {
         radius
     };
+    let shell_layer = LAYER_CONTENT + u32::from(recipe.is_some());
+    if recipe.is_some() {
+        let (offset, blur, color) = cx.theme.light_control_shadow();
+        cx.paint_drop_shadow_spread(
+            RectF::new(bx, by, bw, bh), radius, offset, 0.0, blur, color, LAYER_CONTENT,
+        );
+    }
     cx.scene.push_rounded_rect(
         RectF::new(bx, by, bw, bh),
         chrome.border_color,
         RoundedCorners::uniform(radius),
-        LAYER_CONTENT,
+        shell_layer,
         None,
     );
-    cx.scene.push_rounded_rect(
-        RectF::new(
+    let inner = RectF::new(
             bx + edge_thick,
             by + edge_thick,
             (bw - edge_thick * 2.0).max(0.0),
             (bh - edge_thick * 2.0).max(0.0),
-        ),
-        style.inner_edge,
-        RoundedCorners::uniform((radius - edge_thick).max(0.0)),
-        LAYER_CONTENT + 1,
-        cx.scene_key,
-    );
+        );
+    if let Some(recipe) = recipe {
+        cx.scene.push_gradient_rect(inner, (radius - edge_thick).max(0.0),
+            &recipe.inner_edge, shell_layer + 1, cx.scene_key);
+    } else {
+        cx.scene.push_rounded_rect(inner, style.inner_edge,
+            RoundedCorners::uniform((radius - edge_thick).max(0.0)),
+            shell_layer + 1, cx.scene_key);
+    }
     let inset = edge_thick + one_px;
-    cx.scene.push_rounded_rect(
-        RectF::new(
+    let face = RectF::new(
             bx + inset,
             by + inset,
             (bw - 2.0 * inset).max(0.0),
             (bh - 2.0 * inset).max(0.0),
-        ),
-        chrome.fill.unwrap_or(cx.theme.colors.surfaces.content),
-        RoundedCorners::uniform((radius - inset).max(0.0)),
-        LAYER_CONTENT + 2,
-        None,
-    );
+        );
+    if let Some(recipe) = recipe {
+        cx.scene.push_gradient_rect(face, (radius - inset).max(0.0),
+            &recipe.face, shell_layer + 2, None);
+    } else {
+        cx.scene.push_rounded_rect(face, chrome.fill.unwrap_or(cx.theme.colors.surfaces.content),
+            RoundedCorners::uniform((radius - inset).max(0.0)),
+            shell_layer + 2, None);
+    }
     if emphasized {
         cx.scene.push_border_rounded_rect(
             RectF::new(bx, by, bw, bh),
@@ -8568,7 +8591,7 @@ mod smooth_caret_tests {
                             if !n.text.is_empty() {
                                 let clip = clip.expect("actual nested whole-run clip");
                                 *text = Some((n.text.clone(), clip.x + clip.width));
-                                assert_eq!(n.z_index, TEXT_FIELD_TEXT_LAYER);
+                                assert_eq!(n.z_index, TEXT_FIELD_TEXT_LAYER + 1);
                             }
                             if let Some(background) = n.backgrounds.last() {
                                 *caret = Some(n.position.x + background.x_offset);
@@ -9565,7 +9588,7 @@ mod smooth_caret_tests {
                                     n.position.x,
                                     clip.expect("range clip"),
                                 ));
-                                assert_eq!(n.z_index, TEXT_FIELD_TEXT_LAYER);
+                                assert_eq!(n.z_index, TEXT_FIELD_TEXT_LAYER + 1);
                             }
                             if let Some(bg) = n.backgrounds.last() {
                                 *caret = Some(n.position.x + bg.x_offset);

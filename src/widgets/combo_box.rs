@@ -2566,7 +2566,7 @@ impl ComboBox {
         let style = t.input_chrome(chrome_state);
         let chrome = style.chrome;
 
-        // 1. Unified background + flat recessed border-shift shell.
+        // One shell owns the input face and its existing disclosure compartment.
         // ComboBox keeps its semantic input-state fills as a documented
         // RecessedEditable exception.
         let row_hover_face = cell_integrated && cx.cell_editor_row_hovered()
@@ -2582,7 +2582,6 @@ impl ComboBox {
             InputBgState::Loading => t.colors.combo_box_input.loading,
         };
 
-        // SPEC-HAL-332 ControlChrome: no sculpted shadow/highlight bevel.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
         let bx = snap_to_physical(rect.x, scale);
@@ -2621,6 +2620,13 @@ impl ComboBox {
         let surface_corners = joined.map_or(RoundedCorners::uniform(radius), |geometry| {
             geometry.corners(snapped, radius, edge_thick)
         });
+        let surface_recipe = (!cell_integrated && selected.is_none() && joined.is_none()
+            && self.frosted_glass.is_none()
+            && matches!(self.input_background_state(), InputBgState::Default))
+            .then(|| t.input_surface_recipe(&style))
+            .flatten();
+        let content_layer = layer_offset + LAYER_CONTENT + 2
+            + 4 * u32::from(surface_recipe.is_some());
         if cell_integrated {
             cx.scene
                 .push_rect(snapped, bg_color, layer_offset + 4, None);
@@ -2773,6 +2779,28 @@ impl ComboBox {
                     .push_path(path, neutral, (layer_offset + LAYER_CONTENT) + 1, None);
             }
             cx.scene.end_clip();
+        } else if let Some(recipe) = &surface_recipe {
+            let (offset, blur, color) = t.light_control_shadow();
+            cx.paint_drop_shadow_spread(
+                snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT,
+            );
+            cx.scene.push_rounded_rect(
+                snapped, chrome.border_color, RoundedCorners::uniform(radius),
+                layer_offset + LAYER_CONTENT + 1, None,
+            );
+            let inner = RectF::new(
+                bx + edge_thick, by + edge_thick,
+                (bw - 2.0 * edge_thick).max(0.0), (bh - 2.0 * edge_thick).max(0.0),
+            );
+            cx.scene.push_gradient_rect(inner, (radius - edge_thick).max(0.0),
+                &recipe.inner_edge, layer_offset + LAYER_CONTENT + 2, cx.scene_key);
+            let inset = edge_thick + one_px;
+            let face = RectF::new(
+                bx + inset, by + inset,
+                (bw - 2.0 * inset).max(0.0), (bh - 2.0 * inset).max(0.0),
+            );
+            cx.scene.push_gradient_rect(face, (radius - inset).max(0.0),
+                &recipe.face, layer_offset + LAYER_CONTENT + 3, None);
         } else {
             cx.scene.push_rounded_rect(
                 snapped,
@@ -2849,6 +2877,14 @@ impl ComboBox {
                 );
                 cx.scene.end_clip();
             }
+        } else if let Some(recipe) = &surface_recipe {
+            cx.scene.begin_clip(affordance, None);
+            let rounded_affordance = RectF::new(left - inner_radius, by + inset,
+                affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0));
+            cx.scene.push_gradient_rect(
+                rounded_affordance, inner_radius, &recipe.affordance, layer_offset + LAYER_CONTENT + 4, None,
+            );
+            cx.scene.end_clip();
         } else {
             // Clip the supported uniform rounding to keep the joined left seam flush.
             cx.scene.begin_clip(affordance, None);
@@ -2894,7 +2930,7 @@ impl ComboBox {
                     snap_to_physical(rect.y + centered_top + offset, scale),
                     size,
                     chrome.content_color,
-                    (layer_offset + LAYER_CONTENT) + 2,
+                    content_layer,
                 );
             }
         }
@@ -2925,7 +2961,7 @@ impl ComboBox {
                     text_viewport.x,
                     text_y,
                     chrome.content_color,
-                    (layer_offset + LAYER_CONTENT) + 2,
+                    content_layer,
                     cx.scene,
                 );
             }
@@ -2951,7 +2987,7 @@ impl ComboBox {
                     ghost_y,
                     t.colors.typography.muted,
                     vec![],
-                    (layer_offset + LAYER_CONTENT) + 2,
+                    content_layer,
                     None,
                 );
             }
@@ -2960,9 +2996,9 @@ impl ComboBox {
         // 3. Subtle separator between text area and affordance
         // SPEC-HAL-093 v3: 1-physical-pixel thickness, snapped to physical pixel grid.
         //
-        // The input face is at Z4, its compartment at Z5, and its details at Z6.
-        // Strict order keeps these visible across clip and pipeline boundaries.
-        let affordance_layer = (layer_offset + LAYER_CONTENT) + 4;
+        // Details remain above the face and its compartment across pipelines.
+        let affordance_layer = (layer_offset + LAYER_CONTENT) + 4
+            + 2 * u32::from(surface_recipe.is_some());
         let sep_x = snap_to_physical(rect.x + rect.width - aw, scale);
         // Keep the divider inside the editable body. When focused/captured,
         // the outer shell thickens; a full-height separator would cut through
@@ -4381,8 +4417,11 @@ mod text_z_order_tests {
             14.0,
         )
         .unwrap();
-        for (scale, editable) in [(1.0, false), (2.0, false), (1.0, true)] {
-            let theme = Theme::dark();
+        for (dark, scale, editable) in [
+            (true, 1.0, false), (true, 2.0, false), (true, 1.0, true),
+            (false, 1.0, false), (false, 2.0, true),
+        ] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
             let icons = builtin_registry();
             crate::core::icon::validate_icon(icons.get(IconId::GLOBE).unwrap()).unwrap();
             let commits = Rc::new(Cell::new(0));
@@ -4526,8 +4565,10 @@ mod text_z_order_tests {
                     }
                 })
                 .collect();
+            let mechanical = !dark && !selected;
+            let detail_layer = LAYER_CONTENT + if mechanical { 6 } else { 4 };
             assert!(nodes.iter().any(
-                |n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == LAYER_CONTENT + 4)
+                |n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == detail_layer)
             ));
             if !editable {
                 assert!(nodes.iter().any(|n| matches!(n, SceneNode::Text(t) if t.text == "RU" && t.position.x == rect.x + leading + theme.geometry.text_field.padding_x)));
@@ -4558,7 +4599,18 @@ mod text_z_order_tests {
                         .any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect))
                 );
             } else {
-                assert!(gradients.is_empty());
+                if mechanical {
+                    assert_eq!(gradients.len(), 3);
+                    let recipe = theme.input_surface_recipe(&theme.input_chrome(ControlChromeState::Idle)).unwrap();
+                    assert_eq!(gradients[0].gradient, recipe.inner_edge);
+                    assert_eq!(gradients[1].gradient, recipe.face);
+                    assert_eq!(gradients[2].gradient, recipe.affordance);
+                    assert!(nodes.iter().any(|n| matches!(n, SceneNode::Shadow(s)
+                        if s.shape_rect == rect && s.mode == crate::core::scene::ShadowMode::Drop
+                            && s.z_index == LAYER_CONTENT)));
+                } else {
+                    assert!(gradients.is_empty());
+                }
                 assert!(nodes.iter().any(|n| matches!(n, SceneNode::RoundedRect(r) if r.rect == rect && r.radius == 2.0 && r.color == theme.input_chrome(ControlChromeState::Idle).chrome.border_color.into())));
                 assert!(!nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if !p.is_stroke && p.z_index == LAYER_CONTENT + 2)));
             }

@@ -19,6 +19,112 @@ use crate::widgets::{
 use std::io::Write;
 
 #[test]
+fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
+    use crate::core::scene::GradientRectNode;
+    use crate::widgets::segmented_control::{Segment, SegmentedControl};
+    use crate::widgets::slider::Slider;
+
+    fn gradients(nodes: &[SceneNode], out: &mut Vec<GradientRectNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::GradientRect(node) => out.push(node.clone()),
+                SceneNode::RetainedFragment(node) => gradients(&node.children, out),
+                SceneNode::Clip(node) => gradients(&node.children, out),
+                SceneNode::Scroll(node) => gradients(&node.children, out),
+                SceneNode::Layer(node) => gradients(&node.children, out),
+                _ => {}
+            }
+        }
+    }
+
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("target/evidence/mechanical-controls/{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    let theme = Theme::light();
+    let (width, height) = (440, 168);
+    for scale in [1.0_f32, 1.25, 2.0] {
+        let (mut renderer, compositor, surface) =
+            setup_with_size_and_scale(width, height, scale).expect("native Metal");
+        assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_spacing(10.0).with_padding(EdgeInsets::all(12.0))),
+            None, 0,
+        );
+        let mut ids = Vec::new();
+        for selected in [0, 2, 1] {
+            let segments = vec![
+                Segment::new("First"), Segment::new("Disabled").with_enabled(false),
+                Segment::new("Last"),
+            ];
+            ids.push(tree.add_child(root,
+                Box::new(SegmentedControl::new(segments, selected).with_fill_width(true)), None, 0));
+        }
+        ids.push(tree.add_child(root, Box::new(Slider::new(0.0, 100.0).with_value(42.0)), None, 0));
+        let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let icons = builtin_registry();
+        let domains = InteractionDomains::new();
+        let frame = frames.frame_with_appearance(&mut tree, root,
+            Constraints::tight(Size::new(width as f32, height as f32)),
+            &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+        assert!(frame.scene_built && !frame.needs_next_frame);
+        let geometry = ids.iter().map(|id| tree.get_absolute_paint_rect(*id).unwrap()).collect::<Vec<_>>();
+        let locals = ids.iter().map(|id| frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()).collect::<Vec<_>>();
+        let mut painted = Vec::new();
+        gradients(&frame.scene_root, &mut painted);
+        let mut scene = SceneGraph::new();
+        scene.clear_color = theme.colors.surfaces.base0.into();
+        scene.root = frame.scene_root;
+        let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+        let physical_width = (width as f32 * scale) as usize;
+        let physical_height = (height as f32 * scale) as usize;
+        let pixel = |x: f32, y: f32| {
+            let offset = (((y * scale).floor() as usize) * physical_width
+                + (x * scale).floor() as usize) * 4;
+            <[u8; 4]>::try_from(&rgba[offset..offset + 4]).unwrap()
+        };
+        let selected = painted.iter().filter(|node| node.z_index == LAYER_CONTENT + 1
+            && geometry[..3].iter().any(|rect| rect.y == node.rect.y && rect.height == node.rect.height))
+            .collect::<Vec<_>>();
+        assert_eq!(selected.len(), 3);
+        for (index, selected) in selected.into_iter().enumerate() {
+            let rect = selected.rect;
+            assert_eq!(selected.radius, 0.0, "the admitted asymmetric clip owns the end silhouette");
+            let top = pixel(rect.x + rect.width * 0.5, rect.y + 2.0);
+            let bottom = pixel(rect.x + rect.width * 0.5, rect.bottom() - 3.0);
+            assert!(top[2] > top[0] && bottom[2] > bottom[0], "blue selected segment {index}");
+            assert_ne!(top, bottom, "the actual selected gradient remains visible");
+            let rounded_x = if index == 0 { rect.x } else { rect.right() - 1.0 / scale };
+            if index < 2 {
+                let rounded = pixel(rounded_x, rect.y);
+                let square_x = if index == 0 { rect.right() - 1.0 / scale } else { rect.x };
+                assert_ne!(rounded, pixel(square_x, rect.y), "only the exterior end is rounded");
+            }
+        }
+        let thumb = painted.iter().find(|node| node.z_index == 6
+            && node.rect.width == node.rect.height && node.gradient.stops.len() == 2).unwrap();
+        let shadow = pixel(thumb.rect.center().x, thumb.rect.bottom() + 0.75);
+        let background = pixel(thumb.rect.center().x + thumb.rect.width * 2.0, thumb.rect.bottom() + 0.75);
+        assert!(shadow[..3].iter().zip(&background[..3]).all(|(a, b)| a < b),
+            "real drop-shadow coverage beyond the resting thumb");
+        let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
+        for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
+        std::fs::write(output.join(format!("light-{scale}x.ppm")), ppm).unwrap();
+        let clean = frames.frame_with_appearance(&mut tree, root,
+            Constraints::tight(Size::new(width as f32, height as f32)),
+            &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+        assert!(!clean.scene_built && !clean.needs_next_frame);
+        for (i, id) in ids.iter().enumerate() {
+            assert_eq!(tree.get_absolute_paint_rect(*id), Some(geometry[i]));
+            assert!(std::sync::Arc::ptr_eq(&locals[i],
+                &frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()));
+        }
+    }
+    println!("Mechanical selector Metal evidence {}", output.display());
+}
+
+#[test]
 fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
     use crate::widgets::groupbox::GroupBox;
     fn texts(nodes: &[SceneNode], out: &mut Vec<crate::core::scene::TextNode>) {
@@ -85,7 +191,10 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             let y = ((rect.y + rect.height * 0.5) * scale).round() as usize;
             [0, 1, 2].map(|dx| { let p = (y * physical_width + x + dx) * 4; <[u8; 4]>::try_from(&rgba[p..p + 4]).unwrap() })
         };
-        assert_eq!(edge(&idle, tags_rect), edge(&idle, name_rect), "actual chip/dropdown shell above opaque GroupBox");
+        assert_eq!(edge(&idle, tags_rect)[0], edge(&idle, name_rect)[0], "actual chip/dropdown shell above opaque GroupBox");
+        if dark {
+            assert_eq!(edge(&idle, tags_rect), edge(&idle, name_rect));
+        }
         assert_ne!(edge(&idle, tags_rect)[0], edge(&idle, tags_rect)[1]);
         let key = |key_code, physical_key, shift, state| RawInputEvent::Key { window_id: WindowId::PRIMARY, time: Instant::now(),
             key_code, physical_key, reservation: None, state, repeat: false,
@@ -136,7 +245,10 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
         assert!(settled.rejected.is_empty());
         let (disabled, labels) = render(&mut tree, &mut text, &domains, "disabled");
-        assert_eq!(edge(&disabled, tags_rect), edge(&disabled, name_rect));
+        assert_eq!(edge(&disabled, tags_rect)[0], edge(&disabled, name_rect)[0]);
+        if dark {
+            assert_eq!(edge(&disabled, tags_rect), edge(&disabled, name_rect));
+        }
         assert!(!tree.node(tags).unwrap().widget.wants_scroll());
         assert!(labels.iter().any(|n| n.text == "Work"));
         assert_eq!(tree.node(tags).unwrap().widget.as_any().downcast_ref::<TagInput>().unwrap().committed_ids(), [1]);
@@ -226,8 +338,19 @@ fn default_input_perimeters_real_metal() {
             let expected = edge(&idle, name_rect);
             assert_ne!(expected[0], expected[1]);
             assert_ne!(expected[1], expected[2]);
-            for (name, rect) in [("Choice", choice_rect), ("date", date_rect), ("tags", tags_rect), ("notes", notes_rect)] {
-                assert_eq!(edge(&idle, rect), expected, "{name}, dark={dark}, scale={scale}");
+            let choice_edge = edge(&idle, choice_rect);
+            assert_eq!(choice_edge[0], expected[0], "matching standalone outer frame");
+            for (name, choice) in expected[1..].iter().zip(&choice_edge[1..]) {
+                // R-012's bounded display-space dither depends on physical position.
+                assert!(name.iter().zip(choice).all(|(a, b)| a.abs_diff(*b) <= 1));
+            }
+            let reference = edge(&idle, date_rect);
+            assert_eq!(reference[0], expected[0], "one physical outer frame");
+            if dark {
+                assert_eq!(reference, expected);
+            }
+            for (name, rect) in [("date", date_rect), ("tags", tags_rect), ("notes", notes_rect)] {
+                assert_eq!(edge(&idle, rect), reference, "{name}, dark={dark}, scale={scale}");
                 assert_ne!(pixel(&idle, px(rect.x), px(rect.y)), expected[0], "{name} corner");
             }
             let spin_face = edge(&idle, spin_rect);
@@ -343,7 +466,10 @@ fn default_input_perimeters_real_metal() {
             let disabled_edge = edge(&disabled, name_rect);
             assert_ne!(disabled_edge, expected);
             for rect in [date_rect, tags_rect, notes_rect] {
-                assert_eq!(edge(&disabled, rect), disabled_edge);
+                assert_eq!(edge(&disabled, rect)[0], disabled_edge[0]);
+                if dark {
+                    assert_eq!(edge(&disabled, rect), disabled_edge);
+                }
             }
             assert_eq!(ids.map(|id| tree.get_absolute_paint_rect(id).unwrap()), rects);
             assert_eq!(edge(&disabled, spin_rect)[0], disabled_edge[0]);

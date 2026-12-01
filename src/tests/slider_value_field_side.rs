@@ -64,8 +64,22 @@ fn collect_geometry(
             SceneNode::RoundedRect(thumb) if thumb.z_index == 4 => {
                 geometry.handles.push(thumb.rect);
             }
+            SceneNode::RoundedRect(field) if field.z_index == 2 && field.rect.height == bounds.height => {
+                assert!(geometry.field.replace(field.rect).is_none());
+            }
             SceneNode::RoundedRect(track) if track.z_index == 2 => {
                 geometry.body = Some(track.rect);
+            }
+            SceneNode::GradientRect(track) if track.z_index == 2 => {
+                geometry.body = Some(track.rect);
+            }
+            SceneNode::GradientRect(thumb)
+                if (4..=6).contains(&thumb.z_index)
+                    && thumb.rect.width == thumb.rect.height
+                    && thumb.radius > 0.0 && thumb.gradient.stops.len() == 2 =>
+            {
+                geometry.thumb.get_or_insert(thumb.rect);
+                geometry.handles.push(thumb.rect);
             }
             SceneNode::Rect(handle) if handle.z_index == 4 && style == TrackDisplayStyle::Bar => {
                 geometry.handles.push(handle.rect);

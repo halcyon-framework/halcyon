@@ -291,15 +291,18 @@ impl Widget for SegmentedControl {
             ControlChromeState::Idle,
             ControlValidationState::Neutral,
         );
+        let recipe = cx.theme.segmented_control_recipe(self.segments[self.selected].enabled);
+        let mechanical = recipe.is_some();
 
         // Widget background
-        cx.scene.push_rounded_rect(
-            rect,
-            cx.theme.colors.surfaces.content,
-            RoundedCorners::uniform(radius),
-            LAYER_CONTENT,
-            None,
-        );
+        if let Some(recipe) = &recipe {
+            cx.scene.push_gradient_rect(rect, radius, &recipe.face, LAYER_CONTENT, None);
+        } else {
+            cx.scene.push_rounded_rect(
+                rect, cx.theme.colors.surfaces.content, RoundedCorners::uniform(radius),
+                LAYER_CONTENT, None,
+            );
+        }
 
         // Selected segment fill
         if self.selected < self.segment_x_offsets.len() {
@@ -307,15 +310,18 @@ impl Widget for SegmentedControl {
             let seg_w = self.segment_widths[self.selected];
             let seg_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
             let corners = self.selected_corners(self.selected, radius);
-            cx.scene.push_rounded_rect(
-                seg_rect,
-                selected_chrome
-                    .fill
-                    .unwrap_or(cx.theme.colors.controls.background),
-                corners,
-                LAYER_CONTENT + 1,
-                None,
-            );
+            if let Some(recipe) = &recipe {
+                cx.scene.begin_clip(seg_rect, Some(corners));
+                cx.scene.push_gradient_rect(
+                    seg_rect, 0.0, &recipe.selected, LAYER_CONTENT + 1, None,
+                );
+                cx.scene.end_clip();
+            } else {
+                cx.scene.push_rounded_rect(
+                    seg_rect, selected_chrome.fill.unwrap_or(cx.theme.colors.controls.background),
+                    corners, LAYER_CONTENT + 1, None,
+                );
+            }
         }
 
         // Hovered segment fill (non-selected)
@@ -326,11 +332,18 @@ impl Widget for SegmentedControl {
                 let seg_w = self.segment_widths[hi];
                 let seg_rect = RectF::new(seg_x, rect.y, seg_w, rect.height);
                 let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
-                let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
+                let overlay_color = if mechanical {
+                    let mut color = cx.theme.colors.surfaces.level2;
+                    color.a = alpha;
+                    color
+                } else {
+                    Color::from_srgb(1.0, 1.0, 1.0, alpha)
+                };
                 cx.scene
                     .begin_clip(rect, Some(RoundedCorners::uniform(radius)));
                 cx.scene
-                    .push_rect(seg_rect, overlay_color, LAYER_CONTENT + 1, None);
+                    .push_rect(seg_rect, overlay_color,
+                        LAYER_CONTENT + 1 + u32::from(mechanical), None);
                 cx.scene.end_clip();
             }
         }
@@ -351,7 +364,7 @@ impl Widget for SegmentedControl {
             cx.scene.push_rect(
                 sep_rect,
                 cx.theme.colors.borders.default,
-                LAYER_CONTENT + 1,
+                LAYER_CONTENT + 1 + 2 * u32::from(mechanical),
                 None,
             );
         }
@@ -359,12 +372,22 @@ impl Widget for SegmentedControl {
         // Outer border
         cx.scene.push_border_rounded_rect(
             rect,
-            selector_chrome.border_color,
-            selector_chrome.border_width,
+            recipe.as_ref().map_or(selector_chrome.border_color, |recipe| recipe.edge),
+            if mechanical { cx.one_px() } else { selector_chrome.border_width },
             RoundedCorners::uniform(radius),
-            LAYER_CONTENT + 2,
+            LAYER_CONTENT + 2 + u32::from(mechanical),
             None,
         );
+        if let Some(recipe) = &recipe {
+            let selected_rect = RectF::new(
+                rect.x + self.segment_x_offsets[self.selected], rect.y,
+                self.segment_widths[self.selected], rect.height,
+            );
+            cx.scene.push_border_rounded_rect(
+                selected_rect, recipe.selected_edge, cx.one_px(),
+                self.selected_corners(self.selected, radius), LAYER_CONTENT + 4, None,
+            );
+        }
 
         // SPEC-HAL-012/328: qualify the existing segment ring with current
         // framework ownership and application cue policy.
@@ -390,7 +413,7 @@ impl Widget for SegmentedControl {
                         chrome.focus_color,
                         chrome.focus_width,
                         corners,
-                        LAYER_CONTENT + 3,
+                        LAYER_CONTENT + 3 + 4 * u32::from(mechanical),
                         None,
                     );
                 }
@@ -409,7 +432,9 @@ impl Widget for SegmentedControl {
         let label_y = baseline_y - metrics.ascent;
 
         for (i, seg) in self.segments.iter().enumerate() {
-            let text_color = if i == self.selected {
+            let text_color = if mechanical && !seg.enabled {
+                cx.theme.colors.typography.muted
+            } else if i == self.selected {
                 cx.theme.colors.controls.text
             } else if seg.enabled {
                 cx.theme.colors.typography.secondary
@@ -428,7 +453,7 @@ impl Widget for SegmentedControl {
                 label_y,
                 text_color,
                 vec![],
-                LAYER_CONTENT + 2,
+                LAYER_CONTENT + 2 + 4 * u32::from(mechanical),
                 None,
             );
         }
@@ -878,13 +903,28 @@ mod tests {
             let value = selector(tree, node);
             (value.focused, value.focused_index)
         };
+        let focus_layer = LAYER_CONTENT + 7;
+        fn leaves(nodes: &[SceneNode]) -> Vec<&SceneNode> {
+            let mut out = Vec::new();
+            for node in nodes {
+                match node {
+                    SceneNode::Clip(clip) => out.extend(leaves(&clip.children)),
+                    _ => out.push(node),
+                }
+            }
+            out
+        }
         let ordinary = |nodes: &[SceneNode]| {
+            let nodes = leaves(nodes);
             let fills = nodes
                 .iter()
                 .filter_map(|node| match node {
                     SceneNode::RoundedRect(rect) => {
                         Some((rect.rect, rect.color, rect.radius, rect.z_index))
                     }
+                    SceneNode::GradientRect(rect) => Some((
+                        rect.rect, rect.gradient.stops[0].color.into(), rect.radius, rect.z_index,
+                    )),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
@@ -898,7 +938,7 @@ mod tests {
             let borders = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index != LAYER_CONTENT + 3 => Some((
+                    SceneNode::BorderRect(border) if border.z_index != focus_layer => Some((
                         border.rect,
                         border.fill_color,
                         border.border_color,
@@ -998,18 +1038,8 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].0, targets[0]);
-        let selected_chrome = theme.control_chrome(
-            ControlChromeCategory::RaisedClickable,
-            ControlChromeState::Idle,
-            ControlValidationState::Neutral,
-        );
-        assert_eq!(
-            selected[0].1,
-            selected_chrome
-                .fill
-                .unwrap_or(theme.colors.controls.background)
-                .into()
-        );
+        let recipe = theme.segmented_control_recipe(true).unwrap();
+        assert_eq!(selected[0].1, recipe.selected.stops[0].color.into());
         assert_eq!(resting.3.len(), 2);
         let radius = theme.chrome_radius(
             ControlChromeCategory::BinarySelector,
@@ -1026,7 +1056,7 @@ mod tests {
             let rings = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) if border.z_index == LAYER_CONTENT + 3 => {
+                    SceneNode::BorderRect(border) if border.z_index == focus_layer => {
                         Some(border)
                     }
                     _ => None,
@@ -1049,7 +1079,7 @@ mod tests {
                 assert_eq!(ring.border_width, chrome.focus_width);
                 assert_eq!(ring.radius, ring_radii[index]);
                 assert_eq!(ring.fill_color.a, 0.0);
-                assert_eq!(ring.z_index, LAYER_CONTENT + 3);
+                assert_eq!(ring.z_index, focus_layer);
                 assert!(
                     ring.rect.x >= origin.x
                         && ring.rect.x + ring.rect.width <= origin.x + origin.width
