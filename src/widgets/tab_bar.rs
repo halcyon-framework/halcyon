@@ -35,52 +35,41 @@ use crate::utils::id::WidgetInternalId;
 
 fn paint_tab_face(
     cx: &mut PaintContext,
-    rect: RectF,
+    face: RectF,
     recipe: &TabBarRecipe,
     active: bool,
     hovered: bool,
     enabled: bool,
 ) {
-    if !active && !hovered {
-        return;
-    }
-
-    let scale = cx.scale_factor;
-    let inset = if rect.width.min(rect.height) > 2.0 { 1.0 } else { 0.0 };
-    let left = snap_to_physical(rect.x + inset, scale);
-    let top = snap_to_physical(rect.y + inset, scale);
-    let right = snap_to_physical(rect.right() - inset, scale);
-    let bottom = snap_to_physical(rect.bottom() - inset, scale);
-    let face = RectF::new(left, top, right - left, bottom - top);
     let extent = face.width.min(face.height);
     if extent <= 0.0 {
         return;
     }
     let radius = 3.0_f32.min(extent * 0.5);
     let layer = LAYER_CONTENT + 2;
-    if !active {
-        cx.scene.push_gradient_rect(face, radius, &recipe.hovered, layer, None);
-        return;
-    }
-
+    let surface = if active { &recipe.selected } else if hovered { &recipe.hovered } else { &recipe.inactive };
     let pixel = cx.one_px();
-    cx.scene.push_rounded_rect(face, recipe.selected.edge, RoundedCorners::uniform(radius), layer, None);
-    for (i, gradient) in [&recipe.selected.inner_edge, &recipe.selected.face].into_iter().enumerate() {
+    // The asymmetric clip preserves all four radii through scene lowering.
+    cx.scene.begin_clip(face, Some(RoundedCorners::new(radius, radius, 0.0, 0.0)));
+    cx.scene.push_rect(face, surface.edge, layer, None);
+    cx.scene.end_clip();
+    for (i, gradient) in [&surface.inner_edge, &surface.face].into_iter().enumerate() {
         let inset = pixel * (i as f32 + 1.0);
         if extent > 2.0 * inset {
-            cx.scene.push_gradient_rect(
-                RectF::new(left + inset, top + inset, face.width - 2.0 * inset, face.height - 2.0 * inset),
-                (radius - inset).max(0.0), gradient, layer + i as u32 + 1, None,
-            );
+            let bounds = face.expand(-inset);
+            let upper = (radius - inset).max(0.0);
+            cx.scene.begin_clip(bounds, Some(RoundedCorners::new(upper, upper, 0.0, 0.0)));
+            cx.scene.push_gradient_rect(bounds, 0.0, gradient, layer + i as u32 + 1, None);
+            cx.scene.end_clip();
         }
     }
 
-    let accent_left = snap_to_physical(left + 4.0, scale);
-    let accent_right = snap_to_physical(right - 4.0, scale);
-    if accent_right > accent_left && face.height > pixel * 4.0 {
+    let accent_left = snap_to_physical(face.x + 4.0, cx.scale_factor);
+    let accent_right = snap_to_physical(face.right() - 4.0, cx.scale_factor);
+    if active && accent_right > accent_left && face.height > pixel * 4.0 {
         cx.scene.push_rect(
-            RectF::new(accent_left, bottom - pixel * 3.0, accent_right - accent_left, pixel * 2.0),
-            if enabled { recipe.active_indicator } else { recipe.separator },
+            RectF::new(accent_left, face.bottom() - pixel * 3.0, accent_right - accent_left, pixel * 2.0),
+            if enabled { recipe.active_indicator } else { recipe.disabled_indicator },
             layer + 3,
             None,
         );
@@ -329,18 +318,18 @@ impl Widget for TabBar {
             let is_active = self.active_tab == Some(*id);
             let is_hovered = self.hovered_index == Some(i) && *enabled && (!mechanical || !self.disabled);
             if let Some(recipe) = &recipe {
-                if i > 0 && !is_active && self.active_tab != Some(self.tabs[i - 1].0) {
-                    let scale = cx.scale_factor;
-                    let inset = abs_rect.height * 0.21;
-                    let x = snap_to_physical(abs_rect.x, scale);
-                    let top = snap_to_physical(abs_rect.y + inset, scale);
-                    let bottom = snap_to_physical(abs_rect.bottom() - inset, scale);
-                    cx.scene.push_rect(
-                        RectF::new(x, top, cx.one_px(), bottom - top), recipe.separator,
-                        LAYER_CONTENT + 1, None,
-                    );
-                }
-                paint_tab_face(cx, abs_rect, recipe, is_active, is_hovered, *enabled && !self.disabled);
+                let scale = cx.scale_factor;
+                let inset = if abs_rect.width.min(abs_rect.height) > 2.0 { 1.0 } else { 0.0 };
+                let left = snap_to_physical(abs_rect.x, scale);
+                // Use the same allocation boundary on both sides of each clearance.
+                let boundary = self.tab_rects.get(i + 1).map_or(abs_rect.right(), |next| {
+                    rect.x + next.x - self.scroll_x
+                });
+                let right = snap_to_physical(boundary, scale) - cx.one_px();
+                let top = snap_to_physical(abs_rect.y + inset, scale);
+                let bottom = snap_to_physical(abs_rect.bottom() - inset, scale);
+                let face = RectF::new(left, top, right - left, bottom - top);
+                paint_tab_face(cx, face, recipe, is_active, is_hovered, *enabled && !self.disabled);
             } else {
                 let bg = if is_active {
                     controls.background_pressed

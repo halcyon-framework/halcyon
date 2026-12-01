@@ -1595,6 +1595,43 @@ impl<'a> PaintContext<'a> {
             .is_none_or(|facts| facts.navigation_cue_eligible())
     }
 
+    /// Lower-rim paint for an already qualified current Light authority cue.
+    pub(crate) fn paint_light_authority_rim(
+        &mut self,
+        indicator: RectF,
+        radius: f32,
+        glyph_clearance: f32,
+        captured: bool,
+        layer: crate::core::paint::ZIndex,
+    ) {
+        use crate::core::math::snap_to_physical;
+        let scale = self.scale_factor;
+        let x = snap_to_physical(indicator.x, scale);
+        let y = snap_to_physical(indicator.y, scale);
+        let bottom = snap_to_physical(indicator.bottom(), scale);
+        let rect = RectF::new(x, y, snap_to_physical(indicator.right(), scale) - x, bottom - y);
+        let extent = rect.width.min(rect.height);
+        let lower_pixels = ((rect.height * scale).round() / 3.0).floor();
+        let lower_height = lower_pixels / scale;
+        let limit = ((extent * 0.5).min(glyph_clearance) * scale).floor().min(lower_pixels);
+        if limit < 1.0 {
+            return;
+        }
+        let (color, width) = self.theme.light_authority_rim(captured);
+        let focus_width = (self.theme.light_authority_rim(false).1 * scale).round().max(1.0);
+        let pixels = if captured {
+            (width * scale).round().max(focus_width + 1.0)
+        } else {
+            focus_width
+        };
+        let corners = crate::core::paint::RoundedCorners::uniform(radius.min(extent * 0.5));
+        self.scene.begin_clip(rect, Some(corners));
+        self.scene.begin_clip(RectF::new(rect.x, bottom - lower_height, rect.width, lower_height), None);
+        self.scene.push_border_rounded_rect(rect, color, pixels.min(limit) / scale, corners, layer, None);
+        self.scene.end_clip();
+        self.scene.end_clip();
+    }
+
     /// SPEC-HAL-328 §12: Framework-owned focus and capture indicator paint pass.
     ///
     /// Called from inside `paint_node` immediately after `widget.paint(...)`

@@ -64,7 +64,9 @@ fn collect_geometry(
             SceneNode::RoundedRect(thumb) if thumb.z_index == 4 => {
                 geometry.handles.push(thumb.rect);
             }
-            SceneNode::RoundedRect(field) if field.z_index == 2 && field.rect.height == bounds.height => {
+            SceneNode::RoundedRect(field)
+                if matches!(field.z_index, 2 | 3) && field.rect.height == bounds.height =>
+            {
                 assert!(geometry.field.replace(field.rect).is_none());
             }
             SceneNode::RoundedRect(track) if track.z_index == 2 => {
@@ -74,7 +76,7 @@ fn collect_geometry(
                 geometry.body = Some(track.rect);
             }
             SceneNode::GradientRect(thumb)
-                if (4..=6).contains(&thumb.z_index)
+                if matches!(thumb.z_index, 4..=6 | 8 | 9)
                     && thumb.rect.width == thumb.rect.height
                     && thumb.radius > 0.0 && thumb.gradient.stops.len() == 2 =>
             {
@@ -94,7 +96,7 @@ fn collect_geometry(
                     geometry.body = Some(rect.rect);
                 }
             }
-            SceneNode::Text(text) if text.text == "Alpha" => {
+            SceneNode::Text(text) if matches!(text.text.as_str(), "Alpha" | "Longer caption") => {
                 let (width, _) = text_engine.measure(&text.text, text.font_size);
                 let metrics = text_engine.font_metrics(text.font_size);
                 geometry.label = Some(RectF::new(
@@ -815,15 +817,26 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
             assert_eq!(fixture.values(), (0.0, Some(100.0)));
         }
         assert_eq!(changes.get(), 0, "clicking painted handle must not move it");
+        let (axis_left, axis_width) = if style == TrackDisplayStyle::Track {
+            let diameter = theme.geometry.slider.thumb_diameter;
+            let axis_left = bounds.x + diameter * 0.5;
+            let axis_width = bounds.width - theme.geometry.slider.label_gap - label.width - diameter;
+            assert!((axis_left - low_x).abs() <= 0.5);
+            assert!((axis_left + axis_width - high_x).abs() <= 0.5);
+            (axis_left, axis_width)
+        } else {
+            (low_x, high_x - low_x)
+        };
+        let midpoint = axis_left + axis_width * 0.5;
         fixture.pointer(PointerEventKind::Down, high_x, y, false);
-        fixture.pointer(PointerEventKind::Move, (low_x + high_x) * 0.5, y, true);
-        fixture.pointer(PointerEventKind::Up, (low_x + high_x) * 0.5, y, true);
+        fixture.pointer(PointerEventKind::Move, midpoint, y, true);
+        fixture.pointer(PointerEventKind::Up, midpoint, y, true);
         assert_eq!(fixture.values().0, 0.0);
         assert!((fixture.values().1.unwrap() - 50.0).abs() < 0.001);
         fixture.pointer(PointerEventKind::Down, low_x, y, false);
         fixture.pointer(
             PointerEventKind::Move,
-            low_x + (high_x - low_x) * 0.25,
+            axis_left + axis_width * 0.25,
             y,
             true,
         );
@@ -869,10 +882,12 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
     let full = Constraints::new(384.0, 384.0, 0.0, f32::INFINITY);
     let diameter = theme.geometry.slider.thumb_diameter;
     for handle in 0..2 {
-        let (mut geometry, _) = fixture.scene_with_constraints(&theme, style, full);
+        let (mut geometry, bounds) = fixture.scene_with_constraints(&theme, style, full);
         geometry.handles.sort_by(|a, b| a.x.total_cmp(&b.x));
         let thumb = geometry.handles[handle];
-        let x = thumb.x + thumb.width * 0.5;
+        let fraction = [0.25, 0.75][handle];
+        let x = bounds.x + diameter * 0.5 + (bounds.width - diameter) * fraction;
+        assert!((x - thumb.center().x).abs() <= 0.5 && thumb.contains(Point::new(x, thumb.center().y)));
         let y = thumb.y + thumb.height * 0.5;
         let down = fixture.pointer(PointerEventKind::Down, x, y, false);
         assert_eq!(down.pointer, Some(PointerButton::Primary));
@@ -907,6 +922,22 @@ fn range_slider_allocated_track_matches_both_pointer_handles() {
         assert_eq!(fixture.values(), (25.0, Some(75.0)));
         assert_eq!(changes.get(), 0);
     }
+
+    let style = TrackDisplayStyle::Bar;
+    let mut bar = Fixture::from_widget(
+        Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0).with_display_style(style)),
+        None,
+    );
+    let (geometry, _) = bar.scene_with_constraints(&theme, style, full);
+    let body = geometry.body.unwrap();
+    let center = body.center();
+    let end = center.x + body.width * 0.125;
+    let down = bar.pointer(PointerEventKind::Down, center.x, center.y, false);
+    assert_eq!(down.pointer, Some(PointerButton::Primary));
+    assert_eq!(bar.values(), (25.0, Some(75.0)));
+    assert!(bar.pointer(PointerEventKind::Move, end, center.y, true).handled);
+    assert_eq!(bar.values(), (37.5, Some(87.5)));
+    assert!(bar.pointer(PointerEventKind::Up, end, center.y, true).handled);
 }
 
 // INV-ALIGN-FINAL-GEOMETRY/OWNED-PARTS: shared logical endpoints must reach
@@ -1661,8 +1692,12 @@ fn slider_alignment_mixed_editors_keep_body_routing_and_stable_columns() {
 #[test]
 fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
     use crate::core::app::{RetainedSceneTestHarness, layout_tree};
+    use crate::core::event::{FusedInputEvent, InteractionDomainState, PhysicalKeyCode, PointerDevice};
+    use crate::core::event_router::EventRouter;
     use crate::core::layout::ControlTrailingOrder;
+    use crate::runtime::binding_registry::BindingRegistry;
     use crate::widgets::{ControlAlignmentGroup, slider::SliderLabelSide};
+    use std::time::Instant;
     let theme = Theme::light();
     for (order, side) in [
         (ControlTrailingOrder::ValueThenLabel, SliderLabelSide::Right),
@@ -1736,6 +1771,8 @@ fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
             (field.x, field.right()),
             (parts[1].field.unwrap().x, parts[1].field.unwrap().right())
         );
+        assert_eq!(label.x, parts[1].label.unwrap().x);
+        assert!(label.width < parts[1].label.unwrap().width);
         match side {
             SliderLabelSide::Right => assert!(body.right() <= field.x && field.right() <= label.x),
             SliderLabelSide::Left => assert!(label.right() <= body.x && body.right() <= field.x),
@@ -1756,46 +1793,59 @@ fn slider_alignment_explicit_compositions_preserve_numeric_entry() {
                 None,
             );
         }
-        let x = field.x + wider.min_width - initial.min_width + field.width * 0.9;
-        let y = field.y + field.height * 0.5;
-        let entry = fixture.pointer(PointerEventKind::Down, x, y, false);
-        assert!(entry.handled && entry.keyboard);
-        assert_eq!(
-            entry.pointer, None,
-            "numeric entry must not start a track drag"
+        let label_point = label.center();
+        let caption = fixture.pointer(PointerEventKind::Down, label_point.x, label_point.y, false);
+        assert_eq!(caption.pointer, None);
+        assert!(!caption.keyboard);
+        if side == SliderLabelSide::Left {
+            let reserve_x = (label.right() + parts[1].label.unwrap().right()) / 2.0;
+            let reserve = fixture.pointer(PointerEventKind::Down, reserve_x, label_point.y, false);
+            assert!(!reserve.handled && !reserve.keyboard);
+            assert_eq!(reserve.pointer, None);
+        }
+        assert_eq!(fixture.value(), 42.0);
+        let point = Point::new(
+            field.x + wider.min_width - initial.min_width + field.width * 0.9,
+            field.y + field.height * 0.5,
         );
+        let owner = fixture.tree.widget_id_for_node(rows[0]).unwrap();
+        let mut router = EventRouter::new();
+        let mut domain = InteractionDomainState::new();
+        let mut bindings = BindingRegistry::new();
+        let mut route = |fixture: &mut Fixture, domain: &mut InteractionDomainState, event| {
+            router.route_input_event(
+                &mut fixture.tree, event, Some(root), &mut fixture.text_engine, None, domain, &mut bindings,
+            );
+        };
+        let down = || FusedInputEvent::PointerDown {
+            window_id: WindowId::PRIMARY, time: Instant::now(), pos: point,
+            device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
+        };
+        let up = || FusedInputEvent::PointerUp {
+            window_id: WindowId::PRIMARY, time: Instant::now(), pos: point,
+            device: PointerDevice::Mouse, button: PointerButton::Primary,
+        };
+        route(&mut fixture, &mut domain, down());
+        assert_eq!(domain.focus_manager.focused(), Some(owner));
+        assert_eq!(domain.keyboard_mode, KeyboardAuthorityMode::Capture);
+        assert!(!fixture.tree.node(rows[0]).unwrap().widget.as_any()
+            .downcast_ref::<Slider>().unwrap().state().active, "numeric entry must not start a track drag");
+        route(&mut fixture, &mut domain, up());
         assert_eq!(fixture.value(), 42.0);
         assert_eq!(changes.get(), 0);
-        fixture.event(
-            Event::Text(TextInputEvent {
-                text: "63.0".into(),
-                modifiers: modifiers(),
-            }),
-            false,
-            KeyboardAuthorityMode::Capture,
-        );
+        let text = |value: &str| FusedInputEvent::TextInput {
+            window_id: WindowId::PRIMARY, time: Instant::now(), text: value.into(), modifiers: modifiers(),
+        };
+        route(&mut fixture, &mut domain, text("63.0"));
         // A second click places a caret at the end instead of reselecting the number.
-        fixture.pointer(PointerEventKind::Down, x, y, false);
-        fixture.event(
-            Event::Text(TextInputEvent {
-                text: "0".into(),
-                modifiers: modifiers(),
-            }),
-            false,
-            KeyboardAuthorityMode::Capture,
-        );
-        fixture.event(
-            Event::Key(KeyEvent {
-                key_code: KeyCode::Enter,
-                physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-                is_down: true,
-                is_repeat: false,
-                modifiers: modifiers(),
-                text: None,
-            }),
-            false,
-            KeyboardAuthorityMode::Capture,
-        );
+        route(&mut fixture, &mut domain, down());
+        route(&mut fixture, &mut domain, up());
+        route(&mut fixture, &mut domain, text("0"));
+        route(&mut fixture, &mut domain, FusedInputEvent::KeyDown {
+            window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Enter,
+            physical_key: PhysicalKeyCode::Unknown, modifiers: modifiers(),
+            repeat: false, reservation: None,
+        });
         assert_eq!(
             fixture.value(),
             63.0,

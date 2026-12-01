@@ -6055,7 +6055,8 @@ fn selector_focus_projection(
                     clips.pop();
                 }
                 SceneNode::BorderRect(border)
-                    if border.z_index == crate::core::paint::LAYER_FOCUS =>
+                    if border.z_index == crate::core::paint::LAYER_FOCUS
+                        || border.border_color == crate::core::scene::Color::from_hex(0x505457) =>
                 {
                     borders.push((border.clone(), clips.clone()));
                 }
@@ -6274,8 +6275,10 @@ fn selector_indicator_only_appearance_preserves_focus_and_values() {
         .each_ref()
         .map(|nodes| indicator_primitives(nodes));
     assert_eq!(indicators_before[0].4.len(), 2);
-    assert_eq!(indicators_before[1].3.len(), 1);
-    assert_eq!(indicators_before[1].2.len(), 1);
+    let switch_primitives = &indicators_before[1];
+    assert_eq!(switch_primitives.0.len(), 6, "legacy Dark track, four edges and thumb");
+    assert_eq!(switch_primitives.0[0].0.width * 0.5, switch_primitives.0[5].0.width);
+    assert!(switch_primitives.2.is_empty() && switch_primitives.3.is_empty());
     let check_indicators = |harness: &RetainedSceneTestHarness| {
         for (index, expected) in indicators_before.iter().enumerate() {
             assert_eq!(indicator_primitives(&local(harness, index + 1)), *expected);
@@ -6533,15 +6536,14 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     assert!(entered.scene_built && entered.visual_changed && !entered.needs_next_frame);
     assert_eq!(group_state(&tree), state_before_paint);
     let cues = selector_focus_projection(&entered.scene_root).0;
-    assert!(cues.is_empty());
+    assert_eq!(cues.len(), 1);
+    let (cue, clips) = &cues[0];
+    assert_eq!(cue.rect, resting_borders[0].0);
+    assert_eq!(cue.border_color, crate::core::scene::Color::from_hex(0x505457));
+    assert_eq!(clips.last().unwrap().bottom(), cue.rect.bottom());
+    assert!(clips.last().unwrap().height <= cue.rect.height / 3.0);
     let focused_borders = indicator_borders(&local(&harness, 1));
-    assert_eq!(
-        focused_borders,
-        vec![
-            (resting_borders[0].0, theme.colors.borders.focus.into()),
-            resting_borders[1],
-        ]
-    );
+    assert_eq!(focused_borders, resting_borders);
     assert!(!tree.node(group).unwrap().widget.needs_update());
     assert!(!Arc::ptr_eq(&group_idle, &local(&harness, 1)));
     assert!(Arc::ptr_eq(&standalone_before, &local(&harness, 2)));
@@ -6556,11 +6558,11 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     let repainted = frame(&mut tree, &mut harness, &mut text, &domains);
     assert!(repainted.scene_built && !repainted.needs_next_frame);
     assert_eq!(group_state(&tree), state_before_paint);
-    assert!(
-        selector_focus_projection(&repainted.scene_root)
-            .0
-            .is_empty()
-    );
+    let repainted_cues = selector_focus_projection(&repainted.scene_root).0;
+    assert_eq!(repainted_cues.len(), 1);
+    assert_eq!(repainted_cues[0].0.rect, cue.rect);
+    assert_eq!(repainted_cues[0].0.border_color, cue.border_color);
+    assert_eq!(repainted_cues[0].1, *clips);
     assert_eq!(indicator_borders(&local(&harness, 1)), focused_borders);
     let focused_group = local(&harness, 1);
     router.clear_focus(&mut tree, domains.primary_state_mut());

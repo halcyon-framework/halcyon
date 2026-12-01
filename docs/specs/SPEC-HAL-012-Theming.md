@@ -1414,3 +1414,162 @@ dropdown, stable selection-independent geometry and retained settlement.
 Use nearest existing focused tests and the current combined native
 Showcase/TODO and WASM qualification. Preserve all prior authorized
 work and unrelated behavior.
+
+## Mechanical authority cues, range continuity and navigation relief (2026-12-01)
+
+**Status: Adopted / Binding, scoped visual correction under HAL-404.**
+The maintainer rejects the bright blue circular Slider focus outline,
+requires visible focus again on the ordinary binary selectors, requests
+a matching enabled RangeSlider material, a crafted tooltip surface and
+more material structure in the tabs. Preserve the accepted resting
+TextField, ComboBox, scalar Track, Radio selection, Checkbox, Switch,
+SpinBox, SDF Button and other previous control-family results.
+
+### INV-012-NEUTRAL-KEY: Mechanical focus mark
+
+For ordinary stock Light scalar Slider Track, RangeSlider Track and its
+existing round-thumb Radial fallback, Checkbox, RadioButton/RadioGroup
+and Switch, replace the stock focus projection with one compact
+graphite lower-rim mark. This is not a full circular or rectangular
+outline, blue halo, enlarged indicator, selection tint, new label
+decoration or new input owner. The mark is the lower portion of the
+indicator's actual existing perimeter, like a small machined notch in
+its edge. Its stock Navigation Focus color is #505457 and its
+inward stroke is 1.25 logical units snapped to at least one physical
+pixel. Where actual keyboard Capture is already admitted, the same
+lower-rim mark uses #303539 and 2.0 logical units, snapped to at least
+one physical pixel wider than Focus. The stock mark must be visible
+and distinguishable at ordinary and fractional target scales.
+
+Use the actual current indicator rectangle and its actual silhouette
+radius, not the widget's full label bounds or an enlarged thumb.
+Emit the existing rounded border primitive clipped to the indicator
+silhouette and its lower third, with explicit order above its
+material. Bound widths by the actual extent and, for a glyph-bearing
+selector, its existing glyph inset so the mark does not obscure the
+checkmark or selected dot. It adds no exterior footprint, geometry,
+hit region or layout reserve. Reuse an existing bounded local paint
+helper or one shared private pure-paint lowering for this precise
+mark; no new renderer pipeline, state mirror, animation or generic
+effect subsystem. Preserve explicit configured focus/capture colors
+and widths through the existing nonstock projection where configured.
+
+The mark follows current authoritative eligible Navigation focus or
+the actual owner-qualified keyboard Capture, never mouse drag, hover
+or selected value by itself. PointerDriven suppression remains
+unchanged. Draw the RangeSlider cue for its actual keyboard-focused
+endpoint after both thumb materials, while keeping existing pointer
+active-handle ordering and overlap rules. Do not select an internal
+target from an appearance state. In the stock Light Radio projection,
+the current group-member focus fact and current framework focus cue
+qualify the mark; remove the now redundant focus-only modulation
+of the entire circle border, but preserve independent hover/press
+feedback and the accepted selected dot. Checkbox/Switch mark their
+existing indicator/track only, independently of checked/on value.
+These selectors are not newly Capture-eligible. No second default
+framework enclosure is appended. The companion HAL-208 amendment
+supersedes the absence of a required cue for precisely this scope.
+Disabled and unavailable controls must not display a live cue.
+Remove the mark on the first admitted paint after authority loss.
+Preserve existing explicit SwitchAppearance full-control cue,
+CellIntegrated projection, Dark and nonstock control appearances.
+Existing scalar Track drag hiding/restoration, exact value mapping,
+material, dimensions and cue-independent geometry remain unchanged.
+
+### INV-012-RANGE-MATERIAL: Round range continuity
+
+The ordinary stock Light round-thumb RangeSlider uses the same
+existing scalar Track recipe: enabled fill #3299DE with the same
+ridge/lowlight, and both thumbs #F1F2F2 with the same fine rim and
+analytic contact shadow. Use the existing shared track/thumb lowering
+and Theme-owned recipe, not another renderer or hardcoded parallel
+palette. Snap the rendered perimeter through the admitted existing
+projection without changing logical value endpoints, hit geometry,
+anchor ticks, label allocation or center/endpoint mapping. Preserve
+the actual current RangeSlider Track allocation and distinct low/high
+identity, ordering, active endpoint stacking, center sliding, touch
+and keyboard semantics, value emissions, disabled state and all
+existing Bar/Pill and Dark/custom paths. Enabled stock Light round
+thumbs keep their resting dimensions, fill, rim, lighting and relief
+during pointer drag, hover, keyboard adjustment and keyboard Capture,
+just as scalar Track. Only the value-dependent fill extent and thumb
+positions move; the separate keyboard authority mark is not a
+material change. HAL-275's companion amendment qualifies the old
+active-size rule for this scope only. Do not introduce a new cursor
+behavior or change drag ownership for RangeSlider in this material
+correction.
+
+### Tooltip surface
+
+The ordinary stock Light Tooltip is a small, opaque, subtly warm
+neutral plate, not an interactive button or flat white text box.
+Preserve the existing font size, actual content measurement and
+padding (8 logical horizontal, 4 vertical), anchor size, viewport
+placement, gap, dwell and dismissal ownership. Use radius 4 logical
+bounded by actual extent, one physical #AEB1B3 exterior pixel,
+one physical inner highlight from #FFFFFF to #E0E2E3, and face from
+#FAFAF9 to #F0F1F1. Add a bounded rounded drop shadow with logical
+offset (0,1.5), blur 3.5, spread 0, black .16 for stock values;
+preserve explicitly configured shadow and color authority. Use the
+existing Theme and actual TooltipSurface owner. Render shadow,
+perimeter, inner band, face and text in explicit increasing local
+overlay order. The existing full rectangular TextBackgroundSpan
+must not overpaint the rounded frame or the face. Both managed
+paint_standalone and explicit TooltipSurface::paint_overlay use
+the same actual lowering, not duplicated recipes. Keep existing
+Dark/custom presentation, passive overlay, no hit/focus/capture,
+no new timers or runtime allocation policy. This is not Popover,
+Coachmark, placement or tutorial-sequence redesign.
+
+### TabBar material refinement
+
+The next stock Light TabBar candidate draws inspiration from the
+thin double lip of the maintainer's fifth reference image, sample
+D, and the inset rim of the fourth image, sample C. The images
+are optical inspiration, not measured raster targets, prescribed
+widget dimensions or a request for independent SDF Buttons.
+
+Retain the actual connected rail and current geometry/scroll,
+selection and typography contract. Every inactive tab now has
+its own restrained low-relief face within its allocation, not
+merely unstructured words on the rail. Use the current neutral
+rail, one-physical-pixel inter-cell clearance and the existing
+inset face bounds, with radius 3 logical bounded by its face.
+Round only the upper-left and upper-right corners; both lower
+corners remain square in every material layer and state. Reduce
+upper radii for the inner insets, preserving zero lower radii.
+Use existing asymmetric rounded geometry and bounded gradient
+clipping; do not extend the face or change the rail or allocation.
+The normal inactive exterior is #B7BABD, inner band #FFFFFF
+to #D1D3D5, face #F5F6F6 to #E1E3E4. The enabled inactive hover
+exterior is #A3A6A8 and face #FCFCFC to #E9EBEC with the same
+bounded inner band. The actual externally selected tab has the
+slightly inset mechanical lip: exterior #929598, inner band
+#A6A9AB to #FAFAFA, face #F7F7F7 to #E5E7E8. One physical
+outer and inner-band pixel each; no full-height doubled dark
+seam, heavy detached button shadow or new rail geometry.
+The existing narrow #3299DE active selection indicator and actual
+Medium caption remain, while other enabled captions remain
+Regular/primary. Preserve disabled muted foreground and no active
+hover on unavailable items, actual independent roving focus and
+its existing admitted cue, max Regular/Medium measurement, explicit
+product colors and Dark. Do not conflate active selection with
+keyboard focus, add navigation capability, new layout state, or
+modify SDF Button material. The new individual shallow faces and
+inset selected lip supersede the preceding separator-only
+inactive treatment, not HAL-219/HAL-404's semantic contracts.
+
+Qualification: actual ordinary native Showcase and TODO, nearest
+existing focused selector, Slider/RangeSlider, navigation and
+Tooltip tests, actual Metal at ordinary and fractional scale.
+Demonstrate the mark on checked and unchecked, selected and
+unselected, ON and OFF, only current owner/internal endpoint;
+different Focus/Capture for both Track families; no residual mark
+after loss, no change to base material/value/geometry at fixed
+value through pointer drag. Verify the approved Light Range fill,
+both thumbs, center drag and coincident endpoints, and preserved
+nonstock/Dark/other display paths. Verify actual managed tooltip
+face and text with intact dismissal/pass-through, and actual tab
+active/inactive/hover rendering and scrolling. Keep proof focused
+on changed paths and retain source-valid earlier evidence. The
+maintainer owns subjective appearance acceptance.

@@ -135,7 +135,11 @@ fn tooltip_projection_uses_current_declarations_before_retained_scene_cutoff() {
 
     fn tooltip_position(nodes: &[SceneNode], expected: &str) -> Option<Point> {
         nodes.iter().find_map(|node| match node {
-            SceneNode::Text(text) if text.text == expected => Some(text.position),
+            SceneNode::Text(text) if text.text == expected => {
+                assert!(text.backgrounds.is_empty(), "the rounded tooltip face owns its background");
+                assert_eq!(text.z_index, crate::core::paint::LAYER_OVERLAY + 4);
+                Some(text.position)
+            }
             SceneNode::RetainedFragment(fragment) => tooltip_position(&fragment.children, expected),
             SceneNode::Clip(clip) => tooltip_position(&clip.children, expected),
             SceneNode::Layer(layer) => tooltip_position(&layer.children, expected),
@@ -273,6 +277,7 @@ fn tooltip_projection_uses_current_declarations_before_retained_scene_cutoff() {
     assert!(moved.scene_built && moved.visual_changed && hover_work);
     assert!(tooltip_position(&moved.scene_root, "fresh placement").is_none());
     assert!(moved.tooltip_triggers[0].trigger_rect.contains(pointer));
+    let resized_fragment = harness.local_fragment(owner).unwrap();
     let (waiting, hover_work) = harness.frame_with_tooltips(
         &mut tree,
         root,
@@ -282,10 +287,16 @@ fn tooltip_projection_uses_current_declarations_before_retained_scene_cutoff() {
         &icons,
         &mut manager,
         pointer,
-        0.5,
+        0.25,
     );
-    assert!(!waiting.scene_built && hover_work);
+    assert!(hover_work);
     assert!(!manager.is_visible());
+    assert!(tooltip_position(&waiting.scene_root, "fresh placement").is_none());
+    assert!(Arc::ptr_eq(&resized_fragment, &harness.local_fragment(owner).unwrap()));
+    let (unchanged, hover_work) = harness.frame_with_tooltips(
+        &mut tree, root, resized, &theme, &mut text, &icons, &mut manager, pointer, 0.25,
+    );
+    assert!(!unchanged.scene_built && hover_work);
     let (reshown, hover_work) = harness.frame_with_tooltips(
         &mut tree,
         root,
@@ -295,7 +306,7 @@ fn tooltip_projection_uses_current_declarations_before_retained_scene_cutoff() {
         &icons,
         &mut manager,
         pointer,
-        0.5,
+        0.25,
     );
     assert!(!hover_work);
     let resized_position = tooltip_position(&reshown.scene_root, "fresh placement").unwrap();
@@ -320,6 +331,13 @@ fn tooltip_projection_uses_current_declarations_before_retained_scene_cutoff() {
     assert!(removed.tooltip_triggers.is_empty());
     assert!(tooltip_position(&removed.scene_root, "fresh placement").is_none());
     assert!(manager.find_trigger_at(pointer.x, pointer.y).is_none());
+    let remaining_fragment = harness.local_fragment(owner).unwrap();
+    let (dismissed, hover_work) = harness.frame_with_tooltips(
+        &mut tree, root, resized, &theme, &mut text, &icons, &mut manager, pointer, 0.0,
+    );
+    assert!(!hover_work && !manager.is_visible());
+    assert!(tooltip_position(&dismissed.scene_root, "fresh placement").is_none());
+    assert!(Arc::ptr_eq(&remaining_fragment, &harness.local_fragment(owner).unwrap()));
     let (settled, hover_work) = harness.frame_with_tooltips(
         &mut tree,
         root,

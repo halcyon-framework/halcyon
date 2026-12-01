@@ -152,3 +152,18 @@ Optional value labels showing `low` and `high` above/below their respective hand
 - Multi-range (more than two handles).
 - Non-linear scale (log, exponential).
 - Vertical orientation in this SPEC (horizontal only; vertical is a future extension via `Orientation`).
+
+## Scoped stock Light round-thumb material correction (2026-12-01)
+
+**Status: Adopted / Binding.** Under the maintainer's current
+HAL-404 correction, ordinary stock Light RangeSlider Track and
+its existing round-thumb Radial fallback use the scalar Track
+material and stable resting thumb geometry through hover, drag
+and keyboard Capture. The 2026-10-24 active 1.25x diameter and
+state-driven color/relief decision is superseded only for this
+Light presentation. HAL-012 INV-012-RANGE-MATERIAL and
+INV-012-NEUTRAL-KEY own the corresponding values and separate
+authority cue. Preserve low/high/center drag, actual internal
+target, active-handle Z, mapping, values and geometry. Existing
+Dark, explicit product colors and Bar/Pill behavior remain
+unchanged. No adoption of other Draft clauses.

@@ -763,14 +763,7 @@ impl ControlPartColumns {
         let label = req
             .leading
             .label
-            .map(|p| {
-                RectF::new(
-                    self.leading_label.start + self.leading_label.width - p.width,
-                    0.0,
-                    p.width,
-                    height,
-                )
-            })
+            .map(|p| RectF::new(self.leading_label.start, 0.0, p.width, height))
             .or_else(|| {
                 req.trailing
                     .label

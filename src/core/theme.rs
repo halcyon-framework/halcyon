@@ -2185,9 +2185,10 @@ pub(crate) struct InsetSurfaceRecipe {
 pub(crate) struct TabBarRecipe {
     pub rail: GradientDef,
     pub boundary: Color,
-    pub separator: Color,
+    pub disabled_indicator: Color,
+    pub inactive: InsetSurfaceRecipe,
     pub selected: InsetSurfaceRecipe,
-    pub hovered: GradientDef,
+    pub hovered: InsetSurfaceRecipe,
     pub active_indicator: Color,
 }
 
@@ -2282,6 +2283,23 @@ impl Theme {
     /// Shared depth values; callers retain the casting geometry and local order.
     pub(crate) fn light_control_shadow(&self) -> ((f32, f32), f32, Color) {
         ((0.0, 0.75), 1.5, Color::from_srgb(0.0, 0.0, 0.0, 0.13))
+    }
+
+    pub(crate) fn ordinary_light_authority_rim(&self) -> bool {
+        let defaults = FocusRingSpec::for_theme(false);
+        !self.is_dark
+            && self.colors.borders.focus == ColorSpec::light().borders.focus
+            && self.focus_ring.focused_width == defaults.focused_width
+            && self.focus_ring.captured_width == defaults.captured_width
+            && self.focus_ring.capture_color == defaults.capture_color
+    }
+
+    pub(crate) fn light_authority_rim(&self, captured: bool) -> (Color, f32) {
+        if captured {
+            (Color::from_hex(0x303539), 2.0)
+        } else {
+            (Color::from_hex(0x505457), 1.25)
+        }
     }
 
     fn stock_light_selector_colors(&self) -> bool {
@@ -2446,16 +2464,53 @@ impl Theme {
     }
 
     pub(crate) fn tab_bar_recipe(&self) -> Option<TabBarRecipe> {
+        let inactive_band = || Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xd1d3d5));
         self.ordinary_light_tab_bar().then(|| TabBarRecipe {
             rail: Self::vertical_control_gradient(Color::from_hex(0xf2f3f4), Color::from_hex(0xe4e6e7)),
             boundary: Color::from_hex(0xb5b9bc),
-            separator: Color::from_hex(0xc5c8ca),
-            selected: Self::inset_surface_recipe(
-                Color::from_hex(0x96989b), Color::from_hex(0xfafafa), Color::from_hex(0xe8e9ea),
-            ),
-            hovered: Self::vertical_control_gradient(Color::from_hex(0xf8f8f8), Color::from_hex(0xe9ebec)),
+            disabled_indicator: Color::from_hex(0xc5c8ca),
+            inactive: InsetSurfaceRecipe {
+                edge: Color::from_hex(0xb7babd),
+                inner_edge: inactive_band(),
+                face: Self::vertical_control_gradient(Color::from_hex(0xf5f6f6), Color::from_hex(0xe1e3e4)),
+            },
+            selected: InsetSurfaceRecipe {
+                edge: Color::from_hex(0x929598),
+                inner_edge: Self::vertical_control_gradient(Color::from_hex(0xa6a9ab), Color::from_hex(0xfafafa)),
+                face: Self::vertical_control_gradient(Color::from_hex(0xf7f7f7), Color::from_hex(0xe5e7e8)),
+            },
+            hovered: InsetSurfaceRecipe {
+                edge: Color::from_hex(0xa3a6a8),
+                inner_edge: inactive_band(),
+                face: Self::vertical_control_gradient(Color::from_hex(0xfcfcfc), Color::from_hex(0xe9ebec)),
+            },
             active_indicator: Color::from_hex(0x3299de),
         })
+    }
+
+    pub(crate) fn tooltip_surface_recipe(&self) -> Option<InsetSurfaceRecipe> {
+        let defaults = ColorSpec::light();
+        (!self.is_dark
+            && self.colors.surfaces.level3 == defaults.surfaces.level3
+            && self.colors.borders.default == defaults.borders.default)
+            .then(|| InsetSurfaceRecipe {
+                edge: Color::from_hex(0xaeb1b3),
+                inner_edge: Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xe0e2e3)),
+                face: Self::vertical_control_gradient(Color::from_hex(0xfafaf9), Color::from_hex(0xf0f1f1)),
+            })
+    }
+
+    pub(crate) fn tooltip_shadow(&self, mechanical: bool) -> (f32, f32, f32) {
+        let shadows = &self.shadows;
+        let defaults = ShadowSpec::default();
+        if mechanical && shadows.tooltip_offset_y == defaults.tooltip_offset_y
+            && shadows.tooltip_blur == defaults.tooltip_blur
+            && shadows.tooltip_alpha == defaults.tooltip_alpha
+        {
+            (1.5, 3.5, 0.16)
+        } else {
+            (shadows.tooltip_offset_y, shadows.tooltip_blur, shadows.tooltip_alpha)
+        }
     }
 
     pub(crate) fn ordinary_light_breadcrumbs(&self) -> bool {

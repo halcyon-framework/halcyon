@@ -1272,3 +1272,28 @@ no production API/behavior, package version, compositor invariant, transport,
 dedicated-loop capability or pixel-test family is changed.
 
 # **END OF SPEC-HAL-024**
+
+## Scoped local leading-caption alignment (2026-12-01)
+
+**Status: Adopted / Binding.** The maintainer requires the
+existing explicit Label / Slider / Value composition to align
+its leading captions at the same left edge, as the existing
+right-caption groups already align their label starts.
+In the existing local ControlAlignmentGroup parts protocol,
+ControlPartColumns::resolve places a leading label's actual
+natural-width rectangle at leading_label.start instead of
+the end-aligned start plus reserved width minus natural width.
+The shared column maximum, gap, body interval, both value
+slots, trailing label order and natural text size remain
+unchanged. This is the actual Layout-published label geometry
+used by paint and hit exclusion, not a paint-only translation
+or enlarged label hit rect. Unused reserve is not an input
+target. Preserve existing explicit membership, TooltipHost
+forwarding, constraints, overflow clip, independent groups,
+numeric editor/track ownership and invalidation. Single-row
+natural composition is unchanged. No new public API or
+example-specific fixed width. Update the existing explanatory
+CONTROL-ALIGNMENT.md sentence to describe leading label
+start alignment. Prove common label starts, unchanged body
+and numeric columns, actual label hit exclusion and existing
+editor/resize behavior in the current aligned composition.

@@ -15,14 +15,16 @@ use crate::core::layout::{
     Constraints, ControlPartRequirement, ControlPartsRequest, ControlPartsRequirements,
     ControlSideRequirements, LayoutResult, ResolvedControlParts,
 };
-use crate::core::math::{RectF, Size};
+use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, RoundedCorners, TrackDisplayStyle};
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
-use crate::widgets::slider::{SliderDomain, paint_track_fill, paint_track_thumb, paint_track_well};
+use crate::widgets::slider::{
+    SliderDomain, paint_light_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well,
+};
 
 // ============================================================================
 // Handle Identity
@@ -500,14 +502,18 @@ impl RangeSlider {
         let geom = &theme.geometry.slider;
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
         let (rest_accent, rest_hover) = theme.track_accent_colors(false);
+        let recipe = theme.slider_track_recipe()
+            .filter(|_| !self.disabled && theme.ordinary_light_authority_rim());
+        let scale = cx.scale_factor;
+        let aligned_legacy = recipe.is_none() && self.aligned_parts.is_some();
 
-        let track_x = if self.aligned_parts.is_some() {
-            crate::core::math::snap_to_physical(rect.x, cx.scale_factor)
+        let track_x = if aligned_legacy {
+            snap_to_physical(rect.x, scale)
         } else {
             rect.x
         };
-        let track_length = if self.aligned_parts.is_some() {
-            crate::core::math::snap_to_physical(rect.x + self.cached_track_length, cx.scale_factor)
+        let track_length = if aligned_legacy {
+            snap_to_physical(rect.x + self.cached_track_length, scale)
                 - track_x
         } else {
             self.cached_track_length
@@ -521,11 +527,17 @@ impl RangeSlider {
         }
         let track_thickness = geom.track_thickness;
         let thumb_diameter = geom.thumb_diameter;
-        let track_radius = track_thickness * 0.5;
-
         // Track centered vertically
         let track_y = rect.y + (rect.height - track_thickness) * 0.5;
-        let track_rect = RectF::new(track_x, track_y, track_length, track_thickness);
+        let track_rect = if recipe.is_some() {
+            let x = snap_to_physical(track_x, scale);
+            let y = snap_to_physical(track_y, scale);
+            RectF::new(x, y, snap_to_physical(track_x + track_length, scale) - x,
+                snap_to_physical(track_y + track_thickness, scale) - y)
+        } else {
+            RectF::new(track_x, track_y, track_length, track_thickness)
+        };
+        let track_radius = track_rect.height * 0.5;
 
         // Coordinate track emphasis with the current handle focus stroke.
         let focus_emphasis = if cx.has_focus_cue() { 1.0 } else { 0.0 };
@@ -553,10 +565,30 @@ impl RangeSlider {
         let high_t = self.high_render_t.get();
         let low_cx = track_x + thumb_diameter * 0.5 + low_t * usable;
         let high_cx = track_x + thumb_diameter * 0.5 + high_t * usable;
-        let fill_width = high_cx - low_cx;
+        let thumb_bounds = |center: f32| {
+            let x = center - thumb_diameter * 0.5;
+            let y = rect.y + (rect.height - thumb_diameter) * 0.5;
+            if recipe.is_some() {
+                let top = snap_to_physical(y, scale);
+                let diameter = snap_to_physical(y + thumb_diameter, scale) - top;
+                RectF::new(snap_to_physical(x, scale), top, diameter, diameter)
+            } else {
+                RectF::new(x, y, thumb_diameter, thumb_diameter)
+            }
+        };
+        let low_thumb = thumb_bounds(low_cx);
+        let high_thumb = thumb_bounds(high_cx);
+        let (fill_left, fill_right) = if recipe.is_some() {
+            (low_thumb.center().x, high_thumb.center().x)
+        } else {
+            (low_cx, high_cx)
+        };
+        let fill_width = fill_right - fill_left;
         if fill_width > 0.0 {
-            let fill_rect = RectF::new(low_cx, track_y, fill_width, track_thickness);
-            let fill_color = if self.disabled {
+            let fill_rect = RectF::new(fill_left, track_rect.y, fill_width, track_rect.height);
+            let fill_color = if let Some(recipe) = recipe {
+                recipe.fill
+            } else if self.disabled {
                 theme.colors.borders.default
             } else {
                 let blend = self.hover_t.get().max(focus_emphasis);
@@ -573,15 +605,13 @@ impl RangeSlider {
         let enlarge_thumbs = !self.disabled && (cx.has_capture() || self.drag_mode.is_some());
 
         // Paint both thumbs
-        for &handle in &[RangeHandle::Low, RangeHandle::High] {
-            let t = match handle {
-                RangeHandle::Low => low_t,
-                RangeHandle::High => high_t,
-            };
-            let thumb_center_x = track_x + thumb_diameter * 0.5 + t * usable;
-            let thumb_x = thumb_center_x - thumb_diameter * 0.5;
-            let thumb_y = rect.y + (rect.height - thumb_diameter) * 0.5;
-            let thumb_rect = RectF::new(thumb_x, thumb_y, thumb_diameter, thumb_diameter);
+        for (handle, thumb_rect) in [(RangeHandle::Low, low_thumb), (RangeHandle::High, high_thumb)] {
+            // Keep the entire active handle above the other, including its material.
+            let z = if handle == active_or_focused { 8 } else { 5 };
+            if let Some(recipe) = recipe {
+                paint_light_track_thumb(cx, thumb_rect, recipe, z);
+                continue;
+            }
             let painted_thumb = if enlarge_thumbs {
                 thumb_rect.expand(thumb_diameter * 0.125)
             } else {
@@ -596,8 +626,6 @@ impl RangeSlider {
                 rest_accent.lerp(rest_hover, self.hover_t.get())
             };
 
-            // Keep both material layers of the active handle above the other.
-            let z = if handle == active_or_focused { 8 } else { 5 };
             let pressed = matches!(self.drag_mode, Some(DragMode::CenterSlide { .. }))
                 || matches!(self.drag_mode, Some(DragMode::Handle(h)) if h == handle);
             paint_track_thumb(cx, painted_thumb, thumb_color, pressed, self.disabled, z);
@@ -610,6 +638,10 @@ impl RangeSlider {
                 );
                 self.paint_focus_cue(cx, thumb_rect, rect, ring_radius);
             }
+        }
+        if recipe.is_some() && (cx.has_capture() || cx.has_focus_cue()) {
+            let thumb = if self.focused_handle == RangeHandle::Low { low_thumb } else { high_thumb };
+            cx.paint_light_authority_rim(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), 11);
         }
 
         // Paint label text after track

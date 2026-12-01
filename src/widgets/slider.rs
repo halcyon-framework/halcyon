@@ -149,6 +149,17 @@ pub(crate) fn paint_track_thumb(
     paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
 }
 
+pub(super) fn paint_light_track_thumb(
+    cx: &mut PaintContext,
+    rect: RectF,
+    recipe: crate::core::theme::SliderTrackRecipe,
+    shadow_layer: ZIndex,
+) {
+    let (offset, blur, color) = cx.theme.light_control_shadow();
+    cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
+    paint_track_thumb_with_edge(cx, rect, recipe.thumb, recipe.thumb_edge, false, false, shadow_layer + 1);
+}
+
 pub(super) fn paint_track_thumb_with_edge(
     cx: &mut PaintContext,
     rect: RectF,
@@ -913,6 +924,12 @@ impl Slider {
         {
             return;
         }
+        if track && cx.theme.slider_track_recipe().is_some() && cx.theme.ordinary_light_authority_rim() {
+            cx.paint_light_authority_rim(
+                target, target.height * 0.5, f32::INFINITY, captured, LAYER_CONTENT + 6,
+            );
+            return;
+        }
         let chrome = cx.theme.control_chrome(
             ControlChromeCategory::TrackRange,
             if captured { ControlChromeState::Captured } else { ControlChromeState::Focused },
@@ -1048,13 +1065,7 @@ impl Slider {
         };
 
         if let Some(recipe) = recipe.filter(|_| !self.state.disabled) {
-            let (offset, blur, color) = theme.light_control_shadow();
-            cx.paint_drop_shadow_spread(
-                thumb_rect, thumb_rect.height * 0.5, offset, 0.0, blur, color, 5,
-            );
-            paint_track_thumb_with_edge(
-                cx, thumb_rect, recipe.thumb, recipe.thumb_edge, false, false, 6,
-            );
+            paint_light_track_thumb(cx, thumb_rect, recipe, 5);
         } else {
             paint_track_thumb(
                 cx, thumb_rect, thumb_color, false, self.state.disabled, 5,

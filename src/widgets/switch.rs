@@ -438,6 +438,11 @@ impl Switch {
             );
             cx.scene.end_clip();
         }
+        if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
+            && theme.ordinary_light_authority_rim()
+        {
+            cx.paint_light_authority_rim(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
+        }
     }
 }
 

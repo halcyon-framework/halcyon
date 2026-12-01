@@ -697,13 +697,19 @@ impl Widget for Checkbox {
         let press_val = self.press_t.get();
         let mut composed_fill = bg_color;
         let mechanical = !integrated && theme.ordinary_light_checkbox();
-        let glyph_layer = if mechanical { LAYER_CONTENT + 4 } else { LAYER_CONTENT + 2 };
+        let glyph_layer = if mechanical { LAYER_CONTENT + 5 } else { LAYER_CONTENT + 2 };
         if mechanical {
             let radius = 2.0_f32.min(bw.min(bh).max(0.0) * 0.5);
             let recipe = theme.light_checkbox_recipe(check_t, hover_t, press_val, self.state.disabled);
             let (offset, blur, color) = theme.light_control_shadow();
             cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
             paint_binary_indicator(cx, surface, radius, &recipe, LAYER_CONTENT + 1);
+            if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
+                && theme.ordinary_light_authority_rim()
+            {
+                let clearance = geom.checkmark_inset - geom.checkmark_thickness * 0.5;
+                cx.paint_light_authority_rim(surface, radius, clearance, false, glyph_layer - 1);
+            }
         } else {
             cx.scene.push_rect(surface, bg_color, 2, cx.scene_key);
             if !full_surface {
@@ -1797,7 +1803,7 @@ mod tests {
                         line.color,
                         crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, progress).into()
                     );
-                    assert_eq!(line.z_index, LAYER_CONTENT + 4);
+                    assert_eq!(line.z_index, LAYER_CONTENT + 5);
                 }
             }
         };

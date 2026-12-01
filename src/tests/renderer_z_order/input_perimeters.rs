@@ -27,10 +27,15 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
     use crate::platform::font_manager::FontWeight;
     use crate::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
     use crate::widgets::checkbox::Checkbox;
+    use crate::widgets::radio_group::RadioId;
+    use crate::widgets::radio_group_widget::{RadioGroup, RadioGroupId};
+    use crate::widgets::range_slider::RangeSlider;
     use crate::widgets::segmented_control::{Segment, SegmentedControl};
     use crate::widgets::slider::Slider;
     use crate::widgets::switch::Switch;
     use crate::widgets::tab_bar::{TabBar, TabId};
+    use crate::widgets::tooltip_surface::TooltipSurface;
+    use crate::model::tooltip::TooltipPayload;
 
     fn gradients(nodes: &[SceneNode], out: &mut Vec<GradientRectNode>) {
         for node in nodes {
@@ -57,11 +62,54 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         }
     }
 
+    fn rims(nodes: &[SceneNode], clip: Option<RectF>, out: &mut Vec<(RectF, Color, f32, RectF)>) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(fragment) => rims(&fragment.children, clip, out),
+                SceneNode::Clip(clip) => rims(&clip.children, Some(clip.rect), out),
+                SceneNode::BorderRect(border)
+                    if [Color::from_hex(0x505457), Color::from_hex(0x303539)].contains(&border.border_color) =>
+                {
+                    out.push((border.rect, border.border_color, border.border_width, clip.unwrap()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn outlines(nodes: &[SceneNode], color: Color, out: &mut Vec<RectF>) {
+        for node in nodes {
+            match node {
+                SceneNode::RoundedRect(edge) if edge.color == color => out.push(edge.rect),
+                SceneNode::Clip(clip) => outlines(&clip.children, color, out),
+                SceneNode::RetainedFragment(fragment) => outlines(&fragment.children, color, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn tab_bands(nodes: &[SceneNode], out: &mut Vec<(RectF, u32)>) {
+        for node in nodes {
+            if let SceneNode::Clip(clip) = node {
+                if let (Some(corners), [SceneNode::GradientRect(gradient)]) =
+                    (clip.rounded, clip.children.as_slice())
+                {
+                    assert_eq!((corners.bl, corners.br), (0.0, 0.0));
+                    assert!(corners.tl > 0.0 && corners.tl == corners.tr);
+                    assert_eq!(gradient.rect, clip.rect);
+                    out.push((clip.rect, gradient.z_index));
+                } else {
+                    tab_bands(&clip.children, out);
+                }
+            }
+        }
+    }
+
     let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("target/evidence/mechanical-controls/{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     let theme = Theme::light();
-    let (width, height) = (440, 272);
+    let (width, height) = (440, 400);
     for scale in [1.0_f32, 1.25, 2.0] {
         let (mut renderer, compositor, surface) =
             setup_with_size_and_scale(width, height, scale).expect("native Metal");
@@ -94,14 +142,33 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         crumbs.set_crumbs(&[(CrumbId(1), "Project", true), (CrumbId(2), "Current location", true)]);
         crumbs.set_current_crumb(Some(CrumbId(2)));
         ids.push(tree.add_child(root, Box::new(crumbs), None, 0));
+        let range = tree.add_child(root, Box::new(RangeSlider::new(0.0, 100.0, 25.0, 75.0)), None, 0);
+        let unchecked = tree.add_child(row, Box::new(Checkbox::new().with_label("Unchecked")), None, 3);
+        let mut radios = RadioGroup::with_labeled_options(
+            RadioGroupId(1), &[(RadioId(1), "First option"), (RadioId(2), "Current option")],
+        );
+        radios.set_selected(Some(RadioId(2)));
+        let radio = tree.add_child(root, Box::new(radios), None, 0);
+        let mut tooltip = TooltipSurface::new();
+        tooltip.set_content(TooltipPayload::Text("Sample tooltip".into()));
+        tooltip.set_anchor(Point::new(280.0, 365.0));
+        tooltip.set_visible(true);
+        // A zero-size TooltipSurface participates directly as an overlay root.
+        let mut tooltip_tree = WidgetTree::new();
+        let tip = tooltip_tree.create_root(Box::new(tooltip), None, 0);
+        let mut tooltip_frames = RetainedSceneTestHarness::new_at_scale(scale);
         let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let icons = builtin_registry();
-        let domains = InteractionDomains::new();
+        let mut domains = InteractionDomains::new();
         let frame = frames.frame_with_appearance(&mut tree, root,
             Constraints::tight(Size::new(width as f32, height as f32)),
             &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
         assert!(frame.scene_built && !frame.needs_next_frame);
+        let tooltip_frame = tooltip_frames.frame(&mut tooltip_tree, tip,
+            Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
+        assert!(tooltip_frame.scene_built);
+        let tooltip_scene = tooltip_frame.scene_root;
         let geometry = ids.iter().map(|id| tree.get_absolute_paint_rect(*id).unwrap()).collect::<Vec<_>>();
         let locals = ids.iter().map(|id| frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()).collect::<Vec<_>>();
         let mut labels = Vec::new();
@@ -125,9 +192,13 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let mut scene = SceneGraph::new();
         scene.clear_color = theme.colors.surfaces.base0.into();
         scene.root = frame.scene_root;
+        scene.root.extend_from_slice(&tooltip_scene);
         let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
         let physical_width = (width as f32 * scale) as usize;
         let physical_height = (height as f32 * scale) as usize;
+        let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
+        for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
+        std::fs::write(output.join(format!("light-{scale}x.ppm")), ppm).unwrap();
         let pixel = |x: f32, y: f32| {
             let offset = (((y * scale).floor() as usize) * physical_width
                 + (x * scale).floor() as usize) * 4;
@@ -158,17 +229,65 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         assert!(shadow[..3].iter().zip(&background[..3]).all(|(a, b)| a < b),
             "real drop-shadow coverage beyond the resting thumb");
         let tabs = geometry[7];
-        let divider = tabs.bottom() - 0.5 / scale;
-        assert_eq!(pixel(tabs.right() - 3.0, divider), [0xb5, 0xb9, 0xbc, 0xff]);
+        let px = 1.0 / scale;
+        let mut bands = Vec::new();
+        tab_bands(&locals[7], &mut bands);
+        assert_eq!(bands.len(), 6);
+        let mut faces = Vec::new();
+        for (index, layers) in bands.chunks_exact(2).enumerate() {
+            let [(inner, 5), (face, 6)] = layers else { panic!("ordered tab relief {layers:?}") };
+            let outer = inner.expand(px);
+            assert!((inner.x - face.x + px).abs() < 0.001);
+            assert!((inner.bottom() - face.bottom() - px).abs() < 0.001);
+            let y = outer.bottom() - px * 0.5;
+            let edge = if index == 0 { Color::from_hex(0x929598) } else { Color::from_hex(0xb7babd) };
+            let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
+            assert!(strip.children.iter().any(|node| matches!(node, SceneNode::Clip(outer_clip)
+                if outer_clip.rounded.is_some_and(|corners| corners.bl == 0.0 && corners.br == 0.0)
+                    && outer_clip.children.iter().any(|part| matches!(part,
+                        SceneNode::Rect(border) if border.color == edge && border.rect == outer_clip.rect
+                            && (border.rect.x - outer.x).abs() < 0.001)))));
+            // Admitted clip AA blends the whole last row. A square corner has
+            // the same coverage as the straight bottom at the same sample row.
+            let bottom_middle = pixel(outer.center().x, y);
+            for x in [outer.x + px * 0.5, outer.right() - px * 0.5] {
+                let corner = pixel(x, y);
+                assert!(corner.iter().zip(bottom_middle).all(|(a, b)| a.abs_diff(b) <= 1),
+                    "square lower tab corner at {scale}x: {corner:?}, straight {bottom_middle:?}");
+                // Sample inside the upper lip, beyond its first AA row at 2x.
+                let top = outer.y + 0.75;
+                assert!(pixel(x, top)[0] > pixel(outer.center().x, top)[0] + 10,
+                    "rounded upper tab corner at {scale}x");
+            }
+            faces.push(outer);
+        }
+        for pair in faces.windows(2) {
+            let [left, right] = pair else { unreachable!() };
+            let gap = (right.x - left.right()) * scale;
+            assert!((gap - 1.0).abs() < 0.001);
+            let y = left.center().y;
+            let neutral = pixel(left.right() + 0.5 / scale, y);
+            assert!(neutral[0] > 225 && neutral[2].abs_diff(neutral[0]) <= 5, "neutral rail: {neutral:?}");
+            assert_ne!(neutral, pixel(right.x + 0.5 / scale, y));
+        }
+        let tooltip_x = 286.0;
+        assert_eq!(pixel(tooltip_x, 365.0 + 0.5 / scale), [0xae, 0xb1, 0xb3, 0xff]);
+        let bottom = (tabs.bottom() * scale).round();
+        let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
+        assert!(strip.children.iter().any(|node| matches!(node, SceneNode::Rect(boundary)
+            if boundary.color == Color::from_hex(0xb5b9bc)
+                && (boundary.rect.height * scale - 1.0).abs() < 0.001
+                && (boundary.rect.bottom() * scale - bottom).abs() < 0.001)));
+        let divider = (bottom - 0.5) / scale;
+        // A pixel centered on the strip's fractional clip boundary is excluded.
+        if divider < tabs.bottom() {
+            assert_eq!(pixel(tabs.right() - 3.0, divider), [0xb5, 0xb9, 0xbc, 0xff]);
+        }
         let blue = [0x32, 0x99, 0xde, 0xff];
         let tab_x = tabs.x + 8.0;
-        let bottom = (tabs.bottom() * scale).round();
         let column = (1..=8).map(|row| pixel(tab_x, (bottom - row as f32 + 0.5) / scale))
             .collect::<Vec<_>>();
         assert_eq!(column.iter().filter(|pixel| **pixel == blue).count(), 2, "{scale}x: {column:?}");
-        let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
-        for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
-        std::fs::write(output.join(format!("light-{scale}x.ppm")), ppm).unwrap();
         let clean = frames.frame_with_appearance(&mut tree, root,
             Constraints::tight(Size::new(width as f32, height as f32)),
             &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
@@ -177,6 +296,109 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             assert_eq!(tree.get_absolute_paint_rect(*id), Some(geometry[i]));
             assert!(std::sync::Arc::ptr_eq(&locals[i],
                 &frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()));
+        }
+
+        let mut router = EventRouter::new();
+        let outside_clip_unchanged = |before: &[u8], after: &[u8], clip: RectF| {
+            let mut changed = 0;
+            for (i, (a, b)) in before.chunks_exact(4).zip(after.chunks_exact(4)).enumerate() {
+                if a != b {
+                    changed += 1;
+                    let x = ((i % physical_width) as f32 + 0.5) / scale;
+                    let y = ((i / physical_width) as f32 + 0.5) / scale;
+                    assert!(clip.contains(Point::new(x, y)), "unexpected pixel change at {x},{y}, cue {clip:?}");
+                }
+            }
+            assert!(changed > 0, "the admitted lower rim must actually be visible");
+        };
+        let render = |renderer: &mut _, frame: crate::core::app::RetainedSceneTestFrame| {
+            let mut scene = SceneGraph::new();
+            scene.clear_color = theme.colors.surfaces.base0.into();
+            scene.root = frame.scene_root;
+            scene.root.extend_from_slice(&tooltip_scene);
+            render_scene_at_scale(renderer, &compositor, surface, scene, scale)
+        };
+        let make_frame = |frames: &mut RetainedSceneTestHarness, tree: &mut WidgetTree,
+                          domains: &InteractionDomains, text: &mut FontManagerTextEngine| {
+            frames.frame_with_appearance(
+                tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
+                &theme, text, &icons, domains, WindowId::PRIMARY,
+            )
+        };
+        let mut cases = vec![(ids[3], true), (range, true)];
+        if scale == 1.25 {
+            cases.extend([ids[4], unchecked, radio, ids[5], ids[6]].map(|id| (id, false)));
+        }
+        for (node, capture) in cases {
+            let owner = tree.widget_id_for_node(node).unwrap();
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
+            let mut marks = Vec::new();
+            rims(&focused.scene_root, None, &mut marks);
+            assert_eq!(marks.len(), 1);
+            let (indicator, color, focus_width, lower) = marks[0];
+            assert_eq!(color, Color::from_hex(0x505457));
+            let lower_physical = ((indicator.height * scale).round() / 3.0).floor();
+            assert!((lower.height * scale - lower_physical).abs() < 0.001);
+            assert!((lower.bottom() - indicator.bottom()).abs() * scale < 0.001);
+            let focus_pixels = render(&mut renderer, focused);
+            outside_clip_unchanged(&rgba, &focus_pixels, lower);
+            if capture {
+                domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
+                let captured = make_frame(&mut frames, &mut tree, &domains, &mut text);
+                let mut marks = Vec::new();
+                rims(&captured.scene_root, None, &mut marks);
+                assert_eq!(marks.len(), 1);
+                assert_eq!(marks[0].0, indicator);
+                assert_eq!(marks[0].1, Color::from_hex(0x303539));
+                assert!(marks[0].2 * scale >= focus_width * scale + 1.0 - 0.001);
+                outside_clip_unchanged(&focus_pixels, &render(&mut renderer, captured), lower);
+                domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Navigation;
+            }
+            router.clear_focus(&mut tree, domains.primary_state_mut());
+        }
+        let blurred = make_frame(&mut frames, &mut tree, &domains, &mut text);
+        assert_eq!(render(&mut renderer, blurred), rgba, "ownership loss must retire the rim");
+        assert!(!tooltip_tree.node(tip).unwrap().widget().hit_testable());
+        tooltip_tree.node_mut(tip).unwrap().widget.as_any_mut()
+            .downcast_mut::<TooltipSurface>().unwrap().set_visible(false);
+        tooltip_tree.mark_paint_dirty(tip);
+        let hidden = tooltip_frames.frame(&mut tooltip_tree, tip,
+            Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
+        let mut outlines_after_hide = Vec::new();
+        outlines(&hidden.scene_root, Color::from_hex(0xaeb1b3), &mut outlines_after_hide);
+        assert!(outlines_after_hide.is_empty(), "explicit tooltip retires its whole overlay");
+
+        if scale == 1.25 {
+            let narrow = Constraints::tight(Size::new(192.0, height as f32));
+            frames.frame_with_appearance(&mut tree, root, narrow, &theme, &mut text, &icons,
+                &domains, WindowId::PRIMARY);
+            let tab_node = ids[7];
+            let tab_owner = tree.widget_id_for_node(tab_node).unwrap();
+            let viewport = tree.get_absolute_paint_rect(tab_node).unwrap();
+            let before = frames.local_fragment(tab_owner).unwrap();
+            router.route_input_event(
+                &mut tree,
+                FusedInputEvent::Scroll {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos: viewport.center(),
+                    delta: (0.0, -26.0),
+                    source: crate::core::event::ScrollSource::Wheel,
+                },
+                Some(root), &mut text, None, domains.primary_state_mut(), &mut BindingRegistry::new(),
+            );
+            frames.frame_with_appearance(&mut tree, root, narrow, &theme, &mut text, &icons,
+                &domains, WindowId::PRIMARY);
+            let after = frames.local_fragment(tab_owner).unwrap();
+            assert!(!Arc::ptr_eq(&before, &after));
+            let tab_bar = tree.node(tab_node).unwrap().widget.as_any().downcast_ref::<TabBar>().unwrap();
+            assert_eq!(tab_bar.scroll_x(), 26.0);
+            assert_eq!(tree.get_absolute_paint_rect(tab_node), Some(viewport));
+            assert!(matches!(after.as_ref(), [SceneNode::Clip(clip)] if clip.rect == viewport));
+            let mut labels = Vec::new();
+            captions(&after, &mut labels);
+            assert!(labels.contains(&("Active tab".into(), FontWeight::Medium, theme.colors.typography.primary.into())));
         }
     }
     println!("Mechanical selector Metal evidence {}", output.display());

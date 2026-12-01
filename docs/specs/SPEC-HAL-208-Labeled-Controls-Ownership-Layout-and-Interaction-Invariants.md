@@ -321,3 +321,24 @@ If you want, next steps can be:
 - define the exact constructor / setter API for labels,
 - specify theme geometry additions,
 - or write the concrete implementation task for Checkbox first, RadioGroup second.
+
+## Scoped restoration of ordinary Light selector focus (2026-12-01)
+
+**Status: Adopted / Binding.** The maintainer requires visible,
+restrained keyboard focus on ordinary stock Light Checkbox,
+RadioButton/RadioGroup options and Switch. This supersedes only
+the absence of a required navigation-focus ornament in the
+2026-10-24 INV-D3 ruling and its corresponding HAL-328 section
+12.4 interpretation for these Light appearances. Full-label
+enclosure remains excluded for the ordinary stock selector;
+the complete required projection is the single indicator-local
+lower-rim mark governed by HAL-012 INV-012-NEUTRAL-KEY.
+Use current framework cue eligibility and actual current
+RadioGroup internal member identity, not checked/selected/on,
+hover or a new focus state. Preserve label/indicator geometry,
+unified hit region, selection, activation and the existing
+Capture eligibility. The preceding default-selector exception
+remains unchanged for Dark, integrated and nonstock presentation;
+explicit SwitchAppearance retains its existing full-control
+focus qualification. No duplicate framework cue or new
+interaction policy.

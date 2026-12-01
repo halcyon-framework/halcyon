@@ -32,6 +32,8 @@ struct Presentation {
     thumbs: Vec<(RectF, Color)>,
     thumb_clips: Vec<Vec<RectF>>,
     bar_handles: Vec<(RectF, Color)>,
+    fill: Vec<(f32, Color)>,
+    thumb_materials: Vec<(Vec<Color>, Vec<Color>)>,
 }
 
 fn collect_presentation(
@@ -49,7 +51,7 @@ fn collect_presentation(
                 collect_presentation(&clip.children, presentation, clips);
                 clips.pop();
             }
-            SceneNode::BorderRect(border) if border.z_index == LAYER_FOCUS => {
+            SceneNode::BorderRect(border) if border.z_index == LAYER_FOCUS || border.z_index == 11 => {
                 presentation.cues.push(FocusCue {
                     rect: border.rect,
                     color: border.border_color,
@@ -62,25 +64,32 @@ fn collect_presentation(
                 presentation.thumbs.push((thumb.rect, thumb.color));
                 presentation.thumb_clips.push(clips.clone());
             }
-            SceneNode::GradientRect(thumb) if thumb.z_index == 5 || thumb.z_index == 8 => {
-                let base_color = nodes
+            SceneNode::GradientRect(fill) if fill.z_index == 4 && fill.gradient.stops.len() == 4 => {
+                presentation.fill = fill.gradient.stops.iter()
+                    .map(|stop| (stop.offset, stop.color.into())).collect();
+            }
+            SceneNode::GradientRect(thumb)
+                if matches!(thumb.z_index, 5 | 6 | 8 | 9) && thumb.gradient.stops.len() == 2 =>
+            {
+                let body = nodes
                     .iter()
                     .find_map(|node| match node {
                         SceneNode::GradientRect(body)
                             if body.z_index == thumb.z_index + 1
                                 && thumb.rect.contains(body.rect.center()) =>
                         {
-                            body.gradient
-                                .stops
-                                .iter()
-                                .find(|stop| stop.offset == 0.45)
-                                .map(|stop| stop.color.into())
+                            Some(&body.gradient.stops)
                         }
                         _ => None,
                     })
-                    .expect("the thumb's material retains its canonical base-color stop");
+                    .expect("thumb face");
+                let base_color = body.iter().find(|stop| stop.offset == 0.45).unwrap().color.into();
                 presentation.thumbs.push((thumb.rect, base_color));
                 presentation.thumb_clips.push(clips.clone());
+                presentation.thumb_materials.push((
+                    thumb.gradient.stops.iter().map(|stop| stop.color.into()).collect(),
+                    body.iter().map(|stop| stop.color.into()).collect(),
+                ));
             }
             SceneNode::Rect(handle) if handle.z_index == 4 => {
                 presentation.bar_handles.push((handle.rect, handle.color));
@@ -88,14 +97,6 @@ fn collect_presentation(
             _ => {}
         }
     }
-}
-
-fn range_scene(
-    theme: &Theme,
-    style: TrackDisplayStyle,
-    mode: Option<KeyboardAuthorityMode>,
-) -> (Presentation, RectF) {
-    range_scene_at(theme, style, mode, 25.0, 75.0, RangeHandle::Low, false)
 }
 
 fn range_scene_at(
@@ -347,8 +348,7 @@ fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
     }
 }
 
-// Either pointer target enlarges both thumbs. Release retains that size only
-// while the framework still grants keyboard Capture to the range.
+// The ordinary Light material stays fixed throughout endpoint interaction.
 #[test]
 fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
     let theme = Theme::default();
@@ -359,13 +359,16 @@ fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
             Some(KeyboardAuthorityMode::Capture),
         ] {
             for pressed in [RangeHandle::Low, RangeHandle::High] {
-                let (resting, bounds) = range_scene(&theme, style, mode);
+                let at_endpoints = |gesture| range_scene_after_pointer(
+                    &theme, style, mode, 0.0, 100.0, RangeHandle::Low, false, gesture,
+                );
+                let (resting, bounds) = at_endpoints(None);
                 let (dragging, dragging_bounds) = range_scene_after_pointer(
                     &theme,
                     style,
                     mode,
-                    25.0,
-                    75.0,
+                    0.0,
+                    100.0,
                     RangeHandle::Low,
                     false,
                     Some((pressed, false)),
@@ -374,8 +377,8 @@ fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
                     &theme,
                     style,
                     mode,
-                    25.0,
-                    75.0,
+                    0.0,
+                    100.0,
                     RangeHandle::Low,
                     false,
                     Some((pressed, true)),
@@ -384,21 +387,15 @@ fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
                 assert_eq!(bounds, released_bounds);
                 let idle = indicators(&resting, style);
                 let active = indicators(&dragging, style);
-                for i in 0..2 {
-                    assert_eq!(idle[i].0.center(), active[i].0.center());
-                    assert_eq!(
-                        active[i].0.width,
-                        theme.geometry.slider.thumb_diameter * 1.25
-                    );
-                    assert_eq!(active[i].0.width, active[i].0.height);
-                }
-                let expected = theme
-                    .track_accent_colors(mode == Some(KeyboardAuthorityMode::Capture))
-                    .0;
+                assert_eq!(active, idle);
+                let expected = Color::from_hex(0xf1f2f2);
                 for (_, color) in &active {
-                    assert_eq!(*color, expected.into());
+                    assert_eq!(*color, expected);
                 }
-                assert!(dragging.cues.is_empty());
+                assert_eq!(dragging.thumb_materials, resting.thumb_materials);
+                assert_eq!(dragging.fill, resting.fill);
+                assert_eq!(released.cues.len(), usize::from(mode.is_some()));
+                assert_eq!(dragging.cues.len(), usize::from(mode.is_some()));
                 assert_eq!(indicators(&released, style), idle);
             }
         }
@@ -406,7 +403,7 @@ fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
 }
 
 #[test]
-fn range_slider_focus_appearance_endpoint_growth_is_centered_and_keeps_parent_clip() {
+fn range_slider_focus_appearance_stock_rim_keeps_endpoint_geometry_and_parent_clip() {
     let theme = Theme::default();
     let style = TrackDisplayStyle::Track;
     let (resting, bounds) = range_scene_at(&theme, style, None, 0.0, 100.0, RangeHandle::Low, true);
@@ -424,7 +421,7 @@ fn range_slider_focus_appearance_endpoint_growth_is_centered_and_keeps_parent_cl
     let active = indicators(&captured, style);
     for i in 0..2 {
         assert_eq!(idle[i].0.center(), active[i].0.center());
-        assert!(active[i].0.width > idle[i].0.width);
+        assert_eq!(active[i], idle[i]);
         assert_eq!(
             active[i].0.width, active[i].0.height,
             "the emitted endpoint remains a whole circle"
@@ -437,6 +434,21 @@ fn range_slider_focus_appearance_endpoint_growth_is_centered_and_keeps_parent_cl
             .iter()
             .all(|clips| clips.contains(&bounds))
     );
-    // This proves clip inheritance, not full visibility outside a tight ancestor clip.
-    assert!(captured.cues.is_empty());
+    assert_eq!(captured.cues.len(), 1);
+    let cue = &captured.cues[0];
+    assert_eq!(cue.rect, idle[0].0);
+    assert_eq!(cue.color, Color::from_hex(0x303539));
+    assert!(cue.clips.contains(&bounds));
+    for handle in [RangeHandle::Low, RangeHandle::High] {
+        let (focused, _) = range_scene_at(
+            &theme, style, Some(KeyboardAuthorityMode::Navigation), 50.0, 50.0, handle, true,
+        );
+        assert_eq!(focused.thumbs.len(), 2);
+        assert_eq!(focused.thumbs[0], focused.thumbs[1]);
+        assert!(focused.fill.is_empty());
+        assert_eq!(focused.cues.len(), 1);
+        assert_eq!(focused.cues[0].rect, focused.thumbs[0].0);
+        assert_eq!(focused.cues[0].color, Color::from_hex(0x505457));
+        assert!(cue.width > focused.cues[0].width);
+    }
 }
