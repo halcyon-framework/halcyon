@@ -667,6 +667,11 @@ pub struct WidgetTree {
     /// SPEC-HAL-190: Intent buffers for deferred mutation phase.
     /// Keyed by TreeWidgetId of authority owner.
     intent_buffers: IntentBuffers,
+    action_activations: std::collections::VecDeque<(WidgetMountToken, crate::runtime::actions::ActionActivationToken, Option<u64>, u64)>,
+    component_action_requests: std::collections::VecDeque<crate::runtime::actions::ActionExposure>,
+    pending_action_provider_mounts: Vec<WidgetMountToken>,
+    action_revision: u64,
+    action_invalidations: Vec<Option<WidgetMountToken>>,
     /// SPEC-HAL-354: Monotonic topology generation for retained-scene eviction.
     structure_generation: u64,
     /// Deferred focus request set during layout, applied after
@@ -1580,6 +1585,11 @@ impl WidgetTree {
             layout_transition_store: LayoutTransitionStore::new(),
             authority_registry: AuthorityRegistry::new(),
             intent_buffers: IntentBuffers::new(),
+            action_activations: std::collections::VecDeque::new(),
+            component_action_requests: std::collections::VecDeque::new(),
+            pending_action_provider_mounts: Vec::new(),
+            action_revision: 0,
+            action_invalidations: Vec::new(),
             structure_generation: 0,
             deferred_focus: None,
             deferred_focus_sequence: Vec::new(),
@@ -1735,6 +1745,7 @@ impl WidgetTree {
 
         self.assemble_composite_editor(node_id);
         self.index_pending_text_handoff(node_id);
+        self.stage_action_provider_mount(node_id);
         node_id
     }
 
@@ -1823,6 +1834,7 @@ impl WidgetTree {
 
         self.assemble_composite_editor(node_id);
         self.index_pending_text_handoff(node_id);
+        self.stage_action_provider_mount(node_id);
         node_id
     }
 
@@ -1912,6 +1924,9 @@ impl WidgetTree {
             // SPEC-HAL-190: Unregister authority from registry
             self.authority_registry.unregister(current_id);
 
+            if self.node(current_id).is_some_and(|node| !node.widget.action_definitions().is_empty()) {
+                self.invalidate_action_provider(current_id);
+            }
             if let Some(mut node) = self.nodes[current_id.0].take() {
                 removed_any = true;
                 node.concrete_mount.retire();
@@ -3028,6 +3043,106 @@ impl WidgetTree {
     /// Used during event handling to push intents.
     pub fn intent_buffers_mut(&mut self) -> &mut IntentBuffers {
         &mut self.intent_buffers
+    }
+
+    pub(crate) fn push_action_activation(
+        &mut self,
+        owner: TreeWidgetId,
+        activation: crate::runtime::actions::ActionActivationToken,
+        session: Option<u64>,
+    ) {
+        if let Some(mount) = self.concrete_mount(owner) {
+            let revision = self.find_node_by_widget_id(owner).and_then(|node| self.node(node))
+                .map_or(0, |node| {
+                    if let Some(button) = node.widget.as_any().downcast_ref::<crate::widgets::button::Button>() {
+                        button.action_gate_revision()
+                    } else if let Some(menu) = node.widget.as_any().downcast_ref::<crate::widgets::dropdown_menu::DropdownMenu>() {
+                        menu.action_gate_revision()
+                    } else { 0 }
+                });
+            self.action_activations.push_back((mount, activation, session, revision));
+        }
+    }
+
+    pub(crate) fn pop_action_activation(
+        &mut self,
+    ) -> Option<(WidgetMountToken, crate::runtime::actions::ActionActivationToken, Option<u64>, u64)> {
+        self.action_activations.pop_front()
+    }
+
+    fn stage_action_provider_mount(&mut self, node: NodeId) -> bool {
+        let Some(widget) = self.node(node) else {
+            return false;
+        };
+        if widget.widget.action_definitions().is_empty()
+            || !self.root.is_some_and(|root| self.is_descendant_or_same(node, root))
+        {
+            return false;
+        }
+        let Some(mount) = self.concrete_mount(widget.id) else {
+            return false;
+        };
+        self.pending_action_provider_mounts.push(mount);
+        self.invalidate_action_provider(node);
+        true
+    }
+
+    pub(crate) fn take_action_provider_mounts(&mut self) -> Vec<WidgetMountToken> {
+        std::mem::take(&mut self.pending_action_provider_mounts)
+    }
+
+    /// Qualify a provider from its exact concrete mounted owner.
+    pub fn action_provider(&self, node: NodeId) -> Option<crate::runtime::actions::ActionProviderId> {
+        use crate::runtime::actions::{ActionOwner, ActionProviderId};
+        Some(ActionProviderId(ActionOwner::Widget(self.concrete_mount(self.widget_id_for_node(node)?)?)))
+    }
+
+    /// Invalidate derived action facts at the component owner's mutation cutoff.
+    pub fn invalidate_actions(&mut self) {
+        self.action_revision = self.action_revision.checked_add(1).expect("action revision exhausted");
+        self.action_invalidations.clear();
+        self.action_invalidations.push(None);
+    }
+
+    /// Publish only this concrete component owner's changed command facts.
+    pub fn invalidate_action_provider(&mut self, node: NodeId) {
+        let Some(mount) = self.widget_id_for_node(node).and_then(|owner| self.concrete_mount(owner)) else { return; };
+        self.action_revision = self.action_revision.checked_add(1).expect("action revision exhausted");
+        if !self.action_invalidations.contains(&None)
+            && !self.action_invalidations.iter().any(|entry| entry.as_ref() == Some(&mount))
+        {
+            self.action_invalidations.push(Some(mount));
+        }
+    }
+
+    pub(crate) fn take_action_invalidations(&mut self) -> Vec<Option<WidgetMountToken>> {
+        std::mem::take(&mut self.action_invalidations)
+    }
+
+    pub(crate) fn action_revision(&self) -> u64 { self.action_revision }
+
+    pub(crate) fn queue_component_action(
+        &mut self, owner: TreeWidgetId, request: crate::runtime::actions::ActionRequest,
+        subject: crate::runtime::actions::ActionSubject,
+    ) -> bool {
+        use crate::runtime::actions::{ActionExposure, ActionTarget};
+        let Some(provider) = self.find_node_by_widget_id(owner).and_then(|node| self.action_provider(node)) else {
+            return false;
+        };
+        self.component_action_requests.push_back(ActionExposure::new(request, ActionTarget::explicit(provider, subject)));
+        true
+    }
+
+    pub(crate) fn pop_component_action_request(&mut self) -> Option<crate::runtime::actions::ActionExposure> {
+        self.component_action_requests.pop_front()
+    }
+
+    pub(crate) fn pending_component_action_count(&self) -> usize {
+        self.component_action_requests.len()
+    }
+
+    pub(crate) fn has_pending_semantic_actions(&self) -> bool {
+        !self.action_activations.is_empty() || !self.component_action_requests.is_empty()
     }
 
     /// SPEC-HAL-190: Drain all intent buffers for deferred mutation phase.
@@ -4306,9 +4421,11 @@ impl WidgetTree {
     /// Use this for placeholder replacement patterns where layout will set the
     /// rect later.
     pub fn replace_widget_only(&mut self, node_id: NodeId, widget: Box<dyn Widget>) {
-        if self.node(node_id).is_none() {
+        let Some(old) = self.node(node_id) else {
             return;
-        }
+        };
+        let retired_action_provider = !old.widget.action_definitions().is_empty();
+        if retired_action_provider { self.invalidate_action_provider(node_id); }
         self.retire_composite_editor(node_id);
         self.record_geometry_origin(node_id);
         let concrete_mount = self.allocate_concrete_mount();
@@ -4370,6 +4487,7 @@ impl WidgetTree {
         self.index_menu_surface(node_id);
         self.assemble_composite_editor(node_id);
         self.index_pending_text_handoff(node_id);
+        self.stage_action_provider_mount(node_id);
     }
 
     // ========================================================================

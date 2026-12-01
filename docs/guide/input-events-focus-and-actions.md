@@ -19,8 +19,10 @@ SPEC-HAL-309 §7. Constitutional ground rules: no direct UI mutation from
 callbacks, no interpretive intent resolution, deferred mutation only
 [authority: binding — SPEC-HAL-002 §3.7, §3.11, §4.2].
 
-Sections 1–8 retain that historical revision. Section 9 is a separately pinned
-native-contact continuation; it does not reverify the older sections.
+Sections 1–5 and 7–8 retain that historical revision. Section 6 covers the
+semantic Action System source update based on
+`fe0808a0c692c8af21067ecb6a699da186126854`. Section 9 is a separately pinned
+native-contact continuation.
 
 ## 1. The Input Path, End to End
 
@@ -121,30 +123,221 @@ The mode is per-domain state feeding scene build and tooltip suppression
 
 ## 6. The Action System (SPEC-HAL-020/A/B/C/D)
 
-Authority: the 020 family is `Design / Binding` — core model (020A),
-resolution/dispatch (020B), binding/input mapping (020C), execution/scope
-lifecycle (020D) [authority: binding-design — SPEC-HAL-020:3,
-SPEC-HAL-020A:3, SPEC-HAL-020B:3, SPEC-HAL-020C:3, SPEC-HAL-020D:3].
+The adopted 2026-12-01 completion clauses govern definitions, resolution,
+bindings and execution [authority: binding — SPEC-HAL-020/A/B/C/D].
+Use an assigned `ActionId` and an `ActionKey<P>` for each discrete operation.
+Use `ActionKey::unit` for `()` and declare a stable `ActionSchema` for other
+parameter types. Supply owned typed arguments when creating the request.
+The operation owner qualifies its subject and supplies the current
+availability, mark and optional caption. Input authority still decides
+whether a key reaches action resolution. [Implementation —
+`src/runtime/actions/semantic.rs`, `src/core/app/semantic_actions.rs`.]
 
-Live machinery in `src/runtime/` (SPEC-HAL-020 module,
-`src/runtime/mod.rs:1-11`):
+### Bind a Button to a typed operation
 
-- `ActionRegistry { actions, shortcut_map, list, binding_registry }` with
-  `add`, `find_action_by_shortcut`, `execute(id, &mut AppContext)`,
-  `try_execute_shortcut`, scope filtering, and basic/fuzzy search (command
-  palette support) [implementation: implemented —
-  `src/runtime/actions.rs:333-620`].
-- `BindingRegistry` — four binding layers indexed by `BindingLayer`, a
-  resolved `InputPattern -> ResolvedBinding` map with dirty-flagged
-  `resolve()`, `lookup(pattern) -> Option<ActionId>`, tag-scoped removal
-  [implementation: implemented — `src/runtime/binding_registry.rs:123-221`].
-- `register_builtin_actions` installs the built-in set
-  [implementation: implemented — `src/runtime/mod.rs:7-11`].
+The Screen below owns the notification mode. It publishes only when the
+mode changes. Its Button uses ordinary activation and receives the
+operation's availability and mark. [Implementation —
+`ScreenFrameContext::bind_action_button`, `AppContext::invalidate_actions`.]
 
-Consumer rule (project law, mirrored here): never hand-roll keyboard
-handling in widgets/screens for behavior the action system covers — define
-an `Action`, bind an `InputPattern`, let resolution dispatch it. In
-`Navigation` mode the binding registry IS the keyboard router (§5).
+```rust
+use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::widget::Widget;
+use halcyon::runtime::actions::{
+    ActionClaim, ActionDefinition, ActionExposure, ActionFacts, ActionId, ActionKey,
+    ActionMark, ActionOutcome, ActionRefusal, ActionRequest, ActionSchema, ActionSubject,
+    ActionTarget,
+};
+use halcyon::widgets::button::Button;
+use halcyon::widgets::label::Label;
+
+const SET_NOTIFICATIONS: ActionKey<bool> = ActionKey::parameterized(
+    ActionId(10_001),
+    ActionSchema { name: "example.notifications.enabled", version: 1 },
+);
+const ACTIONS: &[ActionDefinition] = &[SET_NOTIFICATIONS.definition(
+    "example.set-notifications",
+    "Set notifications",
+    "Choose whether to receive notifications",
+    "Notifications",
+)];
+
+struct NotificationsScreen {
+    enabled: bool,
+    placeholder: Label,
+}
+
+impl Screen for NotificationsScreen {
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        ACTIONS
+    }
+
+    fn evaluate_action(
+        &self,
+        request: &ActionRequest,
+        subject: Option<&ActionSubject>,
+    ) -> ActionClaim {
+        if request.id() != SET_NOTIFICATIONS.id() {
+            return ActionClaim::Absent;
+        }
+        let Some(&next) = SET_NOTIFICATIONS.arguments(request) else {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+        };
+        let owner_subject = ActionSubject::unit();
+        if subject.is_some_and(|subject| subject != &owner_subject) {
+            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        }
+        let facts = if self.enabled == next {
+            ActionFacts::disabled(None)
+        } else {
+            ActionFacts::enabled()
+        };
+        let mark = if self.enabled { ActionMark::On } else { ActionMark::Off };
+        ActionClaim::present(owner_subject, facts.with_mark(mark))
+    }
+
+    fn execute_action(
+        &mut self,
+        cx: &mut ScreenContext<'_>,
+        request: &ActionRequest,
+        _subject: &ActionSubject,
+    ) -> ActionOutcome {
+        let Some(&next) = SET_NOTIFICATIONS.arguments(request) else {
+            return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
+        };
+        if self.enabled == next {
+            return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
+        }
+        self.enabled = next;
+        cx.invalidate_actions();
+        ActionOutcome::Handled
+    }
+
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        let node = cx.tree.add_child(cx.parent_node, Box::new(Label::new("")), None, 0);
+        let label = cx.tree.add_child(node, Box::new(Label::new("Mute notifications")), None, 0);
+        cx.tree.replace_widget_only(node, Box::new(Button::new(label)));
+        cx.bind_action_button(
+            node,
+            ActionExposure::new(SET_NOTIFICATIONS.request(false), ActionTarget::contextual()),
+        ).expect("the mounted Button has no competing activation");
+        &mut self.placeholder
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        false
+    }
+}
+
+fn main() {
+    App::new(AppConfig::default()).run(NotificationsScreen {
+        enabled: true,
+        placeholder: Label::new(""),
+    });
+}
+```
+
+In this example, the Button supplies `false` explicitly. An ID-only
+shortcut or palette exposure of a non-unit action needs a deterministic
+`default_action_request` from its provider. A chooser or equivalent surface
+that already holds a qualified subject can use `ActionTarget::explicit`
+with that provider and subject. AppRoot checks the live scope and reevaluates
+the request before the operation owner runs. For checked programmatic
+invocation, use `AppRoot::invoke_action` or `invoke_action_in_domain` as
+appropriate to the actual input domain. [Implementation —
+`src/core/app.rs` (`Screen`), `src/core/app/semantic_actions.rs`.]
+
+### Application-owned typed operations
+
+Register an `AppAction<P>` in the same `ActionRegistry` when the state and
+effect belong to `AppContext`. Its typed function pointers receive that
+owner directly. They capture no mutable model or widget. For example,
+this registration exposes a checked theme operation using the existing
+application theme owner.
+
+```rust
+use halcyon::core::app::AppContext;
+use halcyon::core::theme::Theme;
+use halcyon::runtime::actions::{
+    ActionClaim, ActionFacts, ActionId, ActionKey, ActionMark,
+    ActionOutcome, ActionSchema, ActionSubject, AppAction,
+};
+
+fn register_theme(app: &mut AppContext) {
+    const SET_DARK: ActionKey<bool> = ActionKey::parameterized(
+        ActionId(10_002), ActionSchema { name: "example.theme.dark", version: 1 },
+    );
+    app.registry.register_app_action(AppAction {
+        key: SET_DARK,
+        definition: SET_DARK.definition("example.set-dark", "Set dark theme", "Choose the application theme", "View"),
+        default: |app| Some(!app.theme.is_dark()),
+        evaluate: |app, next, _| {
+            let facts = if app.theme.is_dark() == *next {
+                ActionFacts::disabled(None)
+            } else {
+                ActionFacts::enabled()
+            };
+            let mark = if app.theme.is_dark() { ActionMark::On } else { ActionMark::Off };
+            ActionClaim::present(ActionSubject::unit(), facts.with_mark(mark))
+        },
+        execute: |app, next, _| {
+            app.set_theme(if *next { Theme::dark() } else { Theme::light() });
+            app.invalidate_app_actions();
+            ActionOutcome::Handled
+        },
+    }).expect("one compatible application operation");
+}
+```
+
+Enroll `SET_DARK.request(value)` using the contextual policy or
+`ActionTarget::current_subject(app.app_action_provider())`. The checked
+AppRoot route evaluates current facts and invokes the typed function at
+the ordinary settlement boundary. Legacy contextless execution helpers
+cannot execute this registration.
+
+At a Screen/Overlay mutation cutoff use `ScreenContext::invalidate_actions`.
+An external owner can retain its qualified provider ID and call
+`AppContext::invalidate_action_provider`. A component uses its existing
+`EventContext::invalidate_actions` or
+`WidgetTree::invalidate_action_provider(node)` after publishing state.
+These invalidate that owner's subscribed facts, including explicit
+off-focus exposures. `AppContext::invalidate_actions` remains a compatibility
+convenience for the active owner, or all enrolled facts outside settlement.
+Equivalent qualified requests share the publication across presentations.
+Local presentation gates retain their own activation lifetime.
+
+### Shortcuts and collection access
+
+- Read an existing legacy action with `legacy_action(id)` and inspect a
+  semantic definition with `definition(id)`. Use `all()` and the existing
+  scope/search methods for legacy enumeration, or `definitions()` for
+  the ordered definition index. Replace direct writes to `actions` or
+  `list` with registration. Existing `Action { ... }` literals and
+  `ActionRegistry::add` remain available for legacy registrations.
+- Replace `shortcut_map` reads with `find_action_by_shortcut` or
+  `BindingRegistry::lookup_binding`. Authored non-Hard overrides use
+  `ConfiguredBinding` and `BindingConfiguration`. For application settings,
+  `ActionRegistry::load_binding_configuration` checks the version, entries
+  and registered IDs before replacing the authored layer entries.
+  `BindingTarget::Remove` masks the exact pattern under the normal
+  priority and layer rules. `configuration_json` exports authored settings.
+  `effective_bindings` lists the resulting live bindings in display order.
+  Existing `Action::shortcut` supplies its registration-time default.
+- The legacy direct `execute` and `try_execute_shortcut` helpers invoke
+  only legacy Global unit operations with an application handler. Keep
+  managed and context-qualified requests on AppRoot's checked path.
+  Ordinary unbound controls keep their existing callbacks.
+- Custom `MenuHost` implementations can keep ID-only
+  `drain_activations` for legacy commands. To dispatch a managed row,
+  capture the installed `MenuActivation` from `MenuModel::activation_for`
+  and return it through `drain_qualified_activations`. Refresh that
+  installed projection through the existing host sync. A retired item or
+  an ID without its managed qualification has no execution authority.
+
+[Implementation — `src/runtime/actions.rs`,
+`src/runtime/binding_registry.rs`, `src/model/menu_model.rs`,
+`src/platform/menu_host.rs`. For the ordinary app composition, see
+`examples/showcase/menu.rs`.]
 
 ## 7. Intents — Deferred by Construction
 

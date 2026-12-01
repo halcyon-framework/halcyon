@@ -22,6 +22,10 @@ use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::form_binder::FormBinder;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
 use halcyon::prelude::*;
+use halcyon::runtime::actions::{
+    ActionClaim, ActionDefinition, ActionFacts, ActionMark, ActionOutcome, ActionRefusal,
+    ActionRequest, ActionSubject,
+};
 use halcyon::utils::id::WidgetInternalId;
 use halcyon::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
 use halcyon::widgets::divider::Divider;
@@ -660,6 +664,7 @@ pub(crate) struct ShowcaseScreen {
     )>,
     overlay_status_grid_id: Option<NodeId>,
     overlay_toast_manager: Option<Rc<std::cell::RefCell<halcyon::model::toast::ToastManager>>>,
+    push_toast_enabled: bool,
     overlay_menu_button_id: Option<NodeId>,
     overlay_dialog_handle: Option<halcyon::model::dialog::DialogHandle>,
     overlay_dialog_strict: bool,
@@ -688,7 +693,7 @@ pub(crate) struct ShowcaseScreen {
 }
 
 impl ShowcaseScreen {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::with_composition(ShowcaseComposition::Standalone)
     }
 
@@ -751,6 +756,7 @@ impl ShowcaseScreen {
             overlay_context_menu: None,
             overlay_status_grid_id: None,
             overlay_toast_manager: None,
+            push_toast_enabled: true,
             overlay_menu_button_id: None,
             overlay_dialog_handle: None,
             overlay_dialog_strict: false,
@@ -1278,6 +1284,75 @@ impl ShowcaseScreen {
 }
 
 impl Screen for ShowcaseScreen {
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        if self.composition == ShowcaseComposition::Standalone {
+            menu::TOAST_ACTIONS
+        } else {
+            &[]
+        }
+    }
+
+    fn evaluate_action(
+        &self,
+        request: &ActionRequest,
+        subject: Option<&ActionSubject>,
+    ) -> ActionClaim {
+        if self.composition != ShowcaseComposition::Standalone {
+            return ActionClaim::Absent;
+        }
+        let subject_value = ActionSubject::unit();
+        let facts = if menu::PUSH_TOAST.arguments(request).is_some() {
+            if self.push_toast_enabled {
+                ActionFacts::enabled()
+            } else {
+                ActionFacts::disabled(None)
+            }
+        } else if menu::TOGGLE_TOAST_ENABLED.arguments(request).is_some() {
+            let (mark, label) = if self.push_toast_enabled {
+                (ActionMark::On, "Disable \"Push Toast\"")
+            } else {
+                (ActionMark::Off, "Enable \"Push Toast\"")
+            };
+            ActionFacts::enabled().with_mark(mark).with_label(label)
+        } else if self.action_definitions().iter().any(|definition| definition.id == request.id()) {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+        } else {
+            return ActionClaim::Absent;
+        };
+        if subject.is_some_and(|subject| subject != &subject_value) {
+            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        }
+        ActionClaim::present(subject_value, facts)
+    }
+
+    fn execute_action(
+        &mut self,
+        cx: &mut ScreenContext<'_>,
+        request: &ActionRequest,
+        subject: &ActionSubject,
+    ) -> ActionOutcome {
+        use halcyon::runtime::actions::ActionAvailability;
+
+        match self.evaluate_action(request, Some(subject)) {
+            ActionClaim::Present { facts, .. } => match facts.availability {
+                ActionAvailability::Enabled => {}
+                ActionAvailability::Disabled(reason) => {
+                    return ActionOutcome::Rejected(ActionRefusal::Disabled(reason));
+                }
+                ActionAvailability::Hidden => return ActionOutcome::Rejected(ActionRefusal::Hidden),
+            },
+            ActionClaim::Rejected(reason) => return ActionOutcome::Rejected(reason),
+            ActionClaim::Absent => return ActionOutcome::Rejected(ActionRefusal::Absent),
+        }
+        if menu::PUSH_TOAST.arguments(request).is_some() {
+            self.push_showcase_toast(cx);
+        } else {
+            self.push_toast_enabled = !self.push_toast_enabled;
+            cx.invalidate_actions();
+        }
+        ActionOutcome::Handled
+    }
+
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         self.mount(cx, cx.parent_node);
         &mut self.placeholder
@@ -1594,6 +1669,112 @@ pub(crate) fn default_2d_section_defers_custom_render_for_test() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn showcase_toast_command_shares_shortcut_menu_and_mounted_button_state() {
+        use halcyon::core::app::{AppContext, AppRoot, EngineTicker, build_scene_with_appearance};
+        use halcyon::core::event::{InteractionDomains, KeyCode, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice};
+        use halcyon::core::event_router::EventRouter;
+        use halcyon::core::layout_transition::ActiveLayoutTransitions;
+        use halcyon::core::transition::TransitionLayer;
+        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+        use halcyon::widgets::screen_host::ScreenHost;
+
+        let theme = Theme::default();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+        let mut screen = ShowcaseScreen::new();
+        screen.current_section = Section::Overlays;
+        app.push_screen(Box::new(screen));
+        app.rebuild_active_view(&mut tree);
+        app.flush_pending_actions_all(&mut tree);
+        let menu = app.context.menu_model_mut().unwrap();
+        let push = menu::ITEM_DEMO_PUSH_TOAST;
+        let toggle = menu::ITEM_DEMO_TOGGLE_TOAST_ENABLED;
+        assert_eq!(menu.bound_action(push), Some(menu::PUSH_TOAST.id()));
+        assert_eq!(menu.item_state(toggle).unwrap().checked, Some(true));
+        let first = menu.activation_for(push).unwrap();
+        assert!(first.action_token().is_some());
+
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let mut domains = InteractionDomains::new();
+        let mut router = EventRouter::new();
+        EngineTicker::new(Instant::now()).begin_frame();
+        build_scene_with_appearance(
+            &mut tree, root, Constraints::tight(Size::new(1280.0, 900.0)), &theme, &mut text,
+            &halcyon::core::icons::builtin_registry(), 0, 0.0, &mut TransitionLayer::default(),
+            &mut ActiveLayoutTransitions::default(), None, 1.0, None, None, false,
+            &mut Vec::new(), None, &domains, WindowId::PRIMARY,
+        );
+        let mut pending = vec![root];
+        let button = loop {
+            let id = pending.pop().expect("mounted Push Toast caption");
+            let node = tree.node(id).unwrap();
+            if node.widget().as_any().downcast_ref::<Label>().is_some_and(|label| label.text == "Push Toast") {
+                break node.parent().unwrap();
+            }
+            pending.extend(tree.children(id));
+        };
+        assert!(tree.node(button).unwrap().widget().as_any().is::<Button>());
+        let owner = tree.widget_id_for_node(button).unwrap();
+        let pos = tree.get_absolute_paint_rect(button).unwrap().center();
+        assert_eq!(tree.hit_test(pos.x, pos.y).unwrap().widget_id, owner);
+        let gesture = |down| if down {
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos,
+                device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1,
+            }
+        } else {
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos,
+                device: PointerDevice::Mouse, button: PointerButton::Primary,
+            }
+        };
+        let mut route = |app: &mut AppRoot, tree: &mut WidgetTree, down| {
+            router.route_input_event(
+                tree, gesture(down), Some(root), &mut text, None, domains.primary_state_mut(),
+                &mut app.context.registry.binding_registry,
+            );
+            app.flush_pending_actions_all(tree);
+        };
+        let pushed = |app: &AppRoot| app.context.toast_manager.borrow().stats().total_pushed;
+        let send_shortcut = |app: &mut AppRoot, tree: &mut WidgetTree| {
+            let before = pushed(app);
+            assert!(app.handle_fused_input_modal_first(&FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::F8,
+                physical_key: PhysicalKeyCode::F8, reservation: None,
+                modifiers: Modifiers { shift: true, ..Modifiers::default() }, repeat: false,
+            }, tree));
+            assert_eq!(pushed(app), before, "managed input settles at the post-route cutoff");
+            app.flush_pending_actions_all(tree);
+        };
+        send_shortcut(&mut app, &mut tree);
+        assert_eq!(pushed(&app), 1);
+        route(&mut app, &mut tree, true);
+
+        let toggle_toast = |app: &mut AppRoot, tree: &mut WidgetTree| {
+            assert_eq!(app.invoke_action(tree, menu::toast_action(menu::TOGGLE_TOAST_ENABLED)), ActionOutcome::Handled);
+            app.flush_pending_actions_all(tree);
+        };
+        toggle_toast(&mut app, &mut tree);
+        let menu = app.context.menu_model_mut().unwrap();
+        assert!(menu.activation_for(push).is_none());
+        assert_eq!(menu.item_state(toggle).unwrap().checked, Some(false));
+        assert_eq!(menu.item_label(toggle), Some("Enable \"Push Toast\""));
+        send_shortcut(&mut app, &mut tree);
+        assert_eq!(pushed(&app), 1);
+        toggle_toast(&mut app, &mut tree);
+        let next = app.context.menu_model_mut().unwrap().activation_for(push).unwrap();
+        assert_ne!(first.action_token(), next.action_token());
+        route(&mut app, &mut tree, false);
+        assert_eq!(pushed(&app), 1, "the old press cannot reactivate after re-enable");
+        route(&mut app, &mut tree, true);
+        route(&mut app, &mut tree, false);
+        assert_eq!(pushed(&app), 2);
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(tree.widget_id_for_node(button), Some(owner));
+    }
 
     #[test]
     fn showcase_appends_temporal_sections_to_the_original_tab_ids() {

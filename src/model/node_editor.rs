@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::core::event::{Event, KeyCode};
+use crate::core::event::{BindingKey, Event, KeyCode, KeyEvent, PhysicalKeyCode};
 use crate::core::icon::IconId;
 use crate::model::canvas::{
     CanvasBackground, CanvasEntityId, CanvasProjection, CanvasViewportState, InfiniteCanvas,
@@ -16,10 +16,14 @@ use crate::model::node_graph_projection::{
     WireVisualState,
 };
 use crate::model::spatial::{SpatialGuideAxis, SpatialGuidePlan, SpatialGuideRole};
-use crate::runtime::actions::{ActionId, Shortcut};
+use crate::runtime::actions::{ActionDefinition, ActionId, ActionKey, ActionRequest, Shortcut};
 use crate::runtime::binding_registry::{
     Binding, BindingLayer, BindingPriority, BindingRegistry, InputPattern,
 };
+
+mod actions;
+
+pub use actions::NodeFlowActionPublication;
 
 pub const DEFAULT_FRAME_PADDING: f64 = 32.0;
 
@@ -401,6 +405,35 @@ impl NodeFlowCoordinator {
         &self.canvas
     }
 
+    /// Definitions implemented by the ordinary NodeFlow intent reducer.
+    pub fn action_definitions(&self) -> &'static [ActionDefinition] {
+        &actions::DEFINITIONS
+    }
+
+    /// The component's scoped binding table. Changes remain local to this coordinator.
+    pub fn action_bindings(&mut self) -> &mut BindingRegistry {
+        &mut self.bindings
+    }
+
+    pub fn action_shortcut(&self, action: ActionId) -> Option<Shortcut> {
+        self.bindings
+            .preferred_binding_where(action, |binding| {
+                // Escape releases Capture before a local command may see it.
+                binding.pattern.key != BindingKey::Logical(KeyCode::Escape)
+            })
+            .map(|binding| binding.shortcut())
+    }
+
+    /// Translate an already admitted key using the component's ordinary binding table.
+    pub fn action_request_for_key(&self, key: &KeyEvent) -> Option<ActionRequest> {
+        if !key.is_down {
+            return None;
+        }
+        let physical = if key.is_repeat { PhysicalKeyCode::Unknown } else { key.physical_key };
+        let action = self.bindings.lookup_key(key.key_code, physical, key.modifiers)?;
+        Some(ActionKey::unit(action).request(()))
+    }
+
     pub fn build_node_graph_projection(
         &self,
         inputs: NodeFlowInputs<'_>,
@@ -437,10 +470,7 @@ impl NodeFlowCoordinator {
 
     pub fn handle_event(&mut self, inputs: NodeFlowInputs<'_>, event: &Event) {
         let action_id = match event {
-            Event::Key(key) if key.is_down => {
-                let pattern = InputPattern::from_key_modifiers(key.key_code, key.modifiers);
-                self.bindings.lookup(&pattern)
-            }
+            Event::Key(key) => self.action_request_for_key(key).map(|request| request.id()),
             _ => None,
         };
         let Some(action_id) = action_id else {
@@ -450,20 +480,33 @@ impl NodeFlowCoordinator {
         let Ok(projection) = self.build_projection(inputs) else {
             return;
         };
-        let viewport_center = self.canvas.viewport_center(&inputs.session.viewport);
-        let grid_unit = self.node_flow_grid_unit();
-        let context = NodeFlowActionContext {
-            session: inputs.session,
-            document: inputs.document,
-            projection: Some(&projection),
-            pointer_position: None,
-            viewport_center,
-            grid_unit,
-        };
-        let intents = self.action_intents(action_id, context);
+        let intents = self.projected_action_intents(action_id, inputs.document, inputs.session, &projection);
         for intent in intents {
             let _ = self.emit_intent(intent);
         }
+    }
+
+    /// Reduce an admitted command against the owner's current realized projection.
+    pub fn projected_action_intents(
+        &mut self,
+        action: ActionId,
+        document: &NodeGraphDocument,
+        session: &NodeEditorSession,
+        projection: &CanvasProjection,
+    ) -> Vec<NodeEditorIntent> {
+        let viewport_center = self.canvas.viewport_center(&session.viewport);
+        let grid_unit = self.node_flow_grid_unit();
+        self.action_intents(
+            action,
+            NodeFlowActionContext {
+                session,
+                document,
+                projection: Some(projection),
+                pointer_position: None,
+                viewport_center,
+                grid_unit,
+            },
+        )
     }
 
     pub fn zoom_to_fit_intent(
@@ -2206,34 +2249,18 @@ fn clipboard_anchor(
 }
 
 fn cancel_action_intents(session: &NodeEditorSession) -> Vec<NodeEditorIntent> {
-    if session.search.is_some() {
-        return vec![NodeEditorIntent::Session(SessionIntent::Search(
-            NodeSearchIntent::Close,
-        ))];
-    }
-    if session.inline_edit.is_some() {
-        return vec![NodeEditorIntent::Session(SessionIntent::CancelInlineEdit)];
-    }
-    if session.wire_drag.is_some() {
-        return vec![NodeEditorIntent::Session(SessionIntent::CancelWireDrag)];
-    }
-    if session.rubber_band.is_some() {
-        return vec![NodeEditorIntent::Session(SessionIntent::CancelRubberBand)];
-    }
-    if session.drag.is_some() {
-        return vec![NodeEditorIntent::Session(SessionIntent::Selection(
-            SelectionIntent::CancelMove,
-        ))];
-    }
-    if session.frame_resize.is_some() {
-        return vec![NodeEditorIntent::Session(SessionIntent::CancelFrameResize)];
-    }
-    if !session.selection.entities.is_empty() {
-        return vec![NodeEditorIntent::Session(SessionIntent::Selection(
-            SelectionIntent::Clear,
-        ))];
-    }
-    Vec::new()
+    use actions::NodeFlowCancellation as Cancel;
+    let intent = match actions::cancellation(session) {
+        Some(Cancel::Search(..)) => SessionIntent::Search(NodeSearchIntent::Close),
+        Some(Cancel::InlineEdit(_)) => SessionIntent::CancelInlineEdit,
+        Some(Cancel::Wire(_)) => SessionIntent::CancelWireDrag,
+        Some(Cancel::RubberBand(_)) => SessionIntent::CancelRubberBand,
+        Some(Cancel::Drag(..)) => SessionIntent::Selection(SelectionIntent::CancelMove),
+        Some(Cancel::FrameResize(_)) => SessionIntent::CancelFrameResize,
+        Some(Cancel::Selection) => SessionIntent::Selection(SelectionIntent::Clear),
+        None => return Vec::new(),
+    };
+    vec![NodeEditorIntent::Session(intent)]
 }
 
 fn valid_frame_size(size: (f64, f64)) -> bool {

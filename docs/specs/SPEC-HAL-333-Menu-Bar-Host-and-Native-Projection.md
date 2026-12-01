@@ -872,3 +872,60 @@ No Agent server activation, new proof subsystem, desktop/Stage composition,
 browser integration or other product behavior is selected. The unresolved
 human-owned visual-concept discussion remains separate. Existing unrelated
 authorized work retains its owner and is not interrupted by this closure.
+
+## Managed action projection and dispatch — 2026-12-01
+
+**Status: Adopted / Binding design; implementation under HAL-020A/B/C/D.**
+
+For explicitly enrolled managed command leaves, MenuModel remains the
+authority for authored menu structure, item identity, placement and
+presentation customization, not a separate operation-state owner.
+Replace operation-state copies with derived current action facts through
+the existing model dirty/host sync path. INV-A2/A5 are qualified:
+set_enabled can impose an additional local presentation gate, never
+grant an unavailable operation; set_checked cannot independently write
+the owner-derived mark of a managed command. Explicit caption overrides
+are presentation only. Preserve existing legacy/unbound state mutation
+capabilities for non-enrolled items. Hidden managed items are omitted
+from the effective menu projection, retaining their model identity;
+a cached activation of a hidden/refused item is not executable.
+
+INV-A4/E1's app-only legacy binding remains supported. Managed bindings
+may additionally name an admitted explicit or contextual provider and
+typed request under HAL-020B. The native/in-window host never resolves
+that provider, target or availability itself. Engine-ranged IDs remain
+forbidden for menu commands. Replace direct handler extraction for all
+ordinary enrolled menu commands with the common checked admission and
+execution at the existing AppRoot drain. Preserve the actual standard
+native role and Quit/shutdown contracts, including their later clauses.
+
+INV-A6/C8/E3: effective structured binding hints and representable
+native key equivalents come from the authoritative current
+BindingRegistry, not a frozen registration shortcut or host-local
+dispatch table. Refresh affected native equivalents and item projection
+when binding/context changes; retain one physical key dispatch.
+If a current binding cannot be faithfully represented by the native
+host with the required authority/identity, omit that native equivalent
+and preserve the admitted ordinary input path. Do not translate a
+physical key into a guessed character.
+
+INV-C3/E2's buffered activation transport now includes the opaque
+identity of the actual installed item projection (model lifetime,
+item and qualified action exposure), not just an unqualified ItemId.
+The existing host captures that identity at activation and buffers it
+with the ordinary result; it remains projection data, not model
+authority. AppRoot rejects retired generations and stale qualifications
+rather than resolving an old ID in a replacement model. During native
+tracking, do not silently substitute a new subject behind an armed
+presentation. Retain the existing host tracking policy and ordinary
+lifecycle. Menu/overlay-origin continuation obeys HAL-020B, with
+execution revalidation after its own actual dismissal when needed.
+
+This extends the original scope exclusion in section 5 only for the
+specified action integration; the Action definition remains immutable.
+No new host, OS responder-chain editing authority, direct native
+callback mutation, second menu model, platform shortcut table or
+framework render/layout ownership. Preserve main-thread native
+projection, zero in-window native footprint and existing in-window
+MenuSurface ownership. Actual managed projection and exactly-once
+activation require the HAL-020D completion proofs.

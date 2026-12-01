@@ -13,6 +13,8 @@ use crate::core::overlay_root::DismissPolicy;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::context_menu::ContextMenuHandle;
+use crate::model::menu_item::MenuItemId;
+use crate::runtime::actions::{ActionExposure, ActionProjection};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::label::Label;
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
@@ -156,6 +158,8 @@ pub struct ContextMenuScreen {
     popup_rect: Rc<Cell<RectF>>,
     needs_rebuild: bool,
     placeholder: Label,
+    mounted_node: Option<NodeId>,
+    projection_dirty: bool,
 }
 
 impl ContextMenuScreen {
@@ -165,6 +169,8 @@ impl ContextMenuScreen {
             popup_rect: Rc::new(Cell::new(RectF::zero())),
             needs_rebuild: true,
             placeholder: Label::new(""),
+            mounted_node: None,
+            projection_dirty: false,
         }
     }
 
@@ -177,7 +183,7 @@ impl ContextMenuScreen {
             return false;
         }
         mutate(&mut ctrl);
-        self.needs_rebuild = true;
+        self.projection_dirty = true;
         true
     }
 }
@@ -194,7 +200,7 @@ impl Screen for ContextMenuScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         let widget = ContextMenu::new(self.controller.clone())
             .with_popup_rect_sink(Rc::clone(&self.popup_rect));
-        let _root = cx.mount_child(Box::new(widget));
+        self.mounted_node = Some(cx.mount_child(Box::new(widget)));
         &mut self.placeholder
     }
 
@@ -221,7 +227,7 @@ impl Screen for ContextMenuScreen {
                 let selected =
                     self.update_menu_with(|ctrl| ctrl.surface_mut().select_highlighted());
                 if selected && !self.controller.borrow().is_open() {
-                    cx.nav_close_modal();
+                    self.finish_selection(cx);
                 }
                 selected
             }
@@ -238,9 +244,24 @@ impl Screen for ContextMenuScreen {
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        if !self.controller.borrow().is_open() {
-            cx.nav_close_modal();
+        if self.projection_dirty
+            && let Some(node) = self.mounted_node
+            && let Some(tree) = cx.tree.as_deref_mut()
+        {
+            tree.mark_paint_dirty(node);
+            self.projection_dirty = false;
         }
+        if !self.controller.borrow().is_open() {
+            self.finish_selection(cx);
+        }
+    }
+
+    fn action_chooser_bindings(&self) -> Vec<(MenuItemId, ActionExposure)> {
+        self.controller.borrow().surface().action_bindings().to_vec()
+    }
+
+    fn publish_action_chooser(&mut self, projections: Vec<(MenuItemId, Option<ActionProjection>)>) {
+        self.projection_dirty |= self.controller.borrow_mut().surface_mut().publish_actions(projections);
     }
 
     fn mark_rebuild(&mut self) {
@@ -249,5 +270,15 @@ impl Screen for ContextMenuScreen {
 
     fn take_rebuild_flag(&mut self) -> bool {
         std::mem::take(&mut self.needs_rebuild)
+    }
+}
+
+impl ContextMenuScreen {
+    fn finish_selection(&self, cx: &mut ScreenContext<'_>) {
+        let activation = self.controller.borrow_mut().surface_mut().take_action_activation();
+        cx.nav_close_modal();
+        if let Some(activation) = activation {
+            cx.app.queue_action_activation(activation);
+        }
     }
 }

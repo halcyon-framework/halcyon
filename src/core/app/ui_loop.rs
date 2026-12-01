@@ -303,9 +303,23 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
 
         let mut default_cursor_event = false;
         let mut availability_intake = std::mem::take(&mut fused_events).into_iter();
-        while let Some(qualified) =
-            next_qualified_widget_input(&widget_tree, &mut availability_intake, &mut fused_events)
-        {
+        loop {
+            app_root.observe_action_window(interaction_domains.active_window());
+            app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
+            app_root.publish_action_exposures(&mut widget_tree);
+            if app_root.has_pending_semantic_actions(&widget_tree) {
+                app_root.flush_pending_actions_with_composite_editors(
+                    &mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(),
+                    text_engine.as_mut(),
+                );
+                app_root.process_nav_queue_with_actions(
+                    &mut widget_tree, &mut event_router, interaction_domains.primary_state_mut(),
+                    text_engine.as_mut(),
+                );
+            }
+            let Some(qualified) =
+                next_qualified_widget_input(&widget_tree, &mut availability_intake, &mut fused_events)
+            else { break; };
             publish_ui_cursor(
                 cursor_output.as_ref(),
                 &mut event_router,
@@ -609,7 +623,12 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
         // 7. SPEC-HAL-018 Stage 9: Process queued navigation commands
         //    Screens/modals can queue navigation via ScreenContext helpers (nav_push_screen, etc.)
         //    Commands are processed here, after input but before rebuild.
-        app_root.process_nav_queue();
+        app_root.process_nav_queue_with_actions(
+            &mut widget_tree,
+            &mut event_router,
+            interaction_domains.primary_state_mut(),
+            text_engine.as_mut(),
+        );
 
         // 7.5 SPEC-HAL-248: Pull navigation projection into ScreenHost.
         //     Pull projection and apply to compositor.
@@ -744,6 +763,9 @@ pub(super) fn run_ui_loop_with_cursor_output<F>(
             composite_frame_time,
         );
 
+        app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
+        app_root.publish_action_exposures(&mut widget_tree);
+        app_root.publish_menu_host(&mut widget_tree);
         if widget_tree.has_pending_widget_availability() {
             crate::core::widget_availability::apply_pending_widget_availability(
                 &mut widget_tree,

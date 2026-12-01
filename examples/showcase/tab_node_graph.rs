@@ -1,7 +1,7 @@
 use halcyon::core::app::ScreenFrameContext;
 use halcyon::core::event::{
-    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, Modifiers, PointerButton, PointerEvent,
-    PointerEventKind,
+    CursorIcon, Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers,
+    PointerButton, PointerEvent, PointerEventKind,
 };
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
@@ -15,6 +15,7 @@ use halcyon::model::canvas::{
 use halcyon::model::node_editor::{
     AlignmentGuide, AlignmentGuideAxis, AlignmentGuideRole, AlignmentSnapConfig,
     AlignmentSnapResult, DEFAULT_FRAME_PADDING, ExecutionOverlay, NodeEditorIntent,
+    NodeFlowActionPublication,
     NodeEditorSession, NodeFlowConfig, NodeFlowInputs, NodeFlowView, NodeSearchIntent,
     PortEndpoint, SearchCursorDelta, SelectionIntent, SessionIntent, WireDragOrigin,
     resolve_alignment_snap,
@@ -30,10 +31,15 @@ use halcyon::model::node_graph_projection::{
 };
 use halcyon::model::spatial::{
     CanvasSpatialBridge, SpatialCursorPolicy, SpatialGestureClass, SpatialGestureFacts,
-    SpatialGridLineRole, SpatialGridPolicy, SpatialGuideRole, SpatialIntent,
+    SpatialGridLineRole, SpatialGridPolicy, SpatialGuideRole,
     SpatialInteractionPolicy, SpatialOverlayAnchor, SpatialOverlayPlan, SpatialRoleVisual,
     SpatialVisualPolicy, realize_spatial_grid, resolve_spatial_overlay_rect,
 };
+use halcyon::runtime::actions::{
+    ActionClaim, ActionDefinition, ActionId, ActionOutcome, ActionRefusal, ActionRequest,
+    ActionSubject, Shortcut,
+};
+use halcyon::runtime::binding_registry::{Binding, BindingLayer, BindingPriority, InputPattern};
 use halcyon::utils::id::WidgetInternalId;
 
 use super::ShowcaseScreen;
@@ -51,6 +57,8 @@ impl ShowcaseScreen {
             .tree
             .add_child(parent, Box::new(NodeGraphDemoWidget::new()), None, 0);
         cx.tree.set_flex(node, FlexParams::flexible(1.0));
+        cx.register_action_provider(node)
+            .expect("register the mounted NodeFlow command definitions");
     }
 }
 
@@ -61,6 +69,7 @@ struct NodeGraphDemoWidget {
     registry: PortTypeRegistry,
     session: NodeEditorSession,
     view: NodeFlowView,
+    actions: NodeFlowActionPublication,
     overlay: ExecutionOverlay,
     selected_node: u64,
     status: String,
@@ -482,15 +491,29 @@ impl NodeGraphDemoWidget {
             .wire_states
             .insert(wire_strategy, WireVisualState::Critical);
 
+        let mut view = NodeFlowView::new()
+            .with_config(NodeFlowConfig::default())
+            .with_viewport_size(WIDTH as f64, HEIGHT as f64);
+        // This demo has always used Home as an alias of its ordinary fit
+        // command. Keep the alias in the same local registry as F.
+        view.action_bindings().add(Binding {
+            pattern: InputPattern::key_only(KeyCode::Home),
+            action_id: ActionId::NODE_FLOW_ZOOM_TO_FIT,
+            layer: BindingLayer::App,
+            priority: BindingPriority::Normal,
+            tag: Some("node_flow"),
+        });
+        let mut actions = NodeFlowActionPublication::default();
+        actions.publish(view.config(), &document, &session);
+
         Self {
             id: WidgetInternalId::new(),
             document,
             catalog,
             registry,
             session,
-            view: NodeFlowView::new()
-                .with_config(NodeFlowConfig::default())
-                .with_viewport_size(WIDTH as f64, HEIGHT as f64),
+            view,
+            actions,
             overlay,
             selected_node: alpha_blend,
             status: "Scroll zooms. Space-drag pans. Shift selects. Home/F fits.".to_string(),
@@ -618,38 +641,49 @@ impl NodeGraphDemoWidget {
     }
 
     fn handle_key_event(&mut self, cx: &mut EventContext, key: &KeyEvent) -> bool {
-        match key.key_code {
-            KeyCode::Space => {
-                self.space_down = key.is_down;
-                if key.is_down {
-                    self.clear_hover_cursor();
-                    cx.request_cursor(CursorIcon::Default);
-                } else {
-                    self.refresh_last_hover_cursor(cx);
-                }
-                true
+        if key.key_code == KeyCode::Space {
+            self.space_down = key.is_down;
+            if key.is_down {
+                self.clear_hover_cursor();
+                cx.request_cursor(CursorIcon::Default);
+            } else {
+                self.refresh_last_hover_cursor(cx);
             }
-            _ if key.is_down && !key.is_repeat => {
-                let Some(SpatialIntent::KeyCommand(command)) = self
-                    .spatial_interaction_policy()
-                    .key_intent(spatial_key_code(key.key_code))
-                else {
-                    return false;
-                };
-
-                match command {
-                    KeyCode::Home | KeyCode::Character('f') => {
-                        self.fit_viewport_to_graph(self.last_layout_size);
-                        self.status = "Fit graph".to_string();
-                        cx.invalidate_layout();
-                        self.refresh_last_hover_cursor(cx);
-                        true
-                    }
-                    _ => false,
-                }
-            }
-            _ => false,
+            return true;
         }
+        if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
+            return false;
+        }
+        let Some(request) = self.view.action_request_for_key(key) else {
+            return false;
+        };
+        if request.id() == ActionId::NODE_FLOW_ZOOM_TO_FIT && key.is_repeat {
+            return true;
+        }
+        match self.evaluate_action(&request, None) {
+            ActionClaim::Present { subject, .. } => cx.request_local_action(request, subject),
+            ActionClaim::Rejected(_) => true,
+            ActionClaim::Absent => false,
+        }
+    }
+
+    fn publish_actions(&mut self, cx: &mut EventContext<'_>) {
+        if self.actions.publish(self.view.config(), &self.document, &self.session) {
+            cx.invalidate_actions();
+        }
+    }
+
+    fn cancel_owned_gesture(&mut self, cx: &mut EventContext<'_>) {
+        match std::mem::replace(&mut self.interaction, DemoInteraction::Idle) {
+            DemoInteraction::MovingSelection => {
+                self.apply_session_intent(SessionIntent::Selection(SelectionIntent::CancelMove));
+            }
+            DemoInteraction::RubberBand => self.session.cancel_rubber_band(),
+            DemoInteraction::Wiring => self.session.cancel_wire_drag(),
+            DemoInteraction::Idle | DemoInteraction::Panning { .. } => {}
+        }
+        self.space_down = false;
+        cx.release_pointer();
     }
 
     fn hit_port(
@@ -1454,13 +1488,15 @@ impl NodeGraphDemoWidget {
         }
     }
 
-    fn apply_intents(&mut self, intents: Vec<NodeEditorIntent>) {
+    fn apply_intents(&mut self, intents: Vec<NodeEditorIntent>) -> bool {
+        let mut applied = false;
         for intent in intents {
             match intent {
                 NodeEditorIntent::Graph(transaction) => {
                     let context = graph_context(&self.catalog, &self.registry);
                     match self.document.apply(transaction, context) {
                         Ok(commit) => {
+                            applied = true;
                             self.status = format!(
                                 "Applied graph transaction; revision {}",
                                 commit.revision.0
@@ -1471,9 +1507,13 @@ impl NodeGraphDemoWidget {
                         }
                     }
                 }
-                NodeEditorIntent::Session(intent) => self.apply_session_intent(intent),
+                NodeEditorIntent::Session(intent) => {
+                    self.apply_session_intent(intent);
+                    applied = true;
+                }
                 NodeEditorIntent::Undo => {
                     self.status = if self.document.undo() {
+                        applied = true;
                         format!("Undo -> revision {}", self.document.revision().0)
                     } else {
                         "Nothing to undo".to_string()
@@ -1481,6 +1521,7 @@ impl NodeGraphDemoWidget {
                 }
                 NodeEditorIntent::Redo => {
                     self.status = if self.document.redo() {
+                        applied = true;
                         format!("Redo -> revision {}", self.document.revision().0)
                     } else {
                         "Nothing to redo".to_string()
@@ -1488,9 +1529,11 @@ impl NodeGraphDemoWidget {
                 }
                 NodeEditorIntent::ContextMenu(_) => {
                     self.status = "Context menu intent emitted".to_string();
+                    applied = true;
                 }
             }
         }
+        applied
     }
 
     fn apply_session_intent(&mut self, intent: SessionIntent) {
@@ -1720,6 +1763,67 @@ impl WidgetDowncast for NodeGraphDemoWidget {
 }
 
 impl Widget for NodeGraphDemoWidget {
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        self.view.action_definitions()
+    }
+
+    fn action_revision(&self) -> u64 {
+        self.actions.revision()
+    }
+
+    fn action_binding(&self, action: ActionId) -> Option<Shortcut> {
+        self.view.action_shortcut(action)
+    }
+
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        self.actions.evaluate(request, subject)
+    }
+
+    fn execute_action(
+        &mut self,
+        cx: &mut EventContext<'_>,
+        request: &ActionRequest,
+        subject: &ActionSubject,
+    ) -> ActionOutcome {
+        if let Err(reason) = self.actions.authorize(request, subject) {
+            return ActionOutcome::Rejected(reason);
+        }
+        if request.id() == ActionId::NODE_FLOW_ZOOM_TO_FIT {
+            self.fit_viewport_to_graph(self.last_layout_size);
+            self.status = "Fit graph".to_string();
+            self.refresh_last_hover_cursor(cx);
+            cx.invalidate_layout();
+            return ActionOutcome::Handled;
+        }
+        let Some(projection) = self.current_projection() else {
+            return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
+        };
+        let intents = self.view.projected_action_intents(
+            request.id(), &self.document, &self.session, projection.canvas(),
+        );
+        let cancels_gesture = intents.iter().any(|intent| {
+            matches!(
+                (self.interaction, intent),
+                (DemoInteraction::MovingSelection,
+                 NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::CancelMove)))
+                | (DemoInteraction::RubberBand, NodeEditorIntent::Session(SessionIntent::CancelRubberBand))
+                | (DemoInteraction::Wiring, NodeEditorIntent::Session(SessionIntent::CancelWireDrag))
+            )
+        });
+        if !self.apply_intents(intents) {
+            return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
+        }
+        if cancels_gesture {
+            self.interaction = DemoInteraction::Idle;
+            self.space_down = false;
+            cx.release_pointer();
+        }
+        self.publish_actions(cx);
+        self.refresh_last_hover_cursor(cx);
+        cx.invalidate_layout();
+        ActionOutcome::Handled
+    }
+
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -1776,36 +1880,30 @@ impl Widget for NodeGraphDemoWidget {
             return false;
         }
 
-        if let Event::Pointer(pointer) = event {
-            if self.handle_pointer_event(cx, pointer) {
-                return true;
+        let handled = match event {
+            Event::Pointer(pointer) => {
+                let handled = self.handle_pointer_event(cx, pointer);
+                if matches!(pointer.kind, PointerEventKind::Down | PointerEventKind::Up) {
+                    self.publish_actions(cx);
+                }
+                handled
             }
-        }
-
-        if let Event::Key(key) = event {
-            if self.handle_key_event(cx, key) {
-                return true;
-            }
-        }
-
-        let inputs = NodeFlowInputs {
-            document: &self.document,
-            session: &self.session,
-            catalog: &self.catalog,
-            port_registry: &self.registry,
-            execution_overlay: Some(&self.overlay),
+            Event::Key(key) => self.handle_key_event(cx, key),
+            _ => false,
         };
-        self.view.handle_event(inputs, event);
-        let intents = self.view.take_intents();
-        if intents.is_empty() {
+        if !handled {
             self.request_stored_cursor(cx);
-            return false;
         }
+        handled
+    }
 
-        self.apply_intents(intents);
-        self.request_stored_cursor(cx);
-        cx.invalidate_layout();
-        true
+    fn on_capture_leave(&mut self, cx: &mut EventContext) {
+        let gesture_active = self.interaction != DemoInteraction::Idle;
+        self.cancel_owned_gesture(cx);
+        if gesture_active {
+            self.publish_actions(cx);
+            cx.invalidate_layout();
+        }
     }
 
     fn id(&self) -> WidgetInternalId {
@@ -1813,6 +1911,14 @@ impl Widget for NodeGraphDemoWidget {
     }
 
     fn wants_scroll(&self) -> bool {
+        true
+    }
+
+    fn focusable(&self) -> bool {
+        true
+    }
+
+    fn capture_eligible(&self) -> bool {
         true
     }
 
@@ -2098,13 +2204,6 @@ fn spatial_visual_policy(theme: &Theme) -> SpatialVisualPolicy {
 
 fn spatial_interaction_policy() -> SpatialInteractionPolicy {
     SpatialInteractionPolicy::default()
-}
-
-fn spatial_key_code(key_code: KeyCode) -> KeyCode {
-    match key_code {
-        KeyCode::Character(character) => KeyCode::Character(character.to_ascii_lowercase()),
-        _ => key_code,
-    }
 }
 
 fn cursor_icon_for_spatial_policy(cursor: SpatialCursorPolicy) -> CursorIcon {

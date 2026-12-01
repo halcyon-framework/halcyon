@@ -47,10 +47,10 @@ Bindings MAY originate from:
 * Pointer (button, click count)
 * Scroll (wheel, trackpad)
 * Gesture (high-level, already recognized)
-* Programmatic triggers (tests, automation)
+* Programmatic invocation uses the typed request route, not a synthetic input pattern.
 
 **INV-ACT-BIND-IN-1**
-All input sources MUST normalize into a common binding key format.
+Admitted binding sources normalize through the existing input owner. This does not require conversion of all primitive input into actions.
 
 ---
 
@@ -127,10 +127,7 @@ Bindings MUST NOT depend on widget type, focus, or overlays.
 
 Contextual behavior is handled **later** by SPEC-HAL-020B.
 
-Example:
-
-* `Escape → ActionId::escape` (always)
-* Whether Escape closes a dialog, clears selection, or does nothing is not decided here.
+The binding matcher receives an admitted table; it does not decide the meaning of Escape or other reserved input. See HAL-328/HAL-176 and the dated completion clauses.
 
 ---
 
@@ -194,7 +191,7 @@ Binding MUST NOT produce side effects.
 ## SECTION M — Error Handling
 
 **INV-ACT-BIND-ERR-1**
-Invalid bindings are ignored with diagnostics.
+Invalid binding mutations are rejected with diagnostics; checked configuration loads are atomic and leave the prior live table intact on failure.
 
 **INV-ACT-BIND-ERR-2**
 Conflicts MUST be detectable in tooling.
@@ -220,7 +217,7 @@ Bindings MUST NOT encode context.
 Bindings MUST NOT execute actions.
 
 **FORBID-ACT-BIND-SPECIAL**
-No hard-coded special keys (including ESC).
+No special-key semantics in the binding matcher. Preserve actual input-owner reservations.
 
 ---
 
@@ -231,7 +228,7 @@ SPEC-HAL-020C is satisfied when:
 * [ ] Input → ActionId mapping is deterministic
 * [ ] Rebinding works without widget changes
 * [ ] Conflicts are resolved before resolution
-* [ ] ESC is treated as a normal action
+* [ ] Existing reserved input and structural Escape semantics are preserved
 * [ ] Binding layer has zero knowledge of context
 
 ---
@@ -283,3 +280,79 @@ or change binding conflict resolution. Existing BindingRegistry action admission
 and the original shortcut execution owners remain in place. No Screen callback
 is invoked to predict consumption. Ordinary non-opted-in and logical delivery
 retain their existing KeyDown/Shortcut order. Focused implementation proof is retained; the candidate remains pending independent re-review.
+
+## Semantic completion: binding authority and exposure hints — 2026-12-01
+
+**Status: Adopted / Binding design; implementation open.**
+
+The existing BindingRegistry remains the one binding-resolution mechanism.
+Retain System/App/User/Runtime layers, Hard/Normal/Soft priority, later
+layer and stable last-entry tie-break, logical/physical BindingKey,
+Ctrl/Meta distinction, original nonrepeat physical observation and the
+2026-10-10 reservation corrections above. A physical and logical candidate
+for one event yield at most one ActionId under those rules. Do not add a
+toolbar/menu keymap, synthetic raw key event, independent platform
+accelerator dispatcher or new input device interpretation.
+
+The binding owner remains context-free within its explicitly selected
+table view. The existing keyboard authority selects admitted mode tables;
+local component defaults are explicit scoped inputs to that mechanism,
+not a new global set of conflicts. Retain the current context/mode
+restrictions and existing user-visible shortcuts of working consumers.
+Where a component already owns a local BindingRegistry, use the same
+binding implementation with its existing owner-qualified local table.
+Do not resolve local conflicts by globally stealing a text or navigation
+key. HAL-020B/HAL-328 govern eligible context, claim and refusal.
+Existing direct discrete component key handlers enrolled as managed
+actions translate to their existing semantic IDs at the lawful input
+boundary; their actual operation reducers remain the sole effect owners.
+Keep non-command key and continuous input on existing paths.
+
+For managed definitions, declare default bindings separately from
+semantic state. A legacy Action::shortcut remains a registration-time
+default with its existing compatibility precedence; it is not a second
+live shortcut authority. Binding lookup outputs identity and effective
+binding metadata, not operation availability or handler. A parameterized
+ID-only invocation uses only the explicitly admitted default request
+instance under HAL-020A; an unqualified default is a refusal.
+
+Rebinding or removal is a checked mutation of the actual binding owner.
+Provide explicit removal/override tombstones in the applicable layer;
+a tombstone participates in precedence and masks lower entries without
+mutating those entries. Hard reservations cannot be replaced or removed
+by non-Hard consumer entries. Serialize the non-Hard authored binding
+configuration, including logical/physical keys, modifiers, layer/priority
+and tombstones, through checked versioned data using existing serde.
+Do not serialize a resolved hash table, handler, widget or live scope
+token. Load/validate before publication; an invalid entry cannot partially
+replace the live resolved binding. Keep explicit diagnostics for conflicts
+and unsupported keys. Chords already expressible as a key/modifier
+pattern retain their behavior; the earlier optional sequence/gesture
+pattern families do not require new recognizers in this completion.
+
+Publish the effective binding revision and reverse display projection
+from the same resolved table. When a command has several effective
+bindings, present the first applicable binding in stable registration
+order within the highest effective priority/layer; expose all in an
+explicit binding query. Do not display shadowed, tombstoned, unsupported
+or context-inadmissible bindings as current shortcuts. A missing effective
+binding means no shortcut hint. Legacy find/try-execute-by-shortcut
+compatibility must use the authoritative resolved binding, not the
+deprecated mutable shortcut_map. Preserve the existing lookup and
+configuration capabilities. Native key equivalents are installed only
+when their effective binding has a faithful native representation and
+the host can preserve exactly-once and authority semantics. Otherwise
+keep the admitted ordinary input path without installing a conflicting
+native equivalent. Never replace a physical binding with a guessed
+logical character.
+
+Refresh only affected action presentation hints and native projection
+on binding/context changes. Native host activation returns through the
+HAL-333 drain; a consumed native key equivalent cannot also run through
+raw input. Binding changes alone do not execute actions. Resolve dirty
+tables only on actual mutation, maintain amortized constant lookup, and
+avoid allocation per settled ordinary key lookup. No query triggers a
+widget rebuild. Preserve the existing separate application shortcut and
+reserved-input contracts; a legacy non-action shortcut is not a second
+binding for an enrolled operation. Where a legacy shortcut is migrated
+to an action, retire its former duplicate registration.

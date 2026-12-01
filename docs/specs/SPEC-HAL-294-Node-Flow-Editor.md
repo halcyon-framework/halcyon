@@ -382,3 +382,29 @@ Catalog and registry updates happen by changing the external inputs supplied by 
 - Multi-graph tabs (application composes multiple editors)
 - Collaborative real-time editing (future)
 - Plugin system for custom interactions (future)
+
+## Semantic action integration — 2026-12-01
+
+**Status: Adopted / Binding, scoped HAL-020 integration.**
+Expose the implemented NodeFlow discrete command family through its
+actual concrete component provider and owner-published session/document
+facts. Preserve its established ActionIds and existing default
+bindings in section 7, with the current HAL-328 and spatial-input
+admission. The existing BindingRegistry mechanism resolves the admitted
+local table; no global competing text/navigation binding. The same
+NodeEditorIntent and graph/session transaction paths handle semantic
+commands, whether requested through a qualified exposure or existing
+key interaction. A NodeFlow widget owns neither the document nor its
+application-side transaction authority.
+
+Availability follows the existing read-only, session, selection,
+clipboard, undo/redo and graph-operation preconditions. For facts not
+held by the component, the lawful application owner supplies current
+immutable operation facts through the existing owner publication
+boundary. Do not create a second graph/session mirror or infer
+availability from geometry. Preserve selection, view commands, search,
+gesture cancellation, history and existing spatial interactions.
+Qualify two actual live component instances and their separate
+subjects, including refusal and retirement, through HAL-020B/D.
+No new node editing capability, global selection state or Draft tool
+adoption follows from this integration.

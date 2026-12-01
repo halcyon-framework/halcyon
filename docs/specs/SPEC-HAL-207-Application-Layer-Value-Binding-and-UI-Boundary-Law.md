@@ -554,3 +554,25 @@ The following bindings were previously unaddressed. They are now explicitly forb
 
 This is not optional.
 This is how Halcyon stays sane at scale.
+
+## Scoped semantic command exposure — 2026-12-01
+
+**Status: Adopted / Binding; implementation under HAL-020A/B/D.**
+
+An explicitly enrolled command presentation is not a primitive value
+binding. Its action request and target policy are declared outside the
+widget by the existing application/engine owner. The framework may
+retain immutable derived presentation values and an opaque local
+activation identity tied to the concrete mount, and consume the normal
+activation intent at the qualified action boundary. This does not grant
+the widget references to model values, providers, peers, domain state,
+or a new mutable binding authority. HAL-020A owns derived operation
+availability publication; HAL-020B/D own admission and execution.
+
+This narrow addition qualifies the literal prohibition on storing
+binding metadata in INV-207-D1 only for such an opaque command
+activation identity and derived presentation facts. The external
+enrollment owns the actual command relationship. INV-207-B1/B2, all
+FormBinder ownership and primitive value rules, current editor policy,
+cross-domain exclusions and lock/phase rules remain unchanged. No
+generalized enabled/value-binding graph is introduced by this clause.

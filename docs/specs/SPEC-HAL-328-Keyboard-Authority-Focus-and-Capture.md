@@ -1567,3 +1567,32 @@ Pointer activation of the enabled closed trigger requests the ordinary keyboard 
 The existing TriggerChrome caret MUST use the registered IconId::CHEVRON_DOWN at compact IconSize::S (12 logical px), current content color and explicit adornment Z; reserve the caret's region and clip the label to its remaining area. No U+25BE shaped glyph, font substitution or a new rendering primitive. Keep the shared helper visual-only. Its overlapping fill/border/content must have strict local order under PM-007. The existing visual helper remains an implementation, not adoption of the whole Draft HAL-225.
 
 Verify actual App/session intake: pointer-open → Escape closes only menu → next click opens other menu; keyboard Enter/Space opens, Up/Down and Enter/Space select exactly one enabled command, disabled items and Escape emit nothing, outside click closes without fallthrough, focus/capture/sidecars settle and no layout-only cosmetic workaround. Verify real light/dark native and Web caret pixels; existing DateTime/Choice, modal and residual ListView precedence preserved. This is the selected owner correction for the newly exposed existing DropdownMenu defects, not a generic menu-system rewrite.
+
+## Semantic Action System integration correction — 2026-12-01
+
+**Status: Adopted / Binding design; implementation open.**
+
+HAL-020A/B/C/D completion provides shared semantic admission and
+execution for actual discrete commands. It does not change this
+document's concrete keyboard authority semantics. The older prediction
+in section 2.3 and target/migration statements in section 18 that a
+generic scope stack removes mode gating, special modifier fallthrough
+or the existing engine executor are superseded. The current mode,
+interaction policy, physical reservations, domain/overlay and captured
+owner qualification remain the authority for admitting any input-derived
+action. In particular retain the adopted physical original-key
+reservation, owner-first modified-key route, plain-key/text rules,
+Navigation/Capture and PointerDriven behavior, structural Escape/Tab
+and later residual Escape clauses. Do not replace these with a generic
+Cancel action, broaden key delivery or replay a declined captured event.
+
+Engine IDs remain router-only. The ordinary current input owners decide
+whether an explicit app/component command reaches the action resolver.
+The resolver checks its actual provider and subject; the selected
+owner executes through its existing lawful route. A named command
+activation from a real Button, menu, palette or future Toolbar is not
+a synthesized key event and does not grant keyboard Capture, transfer
+focus, or bypass a modal. HAL-020B defines the narrow completed
+chooser-dismissal continuation, not permission to leak an action
+through a still-blocking overlay. Existing pointer/touch, editor
+transactions and availability cancellation remain unchanged.

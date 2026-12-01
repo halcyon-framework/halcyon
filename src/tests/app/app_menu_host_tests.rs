@@ -185,6 +185,8 @@
         // Activation arrives from the bar (test injector).
         r.mailbox.borrow_mut().push_activation_for_test(1);
         r.app_root.sync_menu_host(&mut r.tree);
+        assert!(!r.app_root.context.take_invalidate_requested(), "host transport cannot execute ahead of the ordered drain");
+        r.app_root.drain_action_activations(&mut r.tree, None);
 
         assert!(
             r.app_root.context.take_invalidate_requested(),

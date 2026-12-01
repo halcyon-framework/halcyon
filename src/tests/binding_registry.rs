@@ -427,7 +427,7 @@ fn test_remove_all_runtime() {
 
 #[test]
 fn test_no_binding_returns_none() {
-    let mut reg = BindingRegistry::new();
+    let reg = BindingRegistry::new();
     let pattern = InputPattern::key_only(KeyCode::Character('q'));
     assert_eq!(reg.lookup(&pattern), None);
 }
@@ -527,4 +527,227 @@ fn test_domain_state_default_mode() {
     use crate::core::event::{InteractionDomainState, KeyboardAuthorityMode};
     let state = InteractionDomainState::new();
     assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
+}
+
+#[test]
+fn configured_bindings_are_versioned_and_replace_atomically() {
+    let mut registry = BindingRegistry::new();
+    let action = ActionId(1000);
+    let unrelated = ActionId(1001);
+    let keys = ['a', 'b', 'c'].map(|key| InputPattern::key_only(KeyCode::Character(key)));
+    let [default, hard, alternative] = keys;
+    for (pattern, priority) in [
+        (default, BindingPriority::Normal),
+        (hard, BindingPriority::Hard),
+    ] {
+        registry.add(Binding {
+            pattern,
+            action_id: action,
+            layer: BindingLayer::System,
+            priority,
+            tag: None,
+        });
+    }
+
+    let remove = ConfiguredBinding {
+        pattern: default,
+        target: BindingTarget::Remove,
+        layer: BindingLayer::User,
+        priority: BindingPriority::Normal,
+    };
+    let install = ConfiguredBinding {
+        pattern: alternative,
+        target: BindingTarget::Action(unrelated),
+        ..remove
+    };
+    let declared = |id| id == action || id == unrelated;
+    let before = registry.effective_revision();
+    registry
+        .replace_configuration(BindingConfiguration::new(vec![remove, install]), declared)
+        .unwrap();
+    let revision = registry.effective_revision();
+    assert_ne!(before, revision);
+    assert_eq!(registry.lookup(&default), None);
+    assert_eq!(registry.lookup(&hard), Some(action));
+    assert_eq!(registry.lookup(&alternative), Some(unrelated));
+    assert_eq!(
+        registry.conflicts().collect::<Vec<_>>(),
+        vec![BindingConflict {
+            winner: remove,
+            shadowed: ConfiguredBinding {
+                pattern: default,
+                target: BindingTarget::Action(action),
+                layer: BindingLayer::System,
+                priority: BindingPriority::Normal,
+            },
+        }]
+    );
+
+    let data = registry.configuration_json().unwrap();
+    assert_eq!(
+        serde_json::from_str::<BindingConfiguration>(&data).unwrap(),
+        registry.configuration()
+    );
+    registry.load_configuration_json(&data, declared).unwrap();
+    assert_eq!(registry.effective_revision(), revision);
+    assert!(matches!(
+        registry.replace_configuration(
+            BindingConfiguration {
+                version: 2,
+                entries: vec![remove]
+            },
+            declared,
+        ),
+        Err(BindingConfigurationError::UnsupportedVersion(2)),
+    ));
+    assert!(matches!(
+        registry.replace_configuration(
+            BindingConfiguration::new(vec![install, ConfiguredBinding { pattern: hard, ..remove }]),
+            declared,
+        ),
+        Err(BindingConfigurationError::ProtectedPattern { index: 1, pattern }) if pattern == hard,
+    ));
+    assert!(matches!(
+        registry.set_override(
+            ConfiguredBinding {
+                priority: BindingPriority::Hard,
+                ..install
+            },
+            declared
+        ),
+        Err(BindingConfigurationError::HardPriority { index: 0 }),
+    ));
+    assert!(matches!(
+        registry.set_override(
+            ConfiguredBinding {
+                target: BindingTarget::Action(ActionId(999)),
+                ..install
+            },
+            declared
+        ),
+        Err(BindingConfigurationError::UnknownAction {
+            index: 0,
+            action: ActionId(999)
+        }),
+    ));
+    assert!(matches!(
+        registry.load_configuration_json("{}", declared),
+        Err(BindingConfigurationError::InvalidJson(_)),
+    ));
+    assert_eq!(registry.configuration_json().unwrap(), data);
+    assert_eq!(registry.effective_revision(), revision);
+
+    assert!(registry.clear_override(BindingLayer::User, &default));
+    assert_eq!(registry.lookup(&default), Some(action));
+    assert!(!registry.clear_override(BindingLayer::User, &default));
+}
+
+#[test]
+fn effective_binding_hints_preserve_order_and_distinguish_physical_keys() {
+    use crate::core::event::{BindingKey, Modifiers, PhysicalKeyCode};
+
+    let action = ActionId(1000);
+    let mut registry = BindingRegistry::new();
+    let modifiers = Modifiers {
+        ctrl: true,
+        alt: false,
+        shift: true,
+        meta: false,
+    };
+    let physical =
+        InputPattern::from_physical_key_modifiers(PhysicalKeyCode::KeyQ, modifiers).unwrap();
+    let logical = InputPattern::from_key_modifiers(KeyCode::Character('й'), modifiers);
+    let earlier = InputPattern::key_only(KeyCode::F3);
+    let later = InputPattern::key_only(KeyCode::F4);
+    for (pattern, layer, priority) in [
+        (logical, BindingLayer::App, BindingPriority::Normal),
+        (earlier, BindingLayer::User, BindingPriority::Normal),
+        (later, BindingLayer::User, BindingPriority::Normal),
+        (
+            InputPattern::key_only(KeyCode::Unknown),
+            BindingLayer::Runtime,
+            BindingPriority::Normal,
+        ),
+    ] {
+        registry.add(Binding {
+            pattern,
+            action_id: action,
+            layer,
+            priority,
+            tag: None,
+        });
+    }
+
+    let assignment = ConfiguredBinding {
+        pattern: physical,
+        target: BindingTarget::Action(action),
+        layer: BindingLayer::User,
+        priority: BindingPriority::Normal,
+    };
+    let mask = ConfiguredBinding {
+        pattern: logical,
+        target: BindingTarget::Remove,
+        ..assignment
+    };
+    registry
+        .replace_configuration(BindingConfiguration::new(vec![assignment, mask]), |id| {
+            id == action
+        })
+        .unwrap();
+    let effective = registry.effective_bindings(action);
+    assert_eq!(
+        effective
+            .iter()
+            .map(|binding| binding.pattern)
+            .collect::<Vec<_>>(),
+        [earlier, later, physical]
+    );
+    assert_eq!(registry.preferred_binding(action).unwrap().pattern, earlier);
+    let physical_hint = registry
+        .preferred_binding_where(action, |hint| {
+            matches!(hint.pattern.key, BindingKey::Physical(_))
+        })
+        .unwrap();
+    assert_eq!(
+        physical_hint.shortcut(),
+        Shortcut::from_physical_key_and_modifiers(PhysicalKeyCode::KeyQ, modifiers).unwrap()
+    );
+    assert!(registry.has_effective_physical_binding(modifiers));
+    assert!(!registry.has_effective_physical_binding(Modifiers {
+        ctrl: false,
+        meta: true,
+        ..modifiers
+    }));
+    assert_eq!(registry.lookup(&logical), None);
+    assert_eq!(
+        registry.lookup_key_binding(KeyCode::Character('й'), PhysicalKeyCode::KeyQ, modifiers),
+        Some(physical_hint)
+    );
+    assert_eq!(
+        registry.lookup_key(KeyCode::Character('й'), PhysicalKeyCode::KeyW, modifiers),
+        None
+    );
+
+    let serialized = registry.configuration_json().unwrap();
+    let mut restored = BindingRegistry::new();
+    restored
+        .load_configuration_json(&serialized, |id| id == action)
+        .unwrap();
+    assert_eq!(restored.configuration(), registry.configuration());
+    assert_eq!(
+        restored.preferred_binding(action).unwrap().pattern,
+        physical
+    );
+
+    let unsupported = ConfiguredBinding {
+        pattern: InputPattern {
+            key: BindingKey::Physical(PhysicalKeyCode::Unknown),
+            ..physical
+        },
+        ..assignment
+    };
+    assert!(matches!(
+        restored.set_override(unsupported, |id| id == action),
+        Err(BindingConfigurationError::UnsupportedKey { index: 0, .. }),
+    ));
 }

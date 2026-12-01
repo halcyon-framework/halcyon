@@ -340,3 +340,30 @@ reported WASM Sort refusal through the real current capture, projection
 and overlay route and correct the evidenced owner-local defect; do not
 replace the input route or infer a platform-specific failure from the
 report alone.
+
+## Managed action mark and visibility projection — 2026-12-01
+
+**Status: Adopted / Binding, scoped HAL-020 integration.**
+The existing MenuSurface consumes the immutable effective projection
+of an enrolled action under HAL-020A. Keep MenuItem's authored structure
+and public variants unchanged; use derived presentation facts keyed by
+the actual admitted row/session. No new mutable MenuItem state authority.
+
+For each level containing a checkable managed action, reserve one
+leading mark slot of the existing icon extent plus six logical pixels.
+On paints CHECK, Mixed paints MINUS, Off leaves it empty. None leaves
+the reserved slot empty. When no authored icons are present, this slot
+uses the existing leading icon column; when authored icons are present,
+the independent mark slot precedes that column. The same allocation
+participates in existing measurement, geometry and clipping. Preserve
+the icon, shortcut and disclosure semantics of ordinary unbound rows.
+The mark is not a selection cursor, hit target or toggle owner.
+Disabled uses its existing muted foreground for the truthful mark.
+
+Hidden managed rows are absent from the effective projection, not
+removed from authored identity. Use existing menu geometry and session
+settlement when projection changes, retiring affected armed identities.
+Do not retarget a cached row to another item after filtering. Preserve
+cascading levels, actual dismissal/selection result and the current
+owner-qualified continuation under HAL-020B. No new MenuItem variant,
+selection policy or parallel popup path.

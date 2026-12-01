@@ -9,6 +9,9 @@ use crate::runtime::binding_registry::{
 };
 use std::collections::HashMap;
 
+mod semantic;
+pub use semantic::*;
+
 // ============================================================================
 // ActionId
 // ============================================================================
@@ -17,7 +20,8 @@ use std::collections::HashMap;
 ///
 /// This is a simple u64 wrapper used as a stable reference to registered actions.
 /// Actions are identified by this ID throughout the action system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct ActionId(pub u64);
 
 /// SPEC-HAL-176: Well-known engine action IDs.
@@ -364,31 +368,33 @@ pub struct Action {
 // ActionRegistry
 // ============================================================================
 
-/// Central registry for all actions.
-///
-/// Stage 1: Just storage. No lookup logic beyond basic insertion.
-/// - `actions`: Maps ActionId to Action definition
-/// - `shortcut_map`: Maps Shortcut to ActionId for quick shortcut resolution
-///
-/// Stage 4: Added metadata index for querying and search.
-/// - `list`: Stable, ordered list of all ActionIds (registration order)
+struct RegisteredAction {
+    definition: ActionDefinition,
+    legacy: Option<Action>,
+    app: Option<std::sync::Arc<dyn AppOperation>>,
+}
+
+/// Canonical definition index and owner of the application's binding tables.
 pub struct ActionRegistry {
-    pub actions: HashMap<ActionId, Action>,
-    // Deprecated: use binding_registry for shortcut lookup. Retained for existing callers.
-    pub shortcut_map: HashMap<Shortcut, ActionId>,
-    /// Stage 4: Ordered list of action IDs for stable iteration and search.
-    pub list: Vec<ActionId>,
-    /// SPEC-HAL-020C: Layered binding tables with conflict resolution.
+    actions: HashMap<ActionId, RegisteredAction>,
+    order: Vec<ActionId>,
+    app_order: Vec<ActionId>,
+    revision: usize,
     pub binding_registry: BindingRegistry,
 }
 
 impl ActionRegistry {
+    pub(crate) fn definition_revision(&self) -> usize {
+        self.revision
+    }
+
     /// Create a new empty registry.
     pub fn new() -> Self {
         Self {
             actions: HashMap::new(),
-            shortcut_map: HashMap::new(),
-            list: Vec::new(),
+            order: Vec::new(),
+            app_order: Vec::new(),
+            revision: 0,
             binding_registry: BindingRegistry::new(),
         }
     }
@@ -398,13 +404,35 @@ impl ActionRegistry {
     /// If the action has a shortcut, also registers the shortcut mapping.
     /// Stage 4: Also adds to the ordered list for stable iteration.
     pub fn add(&mut self, action: Action) {
+        let _ = self.try_add(action);
+    }
+
+    pub fn try_add(&mut self, action: Action) -> Result<(), ActionRefusal> {
+        if action.id.is_engine_action() {
+            return Err(ActionRefusal::InvalidRequest);
+        }
+        self.add_legacy(action)
+    }
+
+    pub(super) fn add_engine_metadata(&mut self, action: Action) {
+        debug_assert!(action.id.is_engine_action());
+        let _ = self.add_legacy(action);
+    }
+
+    fn add_legacy(&mut self, action: Action) -> Result<(), ActionRefusal> {
         let id = action.id;
+        if let Some(previous) = self.actions.get(&id) {
+            return match &previous.legacy {
+                Some(legacy) if legacy.name == action.name
+                    && legacy.description == action.description
+                    && legacy.category == action.category && legacy.shortcut == action.shortcut
+                    && legacy.scope == action.scope && std::ptr::fn_addr_eq(legacy.handler, action.handler)
+                    => Ok(()),
+                _ => Err(ActionRefusal::InvalidRequest),
+            };
+        }
 
-        // If action has a shortcut, register the mapping
         if let Some(shortcut) = action.shortcut {
-            self.shortcut_map.insert(shortcut, id);
-
-            // SPEC-HAL-020C: Also register in binding_registry as System/Normal
             self.binding_registry.add(Binding {
                 pattern: InputPattern::from(&shortcut),
                 action_id: id,
@@ -414,19 +442,94 @@ impl ActionRegistry {
             });
         }
 
-        // Insert the action
-        self.actions.insert(id, action);
+        let definition = ActionKey::unit(id).definition(action.name, action.name, action.description, action.category);
+        if action.scope == ActionScope::Global && !id.is_engine_action() {
+            self.app_order.push(id);
+        }
+        self.actions.insert(id, RegisteredAction { definition, legacy: Some(action), app: None });
+        self.order.push(id);
+        self.revision += 1;
+        Ok(())
+    }
 
-        // Stage 4: Add to ordered list
-        self.list.push(id);
+    pub fn register(&mut self, definition: ActionDefinition) -> Result<(), ActionRefusal> {
+        let id = definition.id;
+        if id.is_engine_action() || !definition.valid() {
+            return Err(ActionRefusal::InvalidRequest);
+        }
+        if let Some(previous) = self.actions.get(&id) {
+            return if previous.legacy.is_none() && previous.definition == definition {
+                Ok(())
+            } else {
+                Err(ActionRefusal::InvalidRequest)
+            };
+        }
+        self.actions.insert(id, RegisteredAction { definition, legacy: None, app: None });
+        self.order.push(id);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Install a typed operation in the canonical application definition index.
+    pub fn register_app_action<P>(&mut self, operation: AppAction<P>) -> Result<(), ActionRefusal>
+    where P: Eq + serde::Serialize + serde::de::DeserializeOwned + Send + Sync + 'static {
+        let definition = operation.definition;
+        if let Some(previous) = self.actions.get(&definition.id).and_then(|entry| entry.app.as_ref()) {
+            return if previous.equivalent(&operation) { Ok(()) } else { Err(ActionRefusal::InvalidRequest) };
+        }
+        if definition.id != operation.key.id()
+            || definition.signature_differs(operation.key)
+            || self.actions.get(&definition.id).is_some_and(|entry| entry.legacy.is_some() || entry.app.is_some())
+        {
+            return Err(ActionRefusal::InvalidRequest);
+        }
+        self.register(definition)?;
+        self.actions.get_mut(&definition.id).unwrap().app = Some(std::sync::Arc::new(operation));
+        self.app_order.push(definition.id);
+        self.revision += 1;
+        Ok(())
+    }
+
+    pub(crate) fn app_operation(&self, id: ActionId) -> Option<std::sync::Arc<dyn AppOperation>> {
+        self.actions.get(&id)?.app.clone()
+    }
+
+    pub fn definition(&self, id: ActionId) -> Option<&ActionDefinition> {
+        self.actions.get(&id).map(|registered| &registered.definition)
+    }
+
+    pub fn definitions(&self) -> impl Iterator<Item = &ActionDefinition> {
+        self.order.iter().filter_map(|&id| self.definition(id))
+    }
+
+    pub(crate) fn app_action_ids(&self) -> impl Iterator<Item = ActionId> + '_ {
+        self.app_order.iter().copied()
+    }
+
+    pub fn legacy_action(&self, id: ActionId) -> Option<&Action> {
+        self.actions.get(&id)?.legacy.as_ref()
+    }
+
+    pub(crate) fn app_handler(&self, id: ActionId) -> Option<ActionHandler> {
+        let action = self.legacy_action(id)?;
+        (!id.is_engine_action() && action.scope == ActionScope::Global).then_some(action.handler)
+    }
+
+    pub fn load_binding_configuration(
+        &mut self, json: &str,
+    ) -> Result<(), crate::runtime::binding_registry::BindingConfigurationError> {
+        let actions = &self.actions;
+        self.binding_registry.load_configuration_json(json, |id| {
+            !id.is_engine_action() && actions.contains_key(&id)
+        })
     }
 
     /// Stage 2: Find an action ID by its keyboard shortcut.
     ///
     /// Returns Some(ActionId) if a shortcut is bound, None otherwise.
-    /// This is an O(1) lookup using the shortcut_map.
+    /// Reads the effective layered binding table.
     pub fn find_action_by_shortcut(&self, shortcut: &Shortcut) -> Option<ActionId> {
-        self.shortcut_map.get(shortcut).copied()
+        self.binding_registry.lookup(&InputPattern::from(shortcut))
     }
 
     /// Stage 2: Execute an action by its ID.
@@ -434,8 +537,8 @@ impl ActionRegistry {
     /// Looks up the action in the registry and calls its handler with the given context.
     /// If the action is not found, this is a silent no-op.
     pub fn execute(&self, id: ActionId, cx: &mut crate::core::app::AppContext) {
-        if let Some(action) = self.actions.get(&id) {
-            (action.handler)(cx);
+        if let Some(handler) = self.app_handler(id) {
+            handler(cx);
         }
     }
 
@@ -450,8 +553,8 @@ impl ActionRegistry {
         shortcut: &Shortcut,
         cx: &mut crate::core::app::AppContext,
     ) -> bool {
-        if let Some(id) = self.find_action_by_shortcut(shortcut) {
-            self.execute(id, cx);
+        if let Some(handler) = self.find_action_by_shortcut(shortcut).and_then(|id| self.app_handler(id)) {
+            handler(cx);
             true
         } else {
             false
@@ -463,7 +566,7 @@ impl ActionRegistry {
     /// This iterator respects the order in which actions were added via `add()`.
     /// No allocations are performed; the iterator filters over the action list.
     pub fn all(&self) -> impl Iterator<Item = &Action> {
-        self.list.iter().filter_map(|id| self.actions.get(id))
+        self.order.iter().filter_map(|&id| self.legacy_action(id))
     }
 
     /// Stage 4: Return actions filtered by scope.
@@ -471,10 +574,7 @@ impl ActionRegistry {
     /// Returns an iterator over actions matching the given scope (Global, Screen, or Widget).
     /// Actions are returned in registration order.
     pub fn by_scope(&self, scope: ActionScope) -> impl Iterator<Item = &Action> {
-        self.list
-            .iter()
-            .filter_map(|id| self.actions.get(id))
-            .filter(move |a| a.scope == scope)
+        self.all().filter(move |a| a.scope == scope)
     }
 
     /// Stage 4: Case-insensitive prefix/substring search on name and description.
@@ -497,22 +597,13 @@ impl ActionRegistry {
 
         if query.is_empty() {
             // Empty query: return all actions
-            for id in &self.list {
-                if let Some(a) = self.actions.get(id) {
-                    out.push(a);
-                }
-            }
+            out.extend(self.all());
             return;
         }
 
         let q = query.to_lowercase();
 
-        for id in &self.list {
-            let a = match self.actions.get(id) {
-                Some(a) => a,
-                None => continue,
-            };
-
+        for a in self.all() {
             let name = a.name.to_lowercase();
             let desc = a.description.to_lowercase();
 
@@ -533,7 +624,7 @@ impl ActionRegistry {
     ///   - Breaks if gap > 6 characters
     ///
     /// All matching is case-insensitive.
-    fn fuzzy_score(query: &str, text: &str) -> i32 {
+    pub(crate) fn fuzzy_score(query: &str, text: &str) -> i32 {
         if query.is_empty() {
             return 1;
         }
@@ -609,21 +700,12 @@ impl ActionRegistry {
 
         if query.is_empty() {
             // Empty query: return all actions with score=1
-            for id in &self.list {
-                if let Some(a) = self.actions.get(id) {
-                    out.push((a, 1));
-                }
-            }
+            out.extend(self.all().map(|action| (action, 1)));
             return;
         }
 
         // Score each action
-        for id in &self.list {
-            let a = match self.actions.get(id) {
-                Some(a) => a,
-                None => continue,
-            };
-
+        for a in self.all() {
             let name_score = Self::fuzzy_score(query, a.name);
             let desc_score = Self::fuzzy_score(query, a.description);
             let total_score = (name_score * 2) + desc_score;
@@ -661,5 +743,48 @@ impl ActionRegistry {
 impl Default for ActionRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_action_definitions_validate_typed_requests_and_registration() {
+        const SCHEMA: ActionSchema = ActionSchema { name: "test.flag", version: 1 };
+        const KEY: ActionKey<bool> = ActionKey::parameterized(ActionId(8100), SCHEMA);
+        const DEFINITION: ActionDefinition = KEY.definition("test.flag", "Flag", "Set flag", "Test");
+        let mut registry = ActionRegistry::new();
+        registry.register(DEFINITION).unwrap();
+        registry.register(DEFINITION).unwrap();
+        assert_eq!(registry.definitions().count(), 1);
+        let wrong = ActionKey::unit(KEY.id()).definition("test.flag", "Flag", "Set flag", "Test");
+        assert_eq!(registry.register(wrong), Err(ActionRefusal::InvalidRequest));
+        let reserved = ActionKey::unit(ActionId::ACTIVATE).definition("test.reserved", "Reserved", "", "Test");
+        assert_eq!(registry.register(reserved), Err(ActionRefusal::InvalidRequest));
+        let definition = registry.definition(KEY.id()).unwrap();
+        assert!(definition.unit_request().is_none());
+        let request = KEY.request(false);
+        assert_eq!(KEY.arguments(&request), Some(&false));
+        assert_eq!(definition.decode_request(Some(SCHEMA), &request.encode_arguments().unwrap()).unwrap(), request);
+        assert_eq!(definition.decode_request(Some(SCHEMA), "123"), Err(ActionRefusal::InvalidRequest));
+        assert_eq!(definition.decode_request(Some(ActionSchema { version: 2, ..SCHEMA }), "false"), Err(ActionRefusal::InvalidRequest));
+        assert!(!definition.accepts(&ActionKey::unit(KEY.id()).request(())));
+        assert!(registry.app_handler(KEY.id()).is_none());
+
+        fn handle(_: &mut crate::core::app::AppContext) {}
+        let legacy = || Action {
+            id: ActionId(8101), name: "Legacy", description: "", category: "Test",
+            shortcut: Some(Shortcut::ctrl_shift(KeyCode::Character('a'))),
+            scope: ActionScope::Global, handler: handle,
+        };
+        registry.try_add(legacy()).unwrap();
+        registry.try_add(legacy()).unwrap();
+        assert_eq!(registry.all().count(), 1);
+        let shortcut = legacy().shortcut.unwrap();
+        assert_eq!(registry.find_action_by_shortcut(&shortcut), Some(legacy().id));
+        assert!(registry.app_handler(legacy().id).is_some());
+        assert_eq!(registry.definitions().count(), 2);
     }
 }

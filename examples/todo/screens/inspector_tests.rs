@@ -262,6 +262,30 @@ struct ObservedTodo {
 }
 
 impl Screen for ObservedTodo {
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        self.todo.action_definitions()
+    }
+
+    fn default_action_request(&self, id: ActionId) -> Option<ActionRequest> {
+        self.todo.default_action_request(id)
+    }
+
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        self.todo.evaluate_action(request, subject)
+    }
+
+    fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
+        self.todo.execute_action(cx, request, subject)
+    }
+
+    fn complete_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
+        self.todo.complete_action(cx, request, subject)
+    }
+
+    fn evaluate_action_confirmation(&self, request: &ActionRequest, subject: &ActionSubject) -> ActionClaim {
+        self.todo.evaluate_action_confirmation(request, subject)
+    }
+
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         self.todo.build(cx)
     }
@@ -684,9 +708,12 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         form.draft.title == SECOND
     });
     let second_form = second.form.as_ref().unwrap();
+    click(center(second_form.name));
+    text(" cancel draft");
     click(center(second_form.completed));
     let temporarily_checked = wait_form("new completion draft", &|form| {
         form.draft.completed && !form.committed.completed && form.action_hits
+            && form.draft.title.contains("cancel draft")
     })
     .form
     .unwrap();

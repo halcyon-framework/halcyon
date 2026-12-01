@@ -3,12 +3,16 @@
 // ============================================================================
 
 use crate::core::event::{Event, EventPhase};
+use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
-use crate::runtime::actions::{Action, ActionId, ActionRegistry};
+use crate::runtime::actions::{
+    Action, ActionActivationToken, ActionAvailability, ActionId, ActionMark, ActionProjection,
+    ActionRegistry,
+};
 use crate::utils::id::WidgetInternalId;
 
 /// Action palette widget for searching and selecting actions.
@@ -25,6 +29,10 @@ pub struct ActionPalette {
     result_names: Vec<String>,
     /// Action IDs corresponding to results (Stage 7)
     result_ids: Vec<ActionId>,
+    projections: Vec<ActionProjection>,
+    result_projections: Vec<usize>,
+    visible_rows: usize,
+    results_offset: f32,
     /// Selected result index (for keyboard navigation)
     selected: usize,
     /// Dirty flag: true if search needs to run
@@ -40,6 +48,10 @@ impl ActionPalette {
             cursor: 0,
             result_names: Vec::new(),
             result_ids: Vec::new(),
+            projections: Vec::new(),
+            result_projections: Vec::new(),
+            visible_rows: 0,
+            results_offset: 0.0,
             selected: 0,
             needs_search: true,
         }
@@ -61,9 +73,10 @@ impl ActionPalette {
         // Store action names and IDs
         self.result_names.clear();
         self.result_ids.clear();
+        self.result_projections.clear();
         for action in buf {
-            let display = if let Some(shortcut) = action.shortcut {
-                format!("{} ({:?})", action.name, shortcut.key)
+            let display = if let Some(binding) = registry.binding_registry.preferred_binding(action.id) {
+                format!("{} ({})", action.name, binding.shortcut().to_display_string())
             } else {
                 action.name.to_string()
             };
@@ -81,6 +94,64 @@ impl ActionPalette {
         self.needs_search = false;
     }
 
+    pub(crate) fn set_action_projections(&mut self, projections: &[ActionProjection]) -> bool {
+        if self.projections == projections {
+            return false;
+        }
+        let selected = self.selected_projection().map(|p| p.activation);
+        self.projections.clear();
+        self.projections.extend_from_slice(projections);
+        self.needs_search = true;
+        self.search_projections();
+        if let Some(token) = selected {
+            self.selected = self.result_projections.iter().position(|&i| {
+                self.projections[i].activation == token
+            }).unwrap_or(usize::MAX);
+        }
+        true
+    }
+
+    pub(crate) fn search_projections(&mut self) {
+        if !self.needs_search { return; }
+        self.result_projections.clear();
+        self.result_ids.clear();
+        self.result_names.clear();
+        let mut matches = self.projections.iter().enumerate().filter_map(|(index, action)| {
+            if action.facts.availability == ActionAvailability::Hidden {
+                return None;
+            }
+            let score = if self.query.chars().count() < 2 {
+                let query = self.query.to_lowercase();
+                if action.label.to_lowercase().contains(&query)
+                    || action.description.to_lowercase().contains(&query)
+                { 1 } else { 0 }
+            } else {
+                2 * ActionRegistry::fuzzy_score(&self.query, &action.label)
+                    + ActionRegistry::fuzzy_score(&self.query, &action.description)
+            };
+            (score > 0).then_some((index, score))
+        }).collect::<Vec<_>>();
+        matches.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
+        for (index, _) in matches.into_iter().take(20) {
+            let action = &self.projections[index];
+            self.result_projections.push(index);
+            self.result_ids.push(action.action);
+            self.result_names.push(action.label.clone());
+        }
+        self.selected = self.selected.min(self.result_names.len().saturating_sub(1));
+        self.needs_search = false;
+    }
+
+    fn selected_projection(&self) -> Option<&ActionProjection> {
+        self.result_projections.get(self.selected).map(|&i| &self.projections[i])
+    }
+
+    pub(crate) fn selected_row(&self) -> Option<(usize, ActionActivationToken, bool)> {
+        let projection = self.selected_projection()?;
+        Some((self.selected, projection.activation,
+            projection.facts.availability == ActionAvailability::Enabled))
+    }
+
     /// Set the search query and mark for re-search.
     pub fn set_query(&mut self, s: String) {
         self.cursor = s.len();
@@ -91,14 +162,14 @@ impl ActionPalette {
     /// Handle text input character.
     pub fn on_text_input(&mut self, ch: char) {
         self.query.insert(self.cursor, ch);
-        self.cursor += 1;
+        self.cursor += ch.len_utf8();
         self.needs_search = true;
     }
 
     /// Handle backspace key (delete character before cursor).
     pub fn on_backspace(&mut self) {
         if self.cursor > 0 {
-            self.cursor -= 1;
+            self.on_move_left();
             self.query.remove(self.cursor);
             self.needs_search = true;
         }
@@ -115,27 +186,33 @@ impl ActionPalette {
     /// Move cursor left.
     pub fn on_move_left(&mut self) {
         if self.cursor > 0 {
-            self.cursor -= 1;
+            self.cursor = self.query[..self.cursor].char_indices().next_back()
+                .expect("nonempty query prefix").0;
         }
     }
 
     /// Move cursor right.
     pub fn on_move_right(&mut self) {
         if self.cursor < self.query.len() {
-            self.cursor += 1;
+            self.cursor += self.query[self.cursor..].chars().next()
+                .expect("nonempty query suffix").len_utf8();
         }
     }
 
     /// Move selection up (previous result).
     pub fn on_move_up(&mut self) {
-        if self.selected > 0 {
+        if self.selected == usize::MAX {
+            self.selected = self.result_names.len().saturating_sub(1);
+        } else if self.selected > 0 {
             self.selected -= 1;
         }
     }
 
     /// Move selection down (next result).
     pub fn on_move_down(&mut self) {
-        if self.selected + 1 < self.result_names.len() {
+        if self.selected == usize::MAX {
+            self.selected = 0;
+        } else if self.selected + 1 < self.result_names.len() {
             self.selected += 1;
         }
     }
@@ -161,6 +238,12 @@ impl ActionPalette {
         }
     }
 
+    fn first_visible_result(&self) -> usize {
+        self.selected.min(self.result_names.len().saturating_sub(1))
+            .saturating_sub(self.visible_rows.saturating_sub(1))
+            .min(self.result_names.len().saturating_sub(self.visible_rows))
+    }
+
     /// Stage 8: Hit-test a point to determine which result row was clicked.
     ///
     /// Returns the row index if the point is inside a result row.
@@ -171,12 +254,8 @@ impl ActionPalette {
     /// Theme access unavailable in this method (no context). If layout changes,
     /// update both paint() and hit_row() together.
     pub fn hit_row(&self, point: crate::core::math::Point, palette_rect: RectF) -> Option<usize> {
-        // Input area: padding_l (10px) + input_height (30px) + padding_l (10px) = 50px
-        // UNMAPPED: No theme access - must match paint() values manually
-        let input_height = 50.0;
-        let results_y = palette_rect.y + input_height;
+        let results_y = palette_rect.y + self.results_offset;
         let row_height = 30.0; // UNMAPPED: component-specific
-        let max_visible = 20;
 
         // Check if point is within palette bounds
         if !palette_rect.contains(point) {
@@ -190,10 +269,11 @@ impl ActionPalette {
 
         // Calculate which row was clicked
         let relative_y = point.y - results_y;
-        let row_idx = (relative_y / row_height) as usize;
+        let row = (relative_y / row_height) as usize;
+        let row_idx = self.first_visible_result() + row;
 
         // Return row index if it's valid and within visible results
-        if row_idx < self.result_names.len().min(max_visible) {
+        if row < self.visible_rows && row_idx < self.result_names.len() {
             Some(row_idx)
         } else {
             None
@@ -231,6 +311,9 @@ impl Widget for ActionPalette {
             .palette
             .height
             .clamp(constraints.min_height, constraints.max_height);
+        self.results_offset = cx.theme.padding.l * 2.0 + 30.0;
+        self.visible_rows = (((height - self.results_offset).max(0.0) + 2.0) / 30.0)
+            .floor() as usize;
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(Size::new(width, height))
     }
@@ -279,10 +362,16 @@ impl Widget for ActionPalette {
         let results_y = input_rect.y + input_rect.height + padding_l;
         // UNMAPPED: row_height = 30.0 is component-specific (needs SPEC-HAL-094 spec)
         let row_height = 30.0;
-        let max_visible = 20; // Show first 20 results max
+        let has_mark = self.result_projections.iter().any(|&i| {
+            self.projections[i].facts.mark != ActionMark::None
+        });
+        let has_icon = self.result_projections.iter().any(|&i| self.projections[i].icon.is_some());
+        let first = self.first_visible_result();
 
-        for (idx, result_name) in self.result_names.iter().take(max_visible).enumerate() {
-            let row_y = results_y + (idx as f32 * row_height);
+        for (row, (idx, result_name)) in self.result_names.iter().enumerate().skip(first)
+            .take(self.visible_rows).enumerate()
+        {
+            let row_y = results_y + (row as f32 * row_height);
             let row_rect = RectF::new(
                 rect.x + padding_l,
                 row_y,
@@ -296,16 +385,45 @@ impl Widget for ActionPalette {
                     .push_rect(row_rect, cx.theme.colors.surfaces.level2, 2, None);
             }
 
-            // Result text (action name + shortcut if present)
+            let projection = self.result_projections.get(idx).map(|&i| &self.projections[i]);
+            let row_color = if projection.is_some_and(|p| p.facts.availability != ActionAvailability::Enabled) {
+                cx.theme.colors.typography.muted
+            } else { text_color };
+            let mark = match projection.map(|p| p.facts.mark) {
+                Some(ActionMark::On) => Some(IconId::CHECK),
+                Some(ActionMark::Mixed) => Some(IconId::MINUS),
+                _ => None,
+            };
+            let mut x = row_rect.x + padding_m;
+            for (slot, icon) in [(has_mark, mark), (has_icon, projection.and_then(|p| p.icon))] {
+                if slot {
+                    if let Some(icon) = icon.and_then(|id| cx.icon_registry.get(id)) {
+                        cx.scene.push_icon(icon, x, row_rect.center().y - text_size * 0.5,
+                            text_size, row_color, LAYER_CONTENT + 1);
+                    }
+                    x += text_size + spacing_s;
+                }
+            }
+            let hint = projection.and_then(|p| p.shortcut).map(|shortcut| {
+                cx.text_engine.shape(&shortcut.to_display_string(), text_size)
+            });
+            let right = row_rect.right() - padding_m;
+            let hint_width = hint.as_ref().map_or(0.0, |run| run.width + spacing_s);
+            cx.scene.begin_clip(RectF::new(x, row_rect.y, (right - hint_width - x).max(0.0), row_rect.height), None);
             let name_run = cx.text_engine.shape(result_name, text_size);
             cx.text_engine.draw(
                 &name_run,
-                row_rect.x + padding_m,
+                x,
                 row_rect.y + spacing_s,
-                text_color,
+                row_color,
                 LAYER_CONTENT + 1,
                 cx.scene,
             );
+            cx.scene.end_clip();
+            if let Some(run) = hint {
+                cx.text_engine.draw(&run, right - run.width, row_rect.y + spacing_s, row_color,
+                    LAYER_CONTENT + 1, cx.scene);
+            }
         }
     }
 

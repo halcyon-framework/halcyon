@@ -14,7 +14,8 @@ use crate::core::widget::{
 };
 use crate::core::widget_tree::NodeId;
 use crate::model::dropdown_menu::DropdownMenuHandle;
-use crate::model::menu_item::MenuItem;
+use crate::model::menu_item::{MenuItem, MenuItemId};
+use crate::runtime::actions::ActionProjection;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::button::{ButtonSdfRequestSnapshot, ButtonSdfRequestState};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
@@ -30,7 +31,10 @@ pub struct DropdownMenu {
     controller: DropdownMenuHandle,
     label: String,
     actions: Vec<MenuItem>,
+    action_slots: Vec<MenuItemId>,
+    action_projections: Vec<(MenuItemId, Option<ActionProjection>)>,
     disabled: bool,
+    action_gate_revision: u64,
     focused: bool,
     hovered: bool,
     overlay: MenuSurfaceOverlay,
@@ -54,7 +58,10 @@ impl DropdownMenu {
             controller,
             label: label.to_string(),
             actions: Vec::new(),
+            action_slots: Vec::new(),
+            action_projections: Vec::new(),
             disabled: false,
+            action_gate_revision: 0,
             focused: false,
             hovered: false,
             overlay: MenuSurfaceOverlay::new(),
@@ -68,9 +75,44 @@ impl DropdownMenu {
             self.dismiss();
         }
         self.actions = actions;
+        self.action_slots.clear();
+        self.action_projections.clear();
+    }
+
+    /// AppRoot supplies slot identities after validating external enrollment.
+    pub(crate) fn set_managed_action_slots(
+        &mut self,
+        actions: Vec<MenuItem>,
+        slots: Vec<MenuItemId>,
+    ) {
+        self.set_actions(actions);
+        self.action_slots = slots;
+    }
+
+    pub(crate) fn action_session(&self) -> u64 {
+        self.controller.borrow().surface().session()
+    }
+
+    pub(crate) fn action_menu_open(&self) -> bool {
+        self.controller.borrow().is_open()
+    }
+
+    pub(crate) fn publish_actions(
+        &mut self,
+        projections: Vec<(MenuItemId, Option<ActionProjection>)>,
+    ) -> bool {
+        if self.action_projections == projections {
+            return false;
+        }
+        let mut controller = self.controller.borrow_mut();
+        let changed = controller.is_open()
+            && controller.surface_mut().publish_actions(projections.clone());
+        self.action_projections = projections;
+        changed
     }
 
     pub fn set_disabled(&mut self, disabled: bool) {
+        if self.disabled != disabled { self.action_gate_revision += 1; }
         self.disabled = disabled;
         if disabled {
             self.dismiss();
@@ -80,6 +122,8 @@ impl DropdownMenu {
     pub(crate) fn is_disabled(&self) -> bool {
         self.disabled
     }
+
+    pub(crate) fn action_gate_revision(&self) -> u64 { self.action_gate_revision }
 
     /// Opt in to the existing theme-following V3 command-trigger material.
     pub fn with_sdf_trigger(mut self) -> Self {
@@ -94,10 +138,7 @@ impl DropdownMenu {
     }
 
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
-        self.disabled = !enabled;
-        if !enabled {
-            self.dismiss();
-        }
+        self.set_disabled(!enabled);
     }
 
     fn dismiss(&mut self) {
@@ -333,6 +374,9 @@ impl Widget for DropdownMenu {
                 }
                 if !ctrl.is_open() {
                     cx.release_keyboard_capture();
+                    if let Some(activation) = ctrl.surface_mut().take_action_activation() {
+                        cx.emit_action_menu_activation(activation, ctrl.surface().session());
+                    }
                 }
                 return consumed;
             }
@@ -405,9 +449,9 @@ impl Widget for DropdownMenu {
             cx.release_keyboard_capture();
             return;
         };
-        self.controller
-            .borrow_mut()
-            .show(anchor, self.actions.clone());
+        let mut controller = self.controller.borrow_mut();
+        controller.show_actions(anchor, self.actions.clone(), &self.action_slots);
+        controller.surface_mut().publish_actions(self.action_projections.clone());
         cx.invalidate_paint();
     }
 

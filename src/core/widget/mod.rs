@@ -3177,6 +3177,42 @@ impl<'a> EventContext<'a> {
         }
     }
 
+    /// Buffer one accepted control activation for AppRoot's ordinary post-route settlement.
+    pub(crate) fn emit_action_activation(
+        &mut self,
+        activation: crate::runtime::actions::ActionActivationToken,
+    ) {
+        // The existing event-context tree pointer is valid during dispatch.
+        if let Some(tree) = unsafe { self.tree.as_mut() } {
+            tree.push_action_activation(self.widget_id, activation, None);
+        }
+    }
+
+    pub(crate) fn emit_action_menu_activation(
+        &mut self, activation: crate::runtime::actions::ActionActivationToken, session: u64,
+    ) {
+        if let Some(tree) = unsafe { self.tree.as_mut() } {
+            tree.push_action_activation(self.widget_id, activation, Some(session));
+        }
+    }
+
+    /// Request a command after this component's existing routed key admission.
+    pub fn request_local_action(
+        &mut self, request: crate::runtime::actions::ActionRequest,
+        subject: crate::runtime::actions::ActionSubject,
+    ) -> bool {
+        unsafe { self.tree.as_mut() }
+            .is_some_and(|tree| tree.queue_component_action(self.widget_id, request, subject))
+    }
+
+    pub fn invalidate_actions(&mut self) {
+        if let Some(tree) = unsafe { self.tree.as_mut() } {
+            if let Some(node) = tree.find_node_by_widget_id(self.widget_id) {
+                tree.invalidate_action_provider(node);
+            }
+        }
+    }
+
     /// SPEC-HAL-190: Emit an intent to the nearest ancestor authority owner of type A.
     ///
     /// The intent is buffered; the owner processes it during deferred mutation phase.
@@ -3627,6 +3663,37 @@ impl<'a> CompositeChoiceOwnerHandle<'a> {
 /// support trait. Both `as_any` and `as_any_mut` return `self`; there is no
 /// automatic blanket implementation of this prerequisite.
 pub trait Widget: Any + sealed::WidgetDowncast {
+    /// Definitions offered by this concrete component.
+    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &[] }
+
+    fn default_action_request(
+        &self, id: crate::runtime::actions::ActionId,
+    ) -> Option<crate::runtime::actions::ActionRequest> {
+        self.action_definitions().iter().find(|definition| definition.id == id)?.unit_request()
+    }
+
+    fn action_binding(
+        &self, _id: crate::runtime::actions::ActionId,
+    ) -> Option<crate::runtime::actions::Shortcut> { None }
+
+    fn action_revision(&self) -> u64 { 0 }
+
+    fn evaluate_action(
+        &self, _request: &crate::runtime::actions::ActionRequest,
+        _subject: Option<&crate::runtime::actions::ActionSubject>,
+    ) -> crate::runtime::actions::ActionClaim {
+        crate::runtime::actions::ActionClaim::Absent
+    }
+
+    fn execute_action(
+        &mut self, _cx: &mut EventContext<'_>,
+        _request: &crate::runtime::actions::ActionRequest,
+        _subject: &crate::runtime::actions::ActionSubject,
+    ) -> crate::runtime::actions::ActionOutcome {
+        use crate::runtime::actions::{ActionOutcome, ActionRefusal};
+        ActionOutcome::Rejected(ActionRefusal::Absent)
+    }
+
     /// Closed data-owner bridge for the admitted composite choice path.
     fn composite_choice_owner_mut(&mut self) -> Option<CompositeChoiceOwnerHandle<'_>> {
         None

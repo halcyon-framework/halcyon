@@ -73,6 +73,8 @@ use crate::renderer::sdf_frame_custody::{SdfFramePlan, SdfSceneCustody};
 use crate::renderer::sdf_material_status::SdfMaterialPublication;
 use crate::renderer::wgpu_renderer::WgpuRenderer;
 use crate::runtime::ActionRegistry;
+mod semantic_actions;
+use semantic_actions::SemanticActions;
 use crate::utils::id::TreeWidgetId;
 use crate::widgets::screen_host::ScreenHost;
 use crate::widgets::toast::ToastWidget;
@@ -2387,9 +2389,21 @@ impl AppInputDelivery<'_> {
         } = self;
         let text_engine = &mut **text_engine;
         let mut availability_intake = std::mem::take(fused_events).into_iter();
-        while let Some(qualified) =
-            next_qualified_widget_input(widget_tree, &mut availability_intake, fused_events)
-        {
+        loop {
+            app_root.observe_action_window(interaction_domains.active_window());
+            if app_root.has_pending_semantic_actions(widget_tree) {
+                app_root.flush_pending_actions_with_composite_editors(
+                    widget_tree, event_router, interaction_domains.primary_state_mut(), text_engine,
+                );
+                app_root.process_nav_queue_with_actions(
+                    widget_tree, event_router, interaction_domains.primary_state_mut(), text_engine,
+                );
+            }
+            app_root.observe_action_route(widget_tree, interaction_domains.primary_state());
+            app_root.publish_action_exposures(widget_tree);
+            let Some(qualified) =
+                next_qualified_widget_input(widget_tree, &mut availability_intake, fused_events)
+            else { break; };
             #[cfg(any(target_arch = "wasm32", test))]
             if browser.pending_paste.as_ref().is_some_and(|paste| {
                 app_root
@@ -3376,7 +3390,7 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
             if !key.is_down {
                 return false.into();
             }
-            let app_reserved = app.reserves_key(&key);
+            let app_reserved = app.reserves_key(tree, &key);
             let registered_global = input.registered_global_shortcut().is_some();
             if !app_reserved && !registered_global {
                 return false.into();
@@ -7753,7 +7767,14 @@ fn dispatch_engine_action(
                 }
             }
             KeyboardAuthorityMode::Navigation => {
-                let action_id = binding_registry.lookup_key(*key_code, *physical_key, *modifiers);
+                let action_id = if *key_code == crate::core::event::KeyCode::Tab
+                    && !modifiers.ctrl && !modifiers.alt && !modifiers.meta
+                {
+                    Some(if modifiers.shift { crate::runtime::actions::ActionId::FOCUS_PREV }
+                        else { crate::runtime::actions::ActionId::FOCUS_NEXT })
+                } else {
+                    binding_registry.lookup_key(*key_code, *physical_key, *modifiers)
+                };
                 if domain_state.ui_interaction_policy()
                     == crate::core::event::UiInteractionPolicy::PointerDriven
                     && action_id.is_some_and(|id| {
@@ -8041,6 +8062,8 @@ pub struct AppContext {
     web_navigation: Option<web_navigation::WebNavigationBinding>,
     /// SPEC-HAL-020 Stage 1: Action registry (placeholder, not yet used in event routing).
     pub registry: ActionRegistry,
+    semantic_actions: SemanticActions,
+    pub(crate) action_palette_projection: Vec<crate::runtime::actions::ActionProjection>,
     /// SPEC-HAL-031: Reactive signals for targeted widget invalidation.
     pub signals: SignalStore,
     /// SPEC-HAL-161: Main-loop-owned bus for cross-window/domain signal delivery.
@@ -8092,6 +8115,8 @@ impl AppContext {
             #[cfg(target_arch = "wasm32")]
             web_navigation: None,
             registry: ActionRegistry::new(),
+            semantic_actions: SemanticActions::new(),
+            action_palette_projection: Vec::new(),
             signals: SignalStore::new(),
             signal_bus: crate::core::signal_bus::SignalBus::new(),
             toast_manager: Rc::new(RefCell::new(ToastManager::new())),
@@ -8338,6 +8363,7 @@ impl AppContext {
     pub fn set_menu_model(&mut self, model: crate::model::menu_model::MenuModel) {
         self.menu_model = Some(model);
         self.menu_model_installed = false;
+        self.reset_menu_actions();
     }
 
     /// SPEC-HAL-333 INV-A5: runtime mutation access to the menu model.
@@ -8744,6 +8770,59 @@ impl<'a> ScreenFrameContext<'a> {
 /// }
 /// ```
 pub trait Screen {
+    /// Definitions implemented by this screen's ordinary operation owner.
+    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &[] }
+
+    #[doc(hidden)]
+    fn is_action_palette(&self) -> bool { false }
+
+    fn action_chooser_bindings(&self) -> Vec<(crate::model::menu_item::MenuItemId, crate::runtime::actions::ActionExposure)> {
+        Vec::new()
+    }
+
+    fn publish_action_chooser(
+        &mut self,
+        _projections: Vec<(crate::model::menu_item::MenuItemId, Option<crate::runtime::actions::ActionProjection>)>,
+    ) {}
+
+    fn default_action_request(
+        &self, id: crate::runtime::actions::ActionId,
+    ) -> Option<crate::runtime::actions::ActionRequest> {
+        self.action_definitions().iter().find(|definition| definition.id == id)?.unit_request()
+    }
+
+    fn evaluate_action(
+        &self, _request: &crate::runtime::actions::ActionRequest,
+        _subject: Option<&crate::runtime::actions::ActionSubject>,
+    ) -> crate::runtime::actions::ActionClaim {
+        crate::runtime::actions::ActionClaim::Absent
+    }
+
+    fn execute_action(
+        &mut self, _cx: &mut ScreenContext<'_>,
+        _request: &crate::runtime::actions::ActionRequest,
+        _subject: &crate::runtime::actions::ActionSubject,
+    ) -> crate::runtime::actions::ActionOutcome {
+        use crate::runtime::actions::{ActionOutcome, ActionRefusal};
+        ActionOutcome::Rejected(ActionRefusal::Absent)
+    }
+
+    fn complete_action(
+        &mut self, _cx: &mut ScreenContext<'_>,
+        _request: &crate::runtime::actions::ActionRequest,
+        _subject: &crate::runtime::actions::ActionSubject,
+    ) -> crate::runtime::actions::ActionOutcome {
+        use crate::runtime::actions::{ActionOutcome, ActionRefusal};
+        ActionOutcome::Rejected(ActionRefusal::Absent)
+    }
+
+    fn evaluate_action_confirmation(
+        &self, request: &crate::runtime::actions::ActionRequest,
+        subject: &crate::runtime::actions::ActionSubject,
+    ) -> crate::runtime::actions::ActionClaim {
+        self.evaluate_action(request, Some(subject))
+    }
+
     /// Build and return the root widget for this screen.
     ///
     /// The returned reference must point into widget state owned by the
@@ -8884,6 +8963,7 @@ pub trait Screen {
 /// This enables incremental rebuilds: only screens that changed are rebuilt.
 pub(crate) struct ScreenEntry {
     screen: Box<dyn Screen>,
+    action_lifetime: crate::runtime::actions::ActionLifetime,
     needs_rebuild: bool,
     /// The NodeId of this screen's mounted root widget (if any).
     /// Used for per-screen conditional rebuild: we remove only this node
@@ -8895,6 +8975,7 @@ impl ScreenEntry {
     fn new(screen: Box<dyn Screen>) -> Self {
         Self {
             screen,
+            action_lifetime: crate::runtime::actions::ActionLifetime::new(),
             // New screens always need initial build
             needs_rebuild: true,
             // No mounted widget yet

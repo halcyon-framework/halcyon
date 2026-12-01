@@ -17,6 +17,7 @@
 // the sole owner of the widget; no tree access crosses the host bridge.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
@@ -26,10 +27,10 @@ use crate::core::paint::LAYER_CONTENT;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::model::menu_model::{MenuModel, find_row, find_row_mut};
+use crate::model::menu_model::{MenuActivation, MenuModel, find_row};
 use crate::model::menu_surface::MenuSurface;
 use crate::platform::menu_host::MenuHost as PlatformMenuHost;
-use crate::runtime::actions::ActionRegistry;
+use crate::runtime::actions::{ActionMark, ActionRegistry};
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
 
@@ -98,13 +99,22 @@ pub struct BarTitle {
     pub items: Vec<MenuItem>,
 }
 
-/// One staged item mirror: enabled + label (INV-A5 sync payload). Checked is
-/// not staged yet — popup check visuals are the named SPEC-HAL-223 gap; the
-/// field arrives with that amendment.
+/// Legacy item update data. Managed hosts stage complete effective rows.
 pub struct StagedItemSync {
     pub id: MenuItemId,
     pub enabled: bool,
     pub label: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct MenuRowPresentation {
+    label: String,
+    enabled: bool,
+    hidden: bool,
+    icon: Option<crate::core::icon::IconId>,
+    hint: Option<String>,
+    mark: ActionMark,
+    activation: Option<MenuActivation>,
 }
 
 /// Shared mailbox between InWindowMenuHost (stages projection data, drains
@@ -118,9 +128,9 @@ pub struct MenuBarMailbox {
     /// Full projection staged by install(); applied wholesale.
     staged_titles: Option<Vec<BarTitle>>,
     /// Per-item mirrors staged by sync_item(); applied in order.
-    staged_syncs: Vec<StagedItemSync>,
+    staged_syncs: Vec<(MenuItemId, MenuRowPresentation)>,
     /// Activations emitted by the bar (INV-E2); drained by the host.
-    activations: Vec<MenuItemId>,
+    activations: Vec<MenuActivation>,
 }
 
 impl MenuBarMailbox {
@@ -128,7 +138,7 @@ impl MenuBarMailbox {
     /// end-to-end (SPEC-HAL-129: no stub tests).
     #[cfg(any(test, feature = "test-harness"))]
     pub fn push_activation_for_test(&mut self, id: MenuItemId) {
-        self.activations.push(id);
+        self.activations.push(MenuActivation::legacy_transport(id));
     }
 }
 
@@ -136,6 +146,7 @@ pub struct MenuBar {
     id: WidgetInternalId,
     policy: MenuBarPolicy,
     titles: Vec<BarTitle>,
+    row_presentations: HashMap<MenuItemId, MenuRowPresentation>,
     /// Index of the open title. None = no menu open.
     open_title: Option<usize>,
     /// Title under the pointer, for hover chrome. Visual only.
@@ -171,6 +182,7 @@ impl MenuBar {
             id: WidgetInternalId::new(),
             policy: MenuBarPolicy::default(),
             titles: Vec::new(),
+            row_presentations: HashMap::new(),
             open_title: None,
             hovered_title: None,
             focused: false,
@@ -197,6 +209,7 @@ impl MenuBar {
         self.open_title = None;
         self.hovered_title = None;
         self.titles = titles;
+        self.row_presentations.clear();
         self.title_rects.clear();
     }
 
@@ -217,40 +230,34 @@ impl MenuBar {
         if let Some(titles) = staged_titles {
             self.set_titles(titles);
         }
-        for sync in &syncs {
-            if self.apply_item_sync(sync) {
-                applied = true;
+        let mut refresh_open = false;
+        let mut retire = false;
+        for (id, presentation) in syncs {
+            let previous = self.row_presentations.get(&id);
+            if previous == Some(&presentation) {
+                continue;
             }
+            if self.open_title.is_some_and(|index| find_row(&self.titles[index].items, id).is_some()) {
+                refresh_open = true;
+                retire |= previous.is_none_or(|old| {
+                    old.activation != presentation.activation || old.enabled != presentation.enabled
+                        || old.hidden != presentation.hidden
+                });
+            }
+            self.row_presentations.insert(id, presentation);
+            applied = true;
+        }
+        if refresh_open && let Some(index) = self.open_title {
+            let (items, marks) = self.project_title(index);
+            self.surface.refresh_host_projection(items, marks, retire);
         }
         applied
     }
 
-    /// Mirror one staged item sync into the projection copy. If the item
-    /// lives in the open title, re-show the surface so the open popup
-    /// reflects it (highlight resets per SPEC-HAL-223 INV-C3).
-    fn apply_item_sync(&mut self, sync: &StagedItemSync) -> bool {
-        let mut found = false;
-        for title in &mut self.titles {
-            if let Some(MenuItem::ActionRow {
-                label, disabled, ..
-            }) = find_row_mut(&mut title.items, sync.id)
-            {
-                *label = sync.label.clone();
-                *disabled = !sync.enabled;
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            return false;
-        }
-        if let Some(idx) = self.open_title {
-            if find_row(&self.titles[idx].items, sync.id).is_some() {
-                let items = self.titles[idx].items.clone();
-                self.surface.show(items);
-            }
-        }
-        true
+    fn project_title(&self, index: usize) -> (Vec<MenuItem>, HashMap<MenuItemId, ActionMark>) {
+        let mut marks = HashMap::new();
+        let items = project_items(&self.titles[index].items, &self.row_presentations, &mut marks);
+        (items, marks)
     }
 
     pub fn is_open(&self) -> bool {
@@ -265,9 +272,9 @@ impl MenuBar {
         if index >= self.titles.len() {
             return;
         }
-        let items = self.titles[index].items.clone();
+        let (items, marks) = self.project_title(index);
         self.open_title = Some(index);
-        self.surface.show(items);
+        self.surface.show_host_projection(items, marks);
     }
 
     fn close_menu(&mut self) {
@@ -282,13 +289,17 @@ impl MenuBar {
     /// policy; detect overlay-driven dismissal (Escape / click outside).
     fn reconcile_after_overlay(&mut self) {
         if let Some(id) = self.sink.take() {
-            self.mailbox.borrow_mut().activations.push(id);
+            let activation = self.row_presentations.get(&id)
+                .map_or_else(|| Some(MenuActivation::legacy_transport(id)), |row| row.activation);
+            if let Some(activation) = activation {
+                self.mailbox.borrow_mut().activations.push(activation);
+            }
             if self.policy.dismiss.on_activation {
                 self.open_title = None;
             } else if let Some(idx) = self.open_title {
                 // Menu stays open after activation: re-show the same title.
-                let items = self.titles[idx].items.clone();
-                self.surface.show(items);
+                let (items, marks) = self.project_title(idx);
+                self.surface.show_host_projection(items, marks);
             }
             return;
         }
@@ -701,34 +712,31 @@ impl PlatformMenuHost for InWindowMenuHost {
             .iter()
             .map(|t| BarTitle {
                 label: t.title.clone(),
-                items: project_items(&t.items, model),
+                items: t.items.clone(),
             })
             .collect();
         let mut mb = self.mailbox.borrow_mut();
         mb.staged_titles = Some(titles);
         // Stale per-item syncs target the replaced projection: drop them.
         mb.staged_syncs.clear();
+        for title in model.titles() {
+            collect_row_presentations(&title.items, model, &mut mb.staged_syncs);
+        }
     }
 
     /// Mirror one item's current model state into the mailbox (INV-A5).
     fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
-        let Some(state) = model.item_state(id) else {
-            return;
-        };
-        let Some(label) = model.item_label(id) else {
-            return;
-        };
-        // Checked is not consumed yet — named SPEC-HAL-223 gap (popup check
-        // visuals). Enabled + label mirror per INV-A5.
-        self.mailbox.borrow_mut().staged_syncs.push(StagedItemSync {
-            id,
-            enabled: state.enabled,
-            label: label.to_string(),
-        });
+        if let Some(row) = row_presentation(model, id) {
+            self.mailbox.borrow_mut().staged_syncs.push((id, row));
+        }
     }
 
     /// Drain activations buffered since the last call (INV-E2).
     fn drain_activations(&mut self) -> Vec<MenuItemId> {
+        self.drain_qualified_activations().into_iter().map(MenuActivation::id).collect()
+    }
+
+    fn drain_qualified_activations(&mut self) -> Vec<MenuActivation> {
         std::mem::take(&mut self.mailbox.borrow_mut().activations)
     }
 
@@ -739,11 +747,40 @@ impl PlatformMenuHost for InWindowMenuHost {
 
 /// Deep-copy a MenuItem tree applying live model state: enabled overrides the
 /// copy's disabled flag (the overlay renders from MenuItem data).
-fn project_items(items: &[MenuItem], model: &MenuModel) -> Vec<MenuItem> {
+fn row_presentation(model: &MenuModel, id: MenuItemId) -> Option<MenuRowPresentation> {
+    Some(MenuRowPresentation {
+        label: model.item_label(id)?.to_owned(),
+        enabled: model.item_state(id)?.enabled,
+        hidden: model.item_hidden(id),
+        icon: model.item_icon(id),
+        hint: model.item_hint(id),
+        mark: model.item_mark(id),
+        activation: model.activation_for(id),
+    })
+}
+
+fn collect_row_presentations(
+    items: &[MenuItem], model: &MenuModel, out: &mut Vec<(MenuItemId, MenuRowPresentation)>,
+) {
+    for item in items {
+        if let MenuItem::ActionRow { id, submenu, .. } = item {
+            if let Some(row) = row_presentation(model, *id) {
+                out.push((*id, row));
+            }
+            if let Some(children) = submenu {
+                collect_row_presentations(children, model, out);
+            }
+        }
+    }
+}
+
+fn project_items(items: &[MenuItem], rows: &HashMap<MenuItemId, MenuRowPresentation>,
+    marks: &mut HashMap<MenuItemId, ActionMark>,
+) -> Vec<MenuItem> {
     items
         .iter()
-        .map(|item| match item {
-            MenuItem::Separator => MenuItem::Separator,
+        .filter_map(|item| match item {
+            MenuItem::Separator => Some(MenuItem::Separator),
             MenuItem::ActionRow {
                 id,
                 label,
@@ -752,18 +789,21 @@ fn project_items(items: &[MenuItem], model: &MenuModel) -> Vec<MenuItem> {
                 disabled,
                 submenu,
             } => {
-                let enabled = model
-                    .item_state(*id)
-                    .map(|s| s.enabled)
-                    .unwrap_or(!*disabled);
-                MenuItem::ActionRow {
-                    id: *id,
-                    label: label.clone(),
-                    icon: *icon,
-                    shortcut: shortcut.clone(),
-                    disabled: !enabled,
-                    submenu: submenu.as_ref().map(|c| project_items(c, model)),
+                let row = rows.get(id);
+                if row.is_some_and(|row| row.hidden) {
+                    return None;
                 }
+                if let Some(row) = row && row.mark != ActionMark::None {
+                    marks.insert(*id, row.mark);
+                }
+                Some(MenuItem::ActionRow {
+                    id: *id,
+                    label: row.map_or_else(|| label.clone(), |row| row.label.clone()),
+                    icon: icon.or_else(|| row.and_then(|row| row.icon)),
+                    shortcut: row.map_or_else(|| shortcut.clone(), |row| row.hint.clone()),
+                    disabled: row.map_or(*disabled, |row| !row.enabled),
+                    submenu: submenu.as_ref().map(|c| project_items(c, rows, marks)),
+                })
             }
         })
         .collect()
@@ -954,7 +994,8 @@ mod tests {
         host.install(&model, &action_registry());
         bar.apply_mailbox();
 
-        match find_row(&bar.titles[0].items, 11) {
+        bar.open_title_at(0);
+        match find_row(bar.surface.items(), 11) {
             Some(MenuItem::ActionRow { disabled, .. }) => assert!(*disabled),
             other => panic!("expected nested row, got {:?}", other.is_some()),
         }
@@ -972,7 +1013,8 @@ mod tests {
         host.sync_item(&model, 1);
         assert!(bar.apply_mailbox());
 
-        match find_row(&bar.titles[0].items, 1) {
+        bar.open_title_at(0);
+        match find_row(bar.surface.items(), 1) {
             Some(MenuItem::ActionRow {
                 label, disabled, ..
             }) => {
@@ -1022,7 +1064,62 @@ mod tests {
         host.sync_item(&model, 1);
 
         host.install(&model, &action_registry());
-        assert!(bar.mailbox.borrow().staged_syncs.is_empty());
+        assert_eq!(bar.mailbox.borrow().staged_syncs.len(), 3, "the current model only");
         assert!(bar.apply_mailbox());
+    }
+
+    #[test]
+    fn managed_menu_projection_preserves_authored_identity_and_retires_activations() {
+        use crate::runtime::actions::{ActionActivationToken, ActionAvailability, ActionExposure,
+            ActionFacts, ActionId, ActionKey, ActionProjection, ActionTarget};
+        let (mut bar, mut host) = rig();
+        let mut model = two_title_model();
+        let action = ActionId(2000);
+        model.bind_action(1, ActionExposure::new(ActionKey::unit(action).request(()),
+            ActionTarget::contextual())).unwrap();
+        let project = |facts, serial| ActionProjection {
+            action, facts, label: "Open".into(), description: String::new(),
+            icon: None, shortcut: None, activation: ActionActivationToken(serial),
+        };
+        let enabled = ActionFacts::enabled().with_mark(ActionMark::Mixed);
+        model.publish_action(1, Some(project(enabled.clone(), 1)));
+        host.install(&model, &action_registry());
+        assert!(bar.apply_mailbox());
+        bar.open_title_at(0);
+        assert_eq!(bar.surface.action_mark(1), ActionMark::Mixed);
+        bar.surface.activate_at_level(0, 0);
+        bar.reconcile_after_overlay();
+        let [old] = host.drain_qualified_activations().try_into().unwrap();
+        assert!(model.admits_activation(old));
+        model.set_enabled(1, false);
+        model.set_enabled(1, true);
+        assert!(!model.admits_activation(old), "gating off retires the installed identity");
+        model.publish_action(1, Some(project(ActionFacts::hidden(), 2)));
+        host.sync_item(&model, 1);
+        assert!(bar.apply_mailbox());
+        bar.open_title_at(0);
+        assert!(find_row(bar.surface.items(), 1).is_none());
+        assert!(find_row(&model.titles()[0].items, 1).is_some());
+
+        model.publish_action(1, Some(project(ActionFacts {
+            availability: ActionAvailability::Disabled(None),
+            ..enabled.clone()
+        }, 3)));
+        host.sync_item(&model, 1);
+        assert!(bar.apply_mailbox());
+        assert_eq!(bar.surface.action_mark(1), ActionMark::Mixed);
+        bar.surface.select_id(1);
+        bar.reconcile_after_overlay();
+        assert!(host.drain_qualified_activations().is_empty());
+
+        model.publish_action(1, Some(project(enabled, 4)));
+        host.sync_item(&model, 1);
+        assert!(bar.apply_mailbox());
+        bar.surface.select_id(1);
+        bar.reconcile_after_overlay();
+        let [current] = host.drain_qualified_activations().try_into().unwrap();
+        assert_eq!(current.action_token(), Some(ActionActivationToken(4)));
+        assert!(model.admits_activation(current));
+        assert!(!two_title_model().admits_activation(current));
     }
 }

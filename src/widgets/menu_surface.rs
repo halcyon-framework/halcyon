@@ -12,6 +12,7 @@ use crate::core::widget::{EventContext, PaintContext};
 use crate::core::widget_tree::OverlayHitRegion;
 use crate::model::menu_item::{MenuItem, MenuItemId};
 use crate::model::menu_surface::MenuSurface;
+use crate::runtime::actions::ActionMark;
 use crate::utils::id::TreeWidgetId;
 
 const SEPARATOR_HEIGHT: f32 = 7.0;
@@ -23,6 +24,7 @@ const DEPTH_STRIDE: u32 = 8;
 struct ProjectionKey {
     revision: u64,
     session: u64,
+    item_projection_revision: u64,
     anchor: (f32, f32),
     min_width: f32,
     owner: RectF,
@@ -36,6 +38,7 @@ impl ProjectionKey {
     fn same_geometry(self, other: Self) -> bool {
         Self {
             revision: other.revision,
+            item_projection_revision: other.item_projection_revision,
             ..self
         } == other
     }
@@ -47,6 +50,7 @@ struct LevelProjection {
     parent_index: Option<usize>,
     has_branches: bool,
     leading_icon_width: f32,
+    leading_mark_width: f32,
     children: Vec<Option<ChildPlacement>>,
 }
 
@@ -96,7 +100,8 @@ impl MenuSurfaceOverlay {
         theme: &Theme,
         items: &[MenuItem],
         min_width: f32,
-    ) -> (f32, f32, f32) {
+        mark: impl Fn(MenuItemId) -> ActionMark,
+    ) -> (f32, f32, f32, f32) {
         let font = theme.typography.font_size;
         let height = theme.list_geom.row_height_min.max(MENU_ROW_HEIGHT_MIN);
         let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
@@ -104,6 +109,13 @@ impl MenuSurfaceOverlay {
         let mut total = 0.0;
         let leading_icon_width = if items.iter().any(|item| {
             matches!(item, MenuItem::ActionRow { icon: Some(_), .. })
+        }) {
+            font + 6.0
+        } else {
+            0.0
+        };
+        let leading_mark_width = if items.iter().any(|item| {
+            matches!(item, MenuItem::ActionRow { id, .. } if mark(*id) != ActionMark::None)
         }) {
             font + 6.0
         } else {
@@ -133,14 +145,15 @@ impl MenuSurfaceOverlay {
                         .as_ref()
                         .map_or(0.0, |s| text.measure(s, font).0 + 16.0);
                     width = width.max(
-                        text.measure(label, font).0 + leading_icon_width + hint + gutters + padding * 2.0,
+                        text.measure(label, font).0 + leading_mark_width + leading_icon_width
+                            + hint + gutters + padding * 2.0,
                     );
                     total += height;
                 }
                 MenuItem::Separator => total += SEPARATOR_HEIGHT,
             }
         }
-        (width, total, leading_icon_width)
+        (width, total, leading_icon_width, leading_mark_width)
     }
 
     pub fn compute_popup_rect(
@@ -150,7 +163,8 @@ impl MenuSurfaceOverlay {
         anchor: (f32, f32),
         min_width: f32,
     ) -> RectF {
-        let (width, height, _) = Self::measure_items(text, theme, surface.items(), min_width);
+        let (width, height, _, _) =
+            Self::measure_items(text, theme, surface.items(), min_width, |id| surface.action_mark(id));
         RectF::new(anchor.0, anchor.1, width, height)
     }
 
@@ -245,6 +259,7 @@ impl MenuSurfaceOverlay {
         let key = ProjectionKey {
             revision: surface.projection_revision(),
             session: surface.session(),
+            item_projection_revision: surface.item_projection_revision(),
             anchor,
             min_width,
             owner,
@@ -259,7 +274,7 @@ impl MenuSurfaceOverlay {
         }
         if current.as_ref().is_none_or(|p| !p.key.same_geometry(key))
             || self.active_press.get().is_some_and(|press| {
-                press.session != key.session || press.revision != key.revision
+                press.session != key.session || press.revision != surface.activation_revision()
             })
         {
             self.reset_press();
@@ -275,7 +290,9 @@ impl MenuSurfaceOverlay {
                 break;
             };
             let items = surface.items_at_level(level);
-            let (width, height, leading_icon_width) = Self::measure_items(text, theme, items, min_width);
+            let mark = |id| surface.action_mark(id);
+            let (width, height, leading_icon_width, leading_mark_width) =
+                Self::measure_items(text, theme, items, min_width, mark);
             let (mut x, mut y) = anchor;
             if level > 0 {
                 let parent = &levels[level - 1];
@@ -334,7 +351,7 @@ impl MenuSurfaceOverlay {
                         disabled: false,
                         ..
                     } if !child.is_empty() => {
-                        let (width, height, _) = Self::measure_items(text, theme, child, min_width);
+                        let (width, height, _, _) = Self::measure_items(text, theme, child, min_width, mark);
                         Some(Self::child_placement(rect, *row, width, height, viewport))
                     }
                     _ => None,
@@ -355,6 +372,7 @@ impl MenuSurfaceOverlay {
                     )
                 }),
                 leading_icon_width,
+                leading_mark_width,
                 children,
             });
         }
@@ -460,7 +478,7 @@ impl MenuSurfaceOverlay {
                         let pressed = !disabled
                             && self.active_press.get().is_some_and(|p| {
                                 p.session == surface.session()
-                                    && p.revision == surface.projection_revision()
+                                    && p.revision == surface.activation_revision()
                                     && p.level == level
                                     && p.index == index
                                     && p.id == *id
@@ -485,7 +503,19 @@ impl MenuSurfaceOverlay {
                         } else {
                             0.0
                         };
-                        let icon_x = row.x + p.key.padding_x + gutter;
+                        let mark_icon = match surface.action_mark(*id) {
+                            ActionMark::On => Some(IconId::CHECK),
+                            ActionMark::Mixed => Some(IconId::MINUS),
+                            ActionMark::None | ActionMark::Off => None,
+                        };
+                        let mark_x = row.x + p.key.padding_x + gutter;
+                        if let Some(def) = mark_icon.and_then(|id| cx.icon_registry.get(id)) {
+                            cx.scene.push_icon(
+                                def, mark_x, row.y + (row.height - p.key.font_size) * 0.5,
+                                p.key.font_size, color, z + 5,
+                            );
+                        }
+                        let icon_x = mark_x + geometry.leading_mark_width;
                         if let Some(def) = icon.and_then(|icon| cx.icon_registry.get(icon)) {
                             cx.scene.push_icon(
                                 def,
@@ -566,7 +596,9 @@ impl MenuSurfaceOverlay {
         let projection = self.projection.borrow();
         let p = projection
             .as_ref()
-            .filter(|p| surface.is_open() && p.key.session == surface.session())?;
+            .filter(|p| surface.is_open()
+                && p.key.session == surface.session()
+                && p.key.item_projection_revision == surface.item_projection_revision())?;
         if !p.key.viewport.contains(point) {
             return None;
         }
@@ -625,7 +657,7 @@ impl MenuSurfaceOverlay {
         {
             self.active_press.set(Some(Press {
                 session: surface.session(),
-                revision: surface.projection_revision(),
+                revision: surface.activation_revision(),
                 level,
                 index,
                 id: *id,
@@ -645,7 +677,7 @@ impl MenuSurfaceOverlay {
         if primary
             && let Some(press) = press
             && press.session == surface.session()
-            && press.revision == surface.projection_revision()
+            && press.revision == surface.activation_revision()
             && press.pointer == pointer
             && self.hit(surface, point) == Some((press.level, press.index))
             && matches!(surface.items_at_level(press.level).get(press.index),
@@ -659,7 +691,7 @@ impl MenuSurfaceOverlay {
         let hit = self.hit(surface, point);
         if let Some(press) = self.active_press.get()
             && (press.session != surface.session()
-                || press.revision != surface.projection_revision()
+                || press.revision != surface.activation_revision()
                 || hit != Some((press.level, press.index)))
         {
             self.reset_press();
@@ -882,11 +914,13 @@ mod directional_tests {
         let padding = theme.list_geom.padding_x.max(MENU_PADDING_X_MIN);
         let expected = text.measure("The widest unchecked command", theme.typography.font_size).0
             + theme.typography.font_size + 6.0 + padding * 2.0;
-        let (width, _, leading) = MenuSurfaceOverlay::measure_items(&mut text, &theme, &items, 0.0);
+        let (width, _, leading, _) =
+            MenuSurfaceOverlay::measure_items(&mut text, &theme, &items, 0.0, |_| ActionMark::None);
         assert_eq!(leading, theme.typography.font_size + 6.0);
         assert!((width - expected).abs() < 0.001);
         let flat = vec![leaf(3, "Plain command", None)];
-        let (flat_width, _, leading) = MenuSurfaceOverlay::measure_items(&mut text, &theme, &flat, 0.0);
+        let (flat_width, _, leading, _) =
+            MenuSurfaceOverlay::measure_items(&mut text, &theme, &flat, 0.0, |_| ActionMark::None);
         assert_eq!(leading, 0.0);
         assert!((flat_width - text.measure("Plain command", theme.typography.font_size).0 - padding * 2.0).abs() < 0.001);
         let overlay = MenuSurfaceOverlay::new();

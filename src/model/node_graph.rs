@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +10,7 @@ pub const DEFAULT_MAX_UNDO_DEPTH: usize = 100;
 #[derive(Debug, Clone)]
 pub struct NodeGraphDocument {
     graph: NodeGraph,
+    lifetime: u64,
     revision: GraphRevision,
     next_id: u64,
     undo_stack: Vec<GraphDelta>,
@@ -509,9 +511,13 @@ impl NodeGraphDocument {
     }
 
     pub fn from_graph(graph: NodeGraph) -> Self {
+        static NEXT_LIFETIME: AtomicU64 = AtomicU64::new(1);
         let next_id = next_id_after_graph(&graph);
         Self {
             graph,
+            lifetime: NEXT_LIFETIME
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| value.checked_add(1))
+                .expect("node document lifetime exhausted"),
             revision: GraphRevision(0),
             next_id,
             undo_stack: Vec::new(),
@@ -528,6 +534,10 @@ impl NodeGraphDocument {
 
     pub fn graph(&self) -> &NodeGraph {
         &self.graph
+    }
+
+    pub(crate) fn lifetime(&self) -> u64 {
+        self.lifetime
     }
 
     pub fn revision(&self) -> GraphRevision {

@@ -18,6 +18,9 @@
     #[path = "date_time_picker_capture_tests.rs"]
     mod date_time_picker_capture_tests;
 
+    #[path = "node_flow_action_tests.rs"]
+    mod node_flow_action_tests;
+
     struct BrowserInputOrderScreen {
         host: ScreenHost,
         nodes: Rc<Cell<Option<[NodeId; 3]>>>,

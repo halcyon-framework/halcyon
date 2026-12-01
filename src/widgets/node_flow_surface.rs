@@ -23,9 +23,10 @@ use crate::model::canvas::{
     WorldPoint, WorldRect,
 };
 use crate::model::node_editor::{
-    DanglingWireContext, NodeEditorIntent, NodeEditorSession, NodeFlowBuildError, NodeFlowConfig,
-    NodeFlowCoordinator, NodeFlowInputs, NodeFlowIntentStatus, NodeSearchIntent, PortEndpoint,
-    SelectionIntent, SessionIntent, WireDragOrigin, move_drag_transaction, wire_drag_transaction,
+    DanglingWireContext, NodeEditorIntent, NodeEditorSession, NodeFlowActionPublication,
+    NodeFlowBuildError, NodeFlowConfig, NodeFlowCoordinator, NodeFlowInputs, NodeFlowIntentStatus,
+    NodeSearchIntent, PortEndpoint, SelectionIntent, SessionIntent, WireDragOrigin,
+    move_drag_transaction, wire_drag_transaction,
 };
 use crate::model::node_graph::{NodeGraphDocument, NodeTypeCatalog, PortTypeRegistry};
 use crate::model::node_graph_projection::{
@@ -37,6 +38,10 @@ use crate::model::spatial::{
     SpatialGridLineRole, SpatialGridPolicy, SpatialInteractionPolicy, SpatialOverlayAnchor,
     SpatialOverlayPlan, SpatialRoleVisual, SpatialVisualPolicy, realize_spatial_grid,
     resolve_spatial_overlay_rect,
+};
+use crate::runtime::actions::{
+    ActionClaim, ActionDefinition, ActionId, ActionOutcome, ActionRefusal, ActionRequest,
+    ActionSubject, Shortcut,
 };
 use crate::utils::id::WidgetInternalId;
 
@@ -85,6 +90,7 @@ struct NodeFlowSurfaceMailbox {
     snapshot: Option<Rc<NodeFlowSurfaceSnapshot>>,
     generation: u64,
     intents: Vec<NodeEditorIntent>,
+    actions: NodeFlowActionPublication,
 }
 
 /// Owner/widget bridge for [`NodeFlowSurface`].
@@ -106,12 +112,15 @@ impl NodeFlowSurfaceBinding {
                 snapshot: None,
                 generation: 0,
                 intents: Vec::new(),
+                actions: NodeFlowActionPublication::default(),
             })),
         }
     }
 
     /// Rebuild and stage the disposable node-flow projection from external
     /// authorities. A failed build leaves the previously staged snapshot intact.
+    /// An owner also invalidates action exposures at its normal app or tree
+    /// settlement cutoff when it publishes changed command state.
     pub fn publish(
         &self,
         inputs: NodeFlowInputs<'_>,
@@ -135,6 +144,7 @@ impl NodeFlowSurfaceBinding {
         });
 
         let mut mailbox = self.inner.borrow_mut();
+        mailbox.actions.publish(&config, inputs.document, inputs.session);
         mailbox.snapshot = Some(snapshot);
         mailbox.generation = mailbox.generation.wrapping_add(1);
         Ok(revision)
@@ -586,32 +596,22 @@ impl NodeFlowSurface {
         }
     }
 
-    fn handle_key_event(&mut self, cx: &mut EventContext, event: &Event) -> bool {
+    fn handle_key_event(&mut self, cx: &mut EventContext, key: &crate::core::event::KeyEvent) -> bool {
         if cx.keyboard_mode != KeyboardAuthorityMode::Capture {
             return false;
         }
-        if let Event::Key(key) = event {
-            if key.key_code == KeyCode::Space {
-                self.space_down = key.is_down;
-                return true;
-            }
+        if key.key_code == KeyCode::Space {
+            self.space_down = key.is_down;
+            return true;
         }
-
-        let Some(snapshot) = self.binding.snapshot() else {
+        let Some(request) = self.coordinator.action_request_for_key(key) else {
             return false;
         };
-        let inputs = NodeFlowInputs {
-            document: &snapshot.document,
-            session: &snapshot.session,
-            catalog: &snapshot.catalog,
-            port_registry: &snapshot.port_registry,
-            execution_overlay: None,
-        };
-        self.coordinator.handle_event(inputs, event);
-        let intents = self.coordinator.take_intents();
-        let handled = !intents.is_empty();
-        self.binding.push_intents(intents);
-        handled
+        match self.evaluate_action(&request, None) {
+            ActionClaim::Present { subject, .. } => cx.request_local_action(request, subject),
+            ActionClaim::Rejected(_) => true,
+            ActionClaim::Absent => false,
+        }
     }
 
     fn cancel_active_gesture(&mut self) -> bool {
@@ -711,6 +711,62 @@ impl WidgetDowncast for NodeFlowSurface {
 }
 
 impl Widget for NodeFlowSurface {
+    fn action_definitions(&self) -> &[ActionDefinition] {
+        self.coordinator.action_definitions()
+    }
+
+    fn action_revision(&self) -> u64 {
+        self.binding.inner.borrow().actions.revision()
+    }
+
+    fn action_binding(&self, action: ActionId) -> Option<Shortcut> {
+        self.coordinator.action_shortcut(action)
+    }
+
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+        self.binding.inner.borrow().actions.evaluate(request, subject)
+    }
+
+    fn execute_action(
+        &mut self,
+        cx: &mut EventContext<'_>,
+        request: &ActionRequest,
+        subject: &ActionSubject,
+    ) -> ActionOutcome {
+        let snapshot = {
+            let mailbox = self.binding.inner.borrow();
+            if let Err(reason) = mailbox.actions.authorize(request, subject) {
+                return ActionOutcome::Rejected(reason);
+            }
+            mailbox.snapshot.clone()
+        };
+        let Some(snapshot) = snapshot else {
+            return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
+        };
+        let intents = self.coordinator.projected_action_intents(
+            request.id(), &snapshot.document, &snapshot.session, snapshot.projection.canvas(),
+        );
+        if intents.is_empty() {
+            return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
+        }
+        if intents.iter().any(|intent| {
+            matches!(
+                (self.gesture, intent),
+                (
+                    SurfaceGesture::MoveNodes { .. },
+                    NodeEditorIntent::Session(SessionIntent::Selection(SelectionIntent::CancelMove)),
+                ) | (SurfaceGesture::Wire { .. }, NodeEditorIntent::Session(SessionIntent::CancelWireDrag))
+                    | (SurfaceGesture::RubberBand { .. }, NodeEditorIntent::Session(SessionIntent::CancelRubberBand))
+            )
+        }) {
+            self.gesture = SurfaceGesture::Idle;
+            self.space_down = false;
+            cx.release_pointer();
+        }
+        self.binding.push_intents(intents);
+        ActionOutcome::Handled
+    }
+
     fn layout(
         &mut self,
         _cx: &mut LayoutContext,
@@ -771,7 +827,7 @@ impl Widget for NodeFlowSurface {
         }
         let handled = match event {
             Event::Pointer(pointer) => self.handle_pointer_event(cx, pointer),
-            Event::Key(_) => self.handle_key_event(cx, event),
+            Event::Key(key) => self.handle_key_event(cx, key),
             _ => false,
         };
         if handled {

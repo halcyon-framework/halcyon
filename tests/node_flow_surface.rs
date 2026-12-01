@@ -1,8 +1,15 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use halcyon::core::app::{AppContext, AppRoot, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::event::{
-    Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PointerButton,
-    PointerEvent, PointerEventKind, PointerId, PointerType,
+    Event, EventPhase, InteractionDomains, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers,
+    PointerButton, PointerEvent, PointerEventKind, PointerId, PointerType, WindowId,
 };
+use halcyon::core::event_router::EventRouter;
+use halcyon::core::layout::FlexParams;
 use halcyon::core::paint::Color;
+use halcyon::core::theme::Theme;
 use halcyon::core::widget::{EventContext, Widget};
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::model::canvas::{CanvasEntityId, CanvasProjection};
@@ -16,7 +23,14 @@ use halcyon::model::node_graph::{
     PortTypeRegistry,
 };
 use halcyon::model::node_graph_projection::NodeGraphProjection;
+use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+use halcyon::runtime::actions::{
+    ActionClaim, ActionExposure, ActionId, ActionKey, ActionOutcome, ActionRefusal,
+    ActionRequest, ActionSubject, ActionTarget,
+};
+use halcyon::widgets::flex::Flex;
 use halcyon::widgets::label::Label;
+use halcyon::widgets::screen_host::ScreenHost;
 use halcyon::widgets::{NodeFlowSurface, NodeFlowSurfaceBinding};
 
 struct OwnerState {
@@ -681,4 +695,215 @@ fn node_flow_surface_read_only_allows_view_state_but_rejects_mutation() {
         binding.take_intents().as_slice(),
         [NodeEditorIntent::Session(SessionIntent::SetViewport(_))]
     ));
+}
+
+struct MountedGraphScreen {
+    host: ScreenHost,
+    owners: Rc<RefCell<[OwnerState; 2]>>,
+    bindings: [NodeFlowSurfaceBinding; 2],
+    mounted: Rc<Cell<Option<[NodeId; 2]>>>,
+}
+
+impl Screen for MountedGraphScreen {
+    fn take_rebuild_flag(&mut self) -> bool {
+        false
+    }
+
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        let row = cx.mount_child(Box::new(Flex::row()));
+        self.mounted.set(Some(std::array::from_fn(|index| {
+            let surface = NodeFlowSurface::new(self.bindings[index].clone());
+            let node = cx.tree.add_child(row, Box::new(surface), None, 0);
+            cx.tree.set_flex(node, FlexParams::flexible(1.0));
+            cx.register_action_provider(node).unwrap();
+            node
+        })));
+        &mut self.host
+    }
+
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        let mut owners = self.owners.borrow_mut();
+        for (binding, owner) in self.bindings.iter().zip(owners.iter_mut()) {
+            let intents = binding.take_intents();
+            if intents.is_empty() {
+                continue;
+            }
+            for intent in intents {
+                match intent {
+                    NodeEditorIntent::Graph(transaction) => {
+                        owner.document.apply(transaction, graph_context(&owner.catalog, &owner.registry)).unwrap();
+                    }
+                    NodeEditorIntent::Session(intent) => owner.apply_session(intent),
+                    unexpected => panic!("unexpected command intent: {unexpected:?}"),
+                }
+            }
+            publish(binding, owner);
+            cx.app.invalidate_actions();
+        }
+    }
+}
+
+struct CommandBlockingScreen(ScreenHost);
+
+impl Screen for CommandBlockingScreen {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        cx.mount_child(Box::new(Label::new("Commands blocked")));
+        &mut self.0
+    }
+}
+
+fn node_flow_subject(tree: &WidgetTree, node: NodeId, request: &ActionRequest) -> ActionSubject {
+    let ActionClaim::Present { subject, .. } = tree.node(node).unwrap().widget()
+        .evaluate_action(request, None)
+    else {
+        panic!("live NodeFlow command owner must publish its subject");
+    };
+    subject
+}
+
+#[test]
+fn node_flow_action_two_mounts_isolate_subjects_and_refuse_retired_targets() {
+    let owners = Rc::new(RefCell::new(std::array::from_fn(|_| {
+        let mut owner = owner_state();
+        owner.session.selection.replace(CanvasEntityId::Node(owner.source_id));
+        owner.session.viewport.transform.zoom = 2.0;
+        owner
+    })));
+    let bindings = [
+        NodeFlowSurfaceBinding::default(),
+        NodeFlowSurfaceBinding::new(NodeFlowConfig { read_only: true, ..Default::default() }),
+    ];
+    for (binding, owner) in bindings.iter().zip(owners.borrow().iter()) {
+        publish(binding, owner);
+    }
+
+    let mounted = Rc::new(Cell::new(None));
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+    let mut app = AppRoot::new(AppContext::new(Theme::dark()), root);
+    app.push_screen(Box::new(MountedGraphScreen {
+        host: ScreenHost::new(), owners: owners.clone(), bindings: bindings.clone(),
+        mounted: mounted.clone(),
+    }));
+    app.rebuild_active_view(&mut tree);
+    let [left, right] = mounted.get().unwrap();
+    let mut router = EventRouter::new();
+    let mut domains = InteractionDomains::new();
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let delete = ActionKey::unit(ActionId::NODE_FLOW_DELETE_SELECTED).request(());
+    let reset = ActionKey::unit(ActionId::NODE_FLOW_RESET_VIEW).request(());
+
+    let right_provider = tree.action_provider(right).unwrap();
+    let left_provider = tree.action_provider(left).unwrap();
+    assert_ne!(left_provider, right_provider);
+    let old_left = node_flow_subject(&tree, left, &delete);
+    let initial_right_reset = node_flow_subject(&tree, right, &reset);
+    assert_ne!(old_left, node_flow_subject(&tree, right, &delete));
+    let right_delete = ActionExposure::new(delete.clone(), ActionTarget::current_subject(right_provider.clone()));
+    let left_delete = ActionExposure::new(delete.clone(), ActionTarget::contextual());
+    {
+        let mut owners = owners.borrow_mut();
+        let owner = &mut owners[0];
+        owner.session.selection.clear();
+        publish(&bindings[0], owner);
+        owner.session.selection.replace(CanvasEntityId::Node(owner.source_id));
+        publish(&bindings[0], owner);
+    }
+    let restored_left = node_flow_subject(&tree, left, &delete);
+    assert_ne!(old_left, restored_left, "retired eligibility must not revive the initial subject");
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text,
+            ActionExposure::new(delete.clone(), ActionTarget::explicit(left_provider.clone(), old_left))),
+        ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime),
+    );
+
+    let right_id = tree.widget_id_for_node(right).unwrap();
+    router.request_focus_for_widget(&mut tree, right_id, domains.primary_state_mut());
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, left_delete.clone()),
+        ActionOutcome::Rejected(ActionRefusal::Disabled(None)),
+        "read-only contextual refusal must not be resolved at the other mounted document",
+    );
+    assert_eq!(owners.borrow().each_ref().map(|owner| owner.document.nodes().count()), [2, 2]);
+
+    let left_id = tree.widget_id_for_node(left).unwrap();
+    router.request_focus_for_widget(&mut tree, left_id, domains.primary_state_mut());
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, right_delete),
+        ActionOutcome::Rejected(ActionRefusal::Disabled(None)),
+        "explicit target remains right while the left provider is focused",
+    );
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, left_delete),
+        ActionOutcome::Handled,
+    );
+    app.flush_pending_actions_all(&mut tree);
+    assert_eq!(owners.borrow().each_ref().map(|owner| owner.document.nodes().count()), [1, 2]);
+
+    let right_reset = ActionExposure::new(reset.clone(), ActionTarget::explicit(right_provider.clone(), initial_right_reset.clone()));
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, right_reset.clone()),
+        ActionOutcome::Handled,
+    );
+    app.flush_pending_actions_all(&mut tree);
+    assert_eq!(owners.borrow().each_ref().map(|owner| owner.session.viewport.transform.zoom), [2.0, 1.0]);
+
+    {
+        let mut owners = owners.borrow_mut();
+        let left_owner = &mut owners[0];
+        left_owner.session.selection.replace(CanvasEntityId::Node(left_owner.sink_id));
+        publish(&bindings[0], left_owner);
+        let right_owner = &mut owners[1];
+        let logical_id = right_owner.document.graph().id;
+        right_owner.document = NodeGraphDocument::from_serializable(right_owner.document.to_serializable()).unwrap();
+        assert_eq!(right_owner.document.graph().id, logical_id);
+        publish(&bindings[1], right_owner);
+    }
+    tree.invalidate_actions();
+    let obsolete = ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text,
+            ActionExposure::new(delete.clone(), ActionTarget::explicit(left_provider, restored_left))),
+        obsolete,
+        "a prior selected set cannot be transferred to the newly selected node",
+    );
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, right_reset),
+        obsolete,
+        "reusing a persisted graph id does not keep an old document subject alive",
+    );
+
+    let explicit = ActionExposure::new(reset.clone(), ActionTarget::current_subject(right_provider.clone()));
+    let secondary = WindowId(1);
+    domains.register_window(secondary);
+    domains.set_active_window(Some(secondary));
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, explicit.clone()),
+        ActionOutcome::Rejected(ActionRefusal::BlockedContext),
+    );
+    domains.set_active_window(Some(WindowId::PRIMARY));
+    app.open_modal(Box::new(CommandBlockingScreen(ScreenHost::new())));
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(tree.action_provider(right), Some(right_provider.clone()));
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, explicit),
+        ActionOutcome::Rejected(ActionRefusal::BlockedContext),
+    );
+    assert!(app.close_modal());
+    app.rebuild_active_view(&mut tree);
+
+    let right_reset = ActionExposure::new(
+        reset.clone(),
+        ActionTarget::explicit(right_provider.clone(), node_flow_subject(&tree, right, &reset)),
+    );
+    let old_widget = tree.widget_id_for_node(right).unwrap();
+    tree.replace_widget_only(right, Box::new(NodeFlowSurface::new(bindings[1].clone())));
+    assert_eq!(tree.widget_id_for_node(right), Some(old_widget));
+    assert_ne!(tree.action_provider(right), Some(right_provider));
+    assert_eq!(
+        app.invoke_action_in_domain(&mut tree, &mut router, &mut domains, &mut text, right_reset),
+        obsolete,
+        "a same-node replacement must retire the old component provider",
+    );
+    assert!(bindings.iter().all(|binding| binding.take_intents().is_empty()));
 }

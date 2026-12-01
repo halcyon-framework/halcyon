@@ -37,6 +37,16 @@ impl DropdownMenuController {
         self.surface.show(items);
     }
 
+    pub(crate) fn show_actions(
+        &mut self,
+        anchor: RectF,
+        items: Vec<MenuItem>,
+        slots: &[MenuItemId],
+    ) {
+        self.anchor_rect = Some(anchor);
+        self.surface.show_projected_actions(items, slots.iter().copied());
+    }
+
     /// Close and fully reset. Items and anchor cleared, no state survives.
     pub fn dismiss(&mut self) {
         self.anchor_rect = None;

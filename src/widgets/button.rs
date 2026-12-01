@@ -15,6 +15,7 @@ use crate::core::appearance::{
     UnresolvedAppearance, UnresolvedButtonStyle,
 };
 use crate::core::event::{CursorIcon, Event, EventPhase, PointerButton, PointerEventKind, PointerType};
+use crate::core::icon::{IconId, IconSize};
 use crate::core::layout::{
     Borders, Constraints, LayoutResult, Margins, Padding, compute_box_model, shrink_constraints,
 };
@@ -36,6 +37,7 @@ use crate::renderer::image_binding::{
 use crate::renderer::sdf_material_status::{
     CHAMPAGNE_V4_RADIUS, ChampagneV4Basis, SdfMaterialRevision, SdfMaterialSource,
 };
+use crate::runtime::actions::{ActionActivationToken, ActionMark, ActionProjection};
 use crate::utils::id::WidgetInternalId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,6 +432,11 @@ pub struct Button {
     default_relief_published: bool,
     /// SPEC-HAL-207: Binding for click emission via ChangeWriter.
     binding: Option<(BindingKey, ChangeWriter)>,
+    action_enrolled: bool,
+    action_projection: Option<ActionProjection>,
+    action_gate_revision: u64,
+    pointer_action: Option<ActionActivationToken>,
+    keyboard_action: Option<ActionActivationToken>,
 }
 
 impl Button {
@@ -551,6 +558,11 @@ impl Button {
             pending_ordinary_appearance: None,
             default_relief_published: false,
             binding: None,
+            action_enrolled: false,
+            action_projection: None,
+            action_gate_revision: 0,
+            pointer_action: None,
+            keyboard_action: None,
         }
     }
 
@@ -590,6 +602,11 @@ impl Button {
             pending_ordinary_appearance: None,
             default_relief_published: false,
             binding: None,
+            action_enrolled: false,
+            action_projection: None,
+            action_gate_revision: 0,
+            pointer_action: None,
+            keyboard_action: None,
         }
     }
 
@@ -609,14 +626,82 @@ impl Button {
         self.enabled
     }
 
+    pub(crate) fn action_gate_revision(&self) -> u64 { self.action_gate_revision }
+
+    pub(crate) fn can_enroll_action(&self) -> bool {
+        self.on_click.is_none() && self.binding.is_none()
+    }
+
+    pub(crate) fn set_action_enrolled(&mut self, enrolled: bool) {
+        if self.action_enrolled != enrolled {
+            self.action_enrolled = enrolled;
+            self.pointer_activation.cancel();
+            self.keyboard_activation_retired |= self.keyboard_pulse_active.get();
+            self.pointer_action = None;
+            self.keyboard_action = None;
+        }
+    }
+
+    pub(crate) fn set_action_projection(&mut self, projection: Option<ActionProjection>) -> bool {
+        if self.action_projection == projection {
+            return false;
+        }
+        let token_changed = self.action_projection.as_ref().map(|p| p.activation)
+            != projection.as_ref().map(|p| p.activation);
+        if token_changed {
+            self.pointer_action = None;
+            self.keyboard_action = None;
+        }
+        let previous = std::mem::replace(&mut self.action_projection, projection);
+        self.content_from_projection(previous.as_ref()) != self.action_content()
+    }
+
+    fn action_activation(&self) -> Option<ActionActivationToken> {
+        self.action_projection.as_ref().map(|projection| projection.activation)
+    }
+
+    fn activate(&mut self, cx: &mut EventContext, activation: Option<ActionActivationToken>) {
+        if self.action_enrolled {
+            if let Some(token) = activation {
+                cx.emit_action_activation(token);
+            }
+        } else {
+            if let Some(callback) = &mut self.on_click {
+                callback();
+            }
+            if let Some((key, writer)) = &self.binding {
+                writer.set_bool(*key, true);
+            }
+        }
+    }
+
+    fn action_content(&self) -> (ActionMark, Option<IconId>, Option<&str>) {
+        self.content_from_projection(self.action_projection.as_ref())
+    }
+
+    fn content_from_projection<'a>(
+        &self, projection: Option<&'a ActionProjection>,
+    ) -> (ActionMark, Option<IconId>, Option<&'a str>) {
+        let Some(projection) = projection else {
+            return (ActionMark::None, None, None);
+        };
+        let caption = projection.facts.label.as_deref().or_else(|| {
+            self.text.as_ref().is_some_and(String::is_empty).then_some(projection.label.as_str())
+        });
+        (projection.facts.mark, projection.icon, caption)
+    }
+
     fn contains_local_point(&self, (x, y): (f32, f32)) -> bool {
         x >= 0.0 && x <= self.layout_bounds.width && y >= 0.0 && y <= self.layout_bounds.height
     }
 
     pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        if self.enabled != enabled { self.action_gate_revision += 1; }
         self.enabled = enabled;
         self.appearance_pending = true;
         if !enabled {
+            self.pointer_action = None;
+            self.keyboard_action = None;
             self.pointer_activation.cancel();
             self.keyboard_activation_retired |= self.keyboard_pulse_active.get();
             self.keyboard_pulse_active.set(false);
@@ -1180,7 +1265,7 @@ impl Widget for Button {
                 &metrics,
                 cx.theme.typography.baseline_offset,
             );
-            if let Some(ref text) = self.text {
+            if let Some(text) = self.action_content().2.or(self.text.as_deref()) {
                 let run = cx
                     .text_engine
                     .shape_styled(text, self.typography.as_ref(), font_size)
@@ -1196,7 +1281,18 @@ impl Widget for Button {
         };
 
         // SPEC-HAL-010: Final size from box model
-        let box_model = compute_box_model(child_size, Margins::zero(), Borders::none(), padding);
+        let (mark, icon, caption) = self.action_content();
+        let glyph_width = IconSize::S.logical_px() + cx.theme.spacing.s;
+        let slots = u8::from(mark != ActionMark::None) + u8::from(icon.is_some());
+        let caption_width = if self.child.is_some() {
+            caption.map_or(child_size.width, |caption| {
+                cx.text_engine.shape(caption, cx.theme.typography.font_size).width
+            })
+        } else {
+            child_size.width
+        };
+        let content = Size::new(caption_width + f32::from(slots) * glyph_width, child_size.height);
+        let box_model = compute_box_model(content, Margins::zero(), Borders::none(), padding);
         self.layout_bounds = constraints.constrain(box_model.size);
         // SPEC-HAL-086 Stage 2: Return LayoutResult (no overflow)
         LayoutResult::fit(self.layout_bounds)
@@ -1374,10 +1470,11 @@ impl Widget for Button {
             }
 
             // Existing content paths retain their text and typography owners.
+            let (mark, icon, caption) = self.action_content();
             let label_text: Option<(String, f32, Option<crate::core::paragraph::TextStyle>)> =
-                if let Some(ref text) = self.text {
+                if let Some(text) = caption.or(self.text.as_deref()) {
                     Some((
-                        text.clone(),
+                        text.to_owned(),
                         cx.theme.typography.font_size,
                         self.typography.clone(),
                     ))
@@ -1400,12 +1497,16 @@ impl Widget for Button {
                     .text_engine
                     .shape_styled(&text, typography.as_ref(), font_size)
                     .expect("UI-TYPOGRAPHY-INPUT: Button paint input failed");
-                let label_x = rect.x
+                let glyph_size = IconSize::S.logical_px();
+                let glyph_width = glyph_size + cx.theme.spacing.s;
+                let slots = u8::from(mark != ActionMark::None) + u8::from(icon.is_some());
+                let content_width = run.width + f32::from(slots) * glyph_width;
+                let mut label_x = rect.x
                     + match self.caption_alignment {
-                        TextAlign::Center => (rect.width - run.width) * 0.5,
+                        TextAlign::Center => (rect.width - content_width) * 0.5,
                         TextAlign::Left => appearance.metrics().padding.left,
                         TextAlign::Right => {
-                            rect.width - appearance.metrics().padding.right - run.width
+                            rect.width - appearance.metrics().padding.right - content_width
                         }
                     };
                 let metrics = cx
@@ -1421,6 +1522,22 @@ impl Widget for Button {
                     )
                     + self.text_offset_y;
                 let label_y = baseline_y - metrics.ascent;
+                let mark_icon = match mark {
+                    ActionMark::On => Some(IconId::CHECK),
+                    ActionMark::Mixed => Some(IconId::MINUS),
+                    ActionMark::Off | ActionMark::None => None,
+                };
+                for (reserved, glyph) in [(mark != ActionMark::None, mark_icon), (icon.is_some(), icon)] {
+                    if let Some(glyph) = glyph.and_then(|id| cx.icon_registry.get(id)) {
+                        cx.scene.push_icon(
+                            glyph, label_x, rect.center().y - glyph_size * 0.5,
+                            glyph_size, content_color, BUTTON_CONTENT_Z_INDEX,
+                        );
+                    }
+                    if reserved {
+                        label_x += glyph_width;
+                    }
+                }
                 cx.text_engine.draw(
                     &run,
                     label_x,
@@ -1484,6 +1601,7 @@ impl Widget for Button {
                     if !self.pointer_activation.begin(pe.id) {
                         return false;
                     }
+                    self.pointer_action = self.action_activation();
 
                     // SPEC-HAL-011: On PointerDown inside rect → Pressed + capture
                     self.state = ButtonState::Pressed;
@@ -1560,16 +1678,11 @@ impl Widget for Button {
                     let inside = self.contains_local_point(pe.local_pos);
 
                     let activation_eligible = self.pointer_activation.take();
+                    let activation = self.pointer_action.take();
 
                     // Only a surviving primary press can activate on release.
                     if activation_eligible && inside {
-                        if let Some(callback) = &mut self.on_click {
-                            callback();
-                        }
-                        // SPEC-HAL-207: Emit via FormBinder binding
-                        if let Some((key, writer)) = &self.binding {
-                            writer.set_bool(*key, true);
-                        }
+                        self.activate(cx, activation);
                     }
 
                     // Always reset to Normal on Up
@@ -1630,13 +1743,8 @@ impl Widget for Button {
                 self.pending_pressed_animation = Some((anim, cx.has_animation()));
 
                 // SPEC-HAL-011: Fire on_click — matches mouse PointerUp inside.
-                if let Some(callback) = &mut self.on_click {
-                    callback();
-                }
-                // SPEC-HAL-207: Emit via FormBinder binding.
-                if let Some((key, writer)) = &self.binding {
-                    writer.set_bool(*key, true);
-                }
+                let activation = self.keyboard_action.take();
+                self.activate(cx, activation);
                 true
             }
             _ => false,
@@ -1673,6 +1781,8 @@ impl Widget for Button {
 
         // SPEC-HAL-112 INV-H2: Focus loss cancels either activation lifetime.
         let pointer_active = self.pointer_activation.take();
+        self.pointer_action = None;
+        self.keyboard_action = None;
         if pointer_active || self.keyboard_pulse_active.get() {
             self.keyboard_pulse_active.set(false);
             self.state = if self.hovered {
@@ -1700,6 +1810,7 @@ impl Widget for Button {
         if !self.pointer_activation.owns(pointer_id) || !self.pointer_activation.take() {
             return;
         }
+        self.pointer_action = None;
         // INV-H2: Cancel only the pointer lifetime; a held keyboard press is
         // independent and must still activate on its own valid release.
         let keyboard_pressed = self.keyboard_pulse_active.get();
@@ -1746,6 +1857,7 @@ impl Widget for Button {
             return;
         }
         self.keyboard_pulse_active.set(true);
+        self.keyboard_action = self.action_activation();
 
         // SPEC-HAL-021-A: Mirror mouse PointerDown press-in animation
         // (35ms EaseOut, pressed_t 0→1). After completion pressed_t stays

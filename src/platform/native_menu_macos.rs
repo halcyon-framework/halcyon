@@ -10,7 +10,8 @@ use objc2::runtime::AnyObject;
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
 use objc2_app_kit::{
     NSAlternateKeyMask, NSApplication, NSBackspaceCharacter, NSCarriageReturnCharacter,
-    NSCommandKeyMask, NSControlKeyMask, NSControlStateValueOff, NSControlStateValueOn,
+    NSCommandKeyMask, NSControlKeyMask, NSControlStateValueMixed, NSControlStateValueOff,
+    NSControlStateValueOn,
     NSDeleteCharacter, NSDownArrowFunctionKey, NSEndFunctionKey, NSEventModifierFlags,
     NSF1FunctionKey, NSF2FunctionKey, NSF3FunctionKey, NSF4FunctionKey, NSF5FunctionKey,
     NSF6FunctionKey, NSF7FunctionKey, NSF8FunctionKey, NSF9FunctionKey, NSF10FunctionKey,
@@ -21,17 +22,18 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSProcessInfo, NSString};
 
 use crate::core::app::UiWakeHandle;
-use crate::core::event::{BindingKey, KeyCode};
+use crate::core::event::{BindingKey, KeyCode, Modifiers};
 use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::model::menu_model::MenuModel;
+use crate::model::menu_model::{MenuActivation, MenuModel};
 use crate::platform::menu_host::MenuHost;
-use crate::runtime::actions::{ActionRegistry, Shortcut};
+use crate::runtime::actions::{ActionMark, ActionRegistry, Shortcut};
 
 const ESCAPE_KEY_EQUIVALENT: u32 = 0x001b;
 
 #[derive(Clone)]
 struct MenuTargetIvars {
-    activations: Rc<RefCell<Vec<MenuItemId>>>,
+    activations: Rc<RefCell<Vec<MenuActivation>>>,
+    installed: Rc<RefCell<HashMap<isize, MenuActivation>>>,
     roles: Rc<ApplicationRoles>,
 }
 
@@ -113,8 +115,17 @@ declare_class!(
                 return;
             }
             let tag = unsafe { sender.tag() };
-            if tag >= 0 {
-                self.ivars().activations.borrow_mut().push(tag as MenuItemId);
+            let installed = self.ivars().installed.try_borrow().ok()
+                .and_then(|items| items.get(&tag).copied());
+            if let Some(activation) = installed
+                && let Ok(mut activations) = self.ivars().activations.try_borrow_mut()
+            {
+                activations.push(activation);
+                if let Ok(wake) = self.ivars().roles.wake.try_borrow()
+                    && let Some(wake) = wake.as_ref()
+                {
+                    let _ = wake.wake();
+                }
             }
         }
 
@@ -128,18 +139,22 @@ declare_class!(
 
 impl HalcyonMenuTarget {
     fn new(
-        activations: Rc<RefCell<Vec<MenuItemId>>>,
+        activations: Rc<RefCell<Vec<MenuActivation>>>,
+        installed: Rc<RefCell<HashMap<isize, MenuActivation>>>,
         roles: Rc<ApplicationRoles>,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
         let this = mtm.alloc();
-        let this = this.set_ivars(MenuTargetIvars { activations, roles });
+        let this = this.set_ivars(MenuTargetIvars { activations, installed, roles });
         unsafe { msg_send_id![super(this), init] }
     }
 }
 
 pub struct MacOsMenuHost {
-    activations: Rc<RefCell<Vec<MenuItemId>>>,
+    activations: Rc<RefCell<Vec<MenuActivation>>>,
+    installed: Rc<RefCell<HashMap<isize, MenuActivation>>>,
+    next_tag: isize,
+    native_equivalents_allowed: bool,
     roles: Rc<ApplicationRoles>,
     target: Retained<HalcyonMenuTarget>,
     items: HashMap<MenuItemId, Retained<NSMenuItem>>,
@@ -153,11 +168,17 @@ impl MacOsMenuHost {
         let mtm =
             MainThreadMarker::new().expect("MacOsMenuHost must be created on the main thread");
         let activations = Rc::new(RefCell::new(Vec::new()));
+        let installed = Rc::new(RefCell::new(HashMap::new()));
         let roles = Rc::new(ApplicationRoles::new());
-        let target = HalcyonMenuTarget::new(Rc::clone(&activations), roles.clone(), mtm);
+        let target = HalcyonMenuTarget::new(
+            Rc::clone(&activations), Rc::clone(&installed), roles.clone(), mtm,
+        );
 
         Self {
             activations,
+            installed,
+            next_tag: 1,
+            native_equivalents_allowed: true,
             roles,
             target,
             items: HashMap::new(),
@@ -173,11 +194,10 @@ impl MacOsMenuHost {
         title: &str,
         items: &[MenuItem],
         model: &MenuModel,
-        registry: &ActionRegistry,
     ) {
         let title_item = make_item(title, None, "");
         let submenu = make_menu(title, self.mtm);
-        self.project_items(&submenu, items, model, registry);
+        self.project_items(&submenu, items, model);
         title_item.setSubmenu(Some(&submenu));
         main_menu.addItem(&title_item);
     }
@@ -187,7 +207,6 @@ impl MacOsMenuHost {
         menu: &NSMenu,
         items: &[MenuItem],
         model: &MenuModel,
-        registry: &ActionRegistry,
     ) {
         for item in items {
             match item {
@@ -202,43 +221,11 @@ impl MacOsMenuHost {
                     submenu,
                     ..
                 } => {
-                    let action_id = model.bound_action(*id);
-                    let selector = action_id.map(|_| sel!(halcyonMenuItemActivated:));
-                    let shortcut = action_id
-                        .and_then(|bound| registry.actions.get(&bound))
-                        .and_then(|action| action.shortcut)
-                        .and_then(shortcut_projection);
-                    let key = shortcut.as_ref().map(|(key, _)| key.as_str()).unwrap_or("");
-                    let menu_item = make_item(label, selector, key);
-
-                    unsafe {
-                        menu_item.setTag(*id as isize);
-                        menu_item.setEnabled(
-                            model
-                                .item_state(*id)
-                                .map(|state| state.enabled)
-                                .unwrap_or(!*disabled),
-                        );
-                        if selector.is_some() {
-                            let target: &AnyObject = self.target.as_super().as_super();
-                            menu_item.setTarget(Some(target));
-                        }
-                        if let Some(state) = model.item_state(*id).and_then(|state| state.checked) {
-                            menu_item.setState(if state {
-                                NSControlStateValueOn
-                            } else {
-                                NSControlStateValueOff
-                            });
-                        }
-                    }
-
-                    if let Some((_, modifiers)) = shortcut {
-                        menu_item.setKeyEquivalentModifierMask(modifiers);
-                    }
+                    let menu_item = self.make_product_item(model, *id, label, !*disabled);
 
                     if let Some(children) = submenu {
                         let child_menu = make_menu(label, self.mtm);
-                        self.project_items(&child_menu, children, model, registry);
+                        self.project_items(&child_menu, children, model);
                         menu_item.setSubmenu(Some(&child_menu));
                     }
 
@@ -247,6 +234,36 @@ impl MacOsMenuHost {
                 }
             }
         }
+    }
+
+    fn make_product_item(
+        &mut self, model: &MenuModel, id: MenuItemId, label: &str, enabled: bool,
+    ) -> Retained<NSMenuItem> {
+        let bound = model.bound_action(id).is_some();
+        let installed = bound.then(|| model.activation_for(id)).flatten();
+        let item = make_item(
+            model.item_label(id).unwrap_or(label),
+            bound.then(|| sel!(halcyonMenuItemActivated:)),
+            "",
+        );
+        unsafe {
+            if let Some(activation) = installed {
+                let tag = self.next_tag;
+                self.next_tag = tag.checked_add(1).expect("native menu projection exhausted");
+                self.installed.borrow_mut().insert(tag, activation);
+                item.setTag(tag);
+            } else {
+                item.setTag(-1);
+            }
+            if bound {
+                let target: &AnyObject = self.target.as_super().as_super();
+                item.setTarget(Some(target));
+            }
+            item.setEnabled(model.item_state(id).map_or(enabled, |state| state.enabled));
+            item.setHidden(model.item_hidden(id));
+            item.setState(native_mark(model.item_mark(id)));
+        }
+        item
     }
 }
 
@@ -272,6 +289,7 @@ impl MenuHost for MacOsMenuHost {
 
     fn install(&mut self, model: &MenuModel, registry: &ActionRegistry) {
         self.items.clear();
+        self.installed.borrow_mut().clear();
 
         let main_menu = make_menu("", self.mtm);
         let app = NSApplication::sharedApplication(self.mtm);
@@ -283,15 +301,16 @@ impl MenuHost for MacOsMenuHost {
             self.mtm,
         );
         for title in model.titles() {
-            self.project_title(&main_menu, &title.title, &title.items, model, registry);
+            self.project_title(&main_menu, &title.title, &title.items, model);
         }
 
         app.setMainMenu(Some(&main_menu));
         self.main_menu = Some(main_menu);
+        self.sync_bindings(model, registry);
     }
 
     fn sync_item(&mut self, model: &MenuModel, id: MenuItemId) {
-        let Some(item) = self.items.get(&id) else {
+        let Some(item) = self.items.get(&id).cloned() else {
             return;
         };
         let Some(state) = model.item_state(id) else {
@@ -301,21 +320,76 @@ impl MenuHost for MacOsMenuHost {
             return;
         };
 
-        unsafe {
+        let tag = unsafe { item.tag() };
+        let previous = self.installed.borrow().get(&tag).copied();
+        let current = model.bound_action(id).and_then(|_| model.activation_for(id));
+        if previous != current
+            && let Some(menu) = unsafe { item.menu() }
+        {
+            // A tracked item never changes the represented activation. Cancel
+            // tracking before installing the replacement with a fresh native tag.
+            unsafe { menu.cancelTrackingWithoutAnimation() };
+            self.installed.borrow_mut().remove(&tag);
+            let replacement = self.make_product_item(model, id, label, state.enabled);
+            unsafe {
+                let index = menu.indexOfItem(&item);
+                menu.removeItem(&item);
+                menu.insertItem_atIndex(&replacement, index);
+            }
+            self.items.insert(id, replacement);
+        } else {
+          unsafe {
             item.setTitle(&NSString::from_str(label));
             item.setEnabled(state.enabled);
-            if let Some(checked) = state.checked {
-                item.setState(if checked {
-                    NSControlStateValueOn
-                } else {
-                    NSControlStateValueOff
-                });
-            }
+            item.setHidden(model.item_hidden(id));
+            item.setState(native_mark(model.item_mark(id)));
+          }
         }
     }
 
     fn drain_activations(&mut self) -> Vec<MenuItemId> {
+        self.drain_qualified_activations().into_iter().map(MenuActivation::id).collect()
+    }
+
+    fn drain_qualified_activations(&mut self) -> Vec<MenuActivation> {
         std::mem::take(&mut self.activations.borrow_mut())
+    }
+
+    fn set_native_equivalents_allowed(&mut self, allowed: bool) {
+        self.native_equivalents_allowed = allowed;
+    }
+
+    fn sync_bindings(&mut self, model: &MenuModel, registry: &ActionRegistry) {
+        let shortcuts = self.items.keys().filter_map(|&id| {
+            if !self.native_equivalents_allowed || model.activation_for(id).is_none() {
+                return None;
+            }
+            let shortcut = model.item_shortcut(id, registry)?;
+            let modifiers = Modifiers {
+                ctrl: shortcut.ctrl, alt: shortcut.alt, shift: shortcut.shift, meta: shortcut.meta,
+            };
+            // Keep reserved structural/plain input and competing physical
+            // patterns on the ordinary routed path.
+            if !(modifiers.meta || modifiers.ctrl)
+                || !matches!(shortcut.key, BindingKey::Logical(KeyCode::Character(_)))
+                || registry.binding_registry.has_effective_physical_binding(modifiers)
+            {
+                return None;
+            }
+            Some((id, shortcut_projection(shortcut)?))
+        }).collect::<HashMap<_, _>>();
+        for (&id, item) in &self.items {
+            let shortcut = shortcuts.get(&id).filter(|candidate| {
+                // Multiple installed command instances cannot share a
+                // native equivalent and let AppKit pick the semantic target.
+                shortcuts.values().filter(|other| *other == *candidate).count() == 1
+            });
+            let (key, modifiers) = shortcut.map_or(("", NSEventModifierFlags::empty()), |(key, mods)| {
+                (key.as_str(), *mods)
+            });
+            unsafe { item.setKeyEquivalent(&NSString::from_str(key)) };
+            item.setKeyEquivalentModifierMask(modifiers);
+        }
     }
 
     fn occupies_in_window_bar(&self) -> bool {
@@ -337,6 +411,14 @@ fn make_menu(title: &str, mtm: MainThreadMarker) -> Retained<NSMenu> {
         menu.setAutoenablesItems(false);
     }
     menu
+}
+
+fn native_mark(mark: ActionMark) -> isize {
+    match mark {
+        ActionMark::On => NSControlStateValueOn,
+        ActionMark::Mixed => NSControlStateValueMixed,
+        ActionMark::Off | ActionMark::None => NSControlStateValueOff,
+    }
 }
 
 fn install_application_menu(
@@ -443,6 +525,9 @@ fn shortcut_projection(shortcut: Shortcut) -> Option<(String, NSEventModifierFla
     let BindingKey::Logical(logical_key) = shortcut.key else {
         return None;
     };
+    if matches!(logical_key, KeyCode::Character(c) if !c.is_ascii() || c.is_ascii_uppercase()) {
+        return None;
+    }
     let key = key_equivalent(logical_key)?;
     let mut modifiers = NSEventModifierFlags::empty();
 
@@ -521,6 +606,7 @@ mod tests {
         let roles = Rc::new(ApplicationRoles::new());
         let target = MenuTargetIvars {
             activations: Rc::new(RefCell::new(Vec::new())),
+            installed: Rc::new(RefCell::new(HashMap::new())),
             roles: roles.clone(),
         };
         target.roles.request_quit();

@@ -4,7 +4,10 @@ use super::super::views::inspector::TaskForm;
 use super::super::views::projects::{mount_projects, scope_for_node};
 use super::super::views::tasks::{TaskSource, mount_task_list, sort_field, sort_key};
 use super::super::views::{mounted_mut, set_label};
-use super::overlays::{MenuCommand, NewTask, PlannerMenu, TaskCommand, TaskContextMenu, TaskTargets, confirm_delete};
+use super::overlays::{
+    APPLY, CANCEL, DELETE, NEW_TASK, SET_COMPLETED, TASK_ACTIONS, MenuCommand, NewTask,
+    PlannerMenu, TaskActionSubject, TaskCommand, TaskContextMenu, TaskTargets, confirm_delete,
+};
 use super::tour::{TodoTour, TourAction, TourControls, TourHint};
 use chrono::Local;
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
@@ -18,6 +21,10 @@ use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::engines::cell_source::Severity;
 use halcyon::model::dialog::DialogHandle;
 use halcyon::prelude::{Button, Flex, Label, TextField};
+use halcyon::runtime::actions::{
+    ActionClaim, ActionContinuation, ActionDefinition, ActionExposure, ActionFacts, ActionId,
+    ActionOutcome, ActionProviderId, ActionRefusal, ActionRequest, ActionSubject, ActionTarget,
+};
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::dropdown_menu::DropdownMenu;
 use halcyon::widgets::list_view::{ListView, RowId};
@@ -113,13 +120,14 @@ mod context_tests {
         let mut modals = ModalStack::new();
         let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
 
-        todo.open_task_context(&mut cx, anchor, Point::new(15.0, 25.0), ids.to_vec());
-        assert!(matches!(cx.app.take_nav_queue().as_slice(), [NavCommand::OpenModal(_)]));
-        let menu = todo.task_context.take().unwrap();
-        assert!(menu.is_current(&todo.model.borrow()));
+        let subject = {
+            let planner = todo.model.borrow();
+            TaskActionSubject::captured(&ids.map(|id| planner.task(id).unwrap()))
+        };
+        assert!(subject.admitted(&todo.model.borrow(), None));
         todo.settle_task_command(&mut cx, TaskCommand::SetCompleted(true), targets.clone());
         assert!(todo.model.borrow().task(hidden).unwrap().completed);
-        assert!(!menu.is_current(&todo.model.borrow()));
+        assert!(!subject.admitted(&todo.model.borrow(), None));
 
         todo.settle_task_command(&mut cx, TaskCommand::Delete, targets.clone());
         assert!(matches!(cx.app.take_nav_queue().as_slice(), [NavCommand::OpenModal(_)]));
@@ -288,6 +296,7 @@ struct Mounted {
     order_input: u64,
     order_revision: Option<OrderRevision>,
     inspector: Option<TaskForm>,
+    new_inspector_commands: Option<[NodeId; 2]>,
     selection_available: bool,
     progress: NodeId,
     completion: NodeId,
@@ -350,12 +359,11 @@ impl Mounted {
             inspector
         });
         inspector.project(tree, model, id);
-        inspector.project_actions(tree, model.borrow().has_draft(id), || {
-            [
-                button("Apply", true, intents, move || Intent::Apply(id)),
-                button("Cancel", true, intents, move || Intent::Cancel(id)),
-            ]
-        });
+        if let Some(nodes) = inspector.project_actions(tree, model.borrow().has_draft(id), || {
+            [Button::with_text("Apply"), Button::with_text("Cancel")]
+        }) {
+            self.new_inspector_commands = Some(nodes);
+        }
     }
 
     fn project(
@@ -472,6 +480,16 @@ impl Mounted {
 struct PendingDelete {
     targets: TaskTargets,
     dialog: DialogHandle,
+    continuation: Option<ActionContinuation>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CommandFacts {
+    current: Option<TaskId>,
+    inspected: Option<TaskId>,
+    order_revision: u64,
+    editor_revision: u64,
+    delete_pending: bool,
 }
 
 pub struct TodoScreen {
@@ -488,6 +506,8 @@ pub struct TodoScreen {
     delete: Option<PendingDelete>,
     dark: bool,
     rebuild: bool,
+    action_provider: Option<ActionProviderId>,
+    published_commands: Option<CommandFacts>,
 }
 
 impl TodoScreen {
@@ -506,6 +526,8 @@ impl TodoScreen {
             delete: None,
             dark: false,
             rebuild: true,
+            action_provider: None,
+            published_commands: None,
         }
     }
 
@@ -529,18 +551,15 @@ impl TodoScreen {
     }
 
     fn settle_menu(&mut self, cx: &mut ScreenContext<'_>) {
-        // Drain each independent sink before preparing new captured command facts.
-        for command in [self.actions_menu.result(), self.sort_menu.result()]
-            .into_iter()
-            .flatten()
-        {
+        // Sorting remains a view configuration transaction.
+        if let Some(command) = self.sort_menu.result() {
             self.settle_command(cx, command);
         }
     }
 
     fn settle_command(&mut self, cx: &mut ScreenContext<'_>, command: MenuCommand) {
         match command {
-            MenuCommand::Tasks(command, targets) => self.settle_task_command(cx, command, targets),
+            MenuCommand::Tasks(command, targets) => { self.settle_task_command(cx, command, targets); }
             MenuCommand::Sort(field, direction) => {
                 if let (Some(mount), Some(tree)) = (&self.mounted, cx.tree.as_deref_mut()) {
                     mount.request_sort(tree, field, direction);
@@ -549,10 +568,10 @@ impl TodoScreen {
         }
     }
 
-    fn settle_task_command(&mut self, cx: &mut ScreenContext<'_>, command: TaskCommand, targets: TaskTargets) {
+    fn settle_task_command(&mut self, cx: &mut ScreenContext<'_>, command: TaskCommand, targets: TaskTargets) -> ActionOutcome {
         let mut model = self.model.borrow_mut();
-        if !targets.admitted(&model) {
-            return;
+        if targets.ids().is_empty() || !targets.admitted(&model) {
+            return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         }
         let ids = targets.ids();
         let count = ids.len();
@@ -579,6 +598,9 @@ impl TodoScreen {
                 self.notify(cx, message);
             }
             TaskCommand::Delete => {
+                if self.delete.is_some() {
+                    return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
+                }
                 let label = if let [id] = ids {
                     format!("“{}”", model.task(*id).expect("admitted menu target").title)
                 } else {
@@ -587,9 +609,14 @@ impl TodoScreen {
                 drop(model);
                 self.tour.obscured = true;
                 let dialog = confirm_delete(cx, label, count > 1);
-                self.delete = Some(PendingDelete { targets, dialog });
+                let continuation = cx.defer_current_action();
+                self.delete = Some(PendingDelete { targets, dialog, continuation });
+                if let Some(token) = continuation {
+                    return ActionOutcome::Deferred(token);
+                }
             }
         }
+        ActionOutcome::Handled
     }
 
     fn open_task_context(&mut self, cx: &mut ScreenContext<'_>, id: TaskId, point: Point, targets: Vec<TaskId>) {
@@ -600,7 +627,7 @@ impl TodoScreen {
         let tasks: Option<Vec<_>> = targets.iter().map(|&id| model.task(id)).collect();
         if let Some(tasks) = tasks {
             self.tour.obscured = true;
-            self.task_context = Some(TaskContextMenu::open(cx, id, point, &tasks));
+            self.task_context = TaskContextMenu::open(cx, id, point, &tasks);
         }
     }
 
@@ -627,10 +654,7 @@ impl TodoScreen {
     fn settle_task_context(&mut self, cx: &mut ScreenContext<'_>) {
         self.retire_stale_context(cx);
         let Some(menu) = &self.task_context else { return };
-        if let Some(command) = menu.result() {
-            self.task_context = None;
-            self.settle_command(cx, command);
-        } else if !menu.is_open() {
+        if !menu.is_open() {
             self.task_context = None;
         }
     }
@@ -643,20 +667,29 @@ impl TodoScreen {
             return;
         }
         let pending = self.delete.take().unwrap();
-        if pending.dialog.pressed_key().as_deref() != Some("delete") {
+        let accepted = pending.dialog.pressed_key().as_deref() == Some("delete");
+        if let Some(token) = pending.continuation {
+            cx.settle_action_confirmation(token, accepted);
             return;
         }
+        if accepted {
+            self.delete_tasks(cx, pending.targets);
+        }
+    }
+
+    fn delete_tasks(&mut self, cx: &mut ScreenContext<'_>, targets: TaskTargets) -> ActionOutcome {
         let mut model = self.model.borrow_mut();
-        if !pending.targets.admitted(&model) {
-            return;
+        if targets.ids().is_empty() || !targets.admitted(&model) {
+            return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         }
-        let ids = pending.targets.ids();
+        let ids = targets.ids();
         for &id in ids {
             model.delete(id);
         }
         drop(model);
         let message = if ids.len() == 1 { "Task deleted.".into() } else { format!("{} tasks deleted.", ids.len()) };
         self.notify(cx, message);
+        ActionOutcome::Handled
     }
 
     fn settle(&mut self, cx: &mut ScreenContext<'_>, intent: Intent) {
@@ -762,26 +795,45 @@ impl TodoScreen {
         }
     }
 
-    fn project_menus(&mut self, tree: &mut WidgetTree) {
+    fn project_menus(&mut self, tree: &mut WidgetTree, app: Option<&mut halcyon::core::app::AppContext>) {
         let Some(mount) = &self.mounted else {
             return;
         };
         let multiple =
             mounted_mut::<ListView<TaskSource>>(tree, mount.tasks).selection_count() > 1;
-        let items = {
+        let items = (self.action_provider.is_some() && app.is_some()).then(|| {
             let planner = self.model.borrow();
             self.actions_menu
                 .prepare_task(planner.current().and_then(|id| planner.task(id)), multiple)
-        };
+        }).flatten();
         if let Some(items) = items {
-            mounted_mut::<DropdownMenu>(tree, mount.actions).set_actions(items);
-            tree.mark_paint_dirty(mount.actions);
+            let bindings = self.actions_menu.action_bindings(self.action_provider.as_ref().unwrap());
+            app.unwrap().set_action_dropdown_bindings(tree, mount.actions, items, bindings)
+                .expect("unique task command leaves");
         }
         let (field, direction) = mount.confirmed_sort(tree);
         if let Some(items) = self.sort_menu.prepare_sort(field, direction) {
             mounted_mut::<DropdownMenu>(tree, mount.sort).set_actions(items);
             tree.mark_paint_dirty(mount.sort);
             self.tour.signal(TourAction::FilterOrSort);
+        }
+    }
+
+    fn publish_command_facts(&mut self, cx: &mut ScreenContext<'_>) {
+        let facts = {
+            let planner = self.model.borrow();
+            CommandFacts { current: planner.current(), inspected: self.inspected,
+                order_revision: planner.order_input_revision(), editor_revision: planner.editor_revision(),
+                delete_pending: self.delete.is_some() }
+        };
+        if self.published_commands.replace(facts) != Some(facts) {
+            cx.invalidate_actions();
+        }
+    }
+
+    fn project_settled_inspector(&mut self, cx: &mut ScreenContext<'_>) {
+        if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
+            mount.project_inspector(tree, &self.model, self.inspected, &self.intents);
         }
     }
 
@@ -845,6 +897,127 @@ fn tour_primary(controls: TourControls, intents: &Rc<RefCell<Vec<Intent>>>) -> B
 }
 
 impl Screen for TodoScreen {
+    fn action_definitions(&self) -> &[ActionDefinition] { &TASK_ACTIONS }
+
+    fn default_action_request(&self, id: ActionId) -> Option<ActionRequest> {
+        if id == SET_COMPLETED.id() {
+            let planner = self.model.borrow();
+            let task = planner.task(planner.current()?)?;
+            return Some(SET_COMPLETED.request(!task.completed));
+        }
+        TASK_ACTIONS.iter().find(|definition| definition.id == id)?.unit_request()
+    }
+
+    fn evaluate_action(&self, request: &ActionRequest, exact: Option<&ActionSubject>) -> ActionClaim {
+        if NEW_TASK.arguments(request).is_some() {
+            return if exact.is_none_or(|subject| *subject == ActionSubject::unit()) {
+                ActionClaim::present(ActionSubject::unit(), ActionFacts::enabled())
+            } else {
+                ActionClaim::Rejected(ActionRefusal::InvalidRequest)
+            };
+        }
+        let inspector = APPLY.arguments(request).is_some() || CANCEL.arguments(request).is_some();
+        let command = TaskCommand::from_request(request);
+        if !inspector && command.is_none() {
+            return ActionClaim::Absent;
+        }
+        let planner = self.model.borrow();
+        let subject = if let Some(subject) = exact {
+            let Some(target) = subject.value::<TaskActionSubject>() else {
+                return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+            };
+            if inspector != matches!(target, TaskActionSubject::Inspected(_)) {
+                return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+            }
+            subject.clone()
+        } else {
+            let selected = if inspector {
+                self.inspected.map(TaskActionSubject::Inspected)
+            } else {
+                planner.current().map(TaskActionSubject::Focused)
+            };
+            let Some(target) = selected else {
+                return ActionClaim::present(ActionSubject::unit(), ActionFacts::disabled(None));
+            };
+            ActionSubject::new(target)
+        };
+        let target = subject.value::<TaskActionSubject>().unwrap();
+        if !target.admitted(&planner, self.inspected) {
+            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        }
+        let mut facts = if matches!(target, TaskActionSubject::Inspected(id) if !planner.has_draft(*id))
+            || matches!(command, Some(TaskCommand::Delete)) && self.delete.is_some()
+        {
+            ActionFacts::disabled(None)
+        } else {
+            ActionFacts::enabled()
+        };
+        if matches!(command, Some(TaskCommand::SetCompleted(false))) {
+            facts = facts.with_label("Reopen");
+        }
+        ActionClaim::present(subject, facts)
+    }
+
+    fn execute_action(
+        &mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject,
+    ) -> ActionOutcome {
+        let outcome = if NEW_TASK.arguments(request).is_some() {
+            self.settle(cx, Intent::NewTask);
+            ActionOutcome::Handled
+        } else if let Some(target) = subject.value::<TaskActionSubject>() {
+            match target {
+                TaskActionSubject::Inspected(id) => {
+                    if APPLY.arguments(request).is_some() {
+                        self.settle(cx, Intent::Apply(*id));
+                        if self.model.borrow().has_draft(*id) {
+                            ActionOutcome::Rejected(ActionRefusal::InvalidRequest)
+                        } else {
+                            self.project_settled_inspector(cx);
+                            ActionOutcome::Handled
+                        }
+                    } else if CANCEL.arguments(request).is_some() {
+                        self.settle(cx, Intent::Cancel(*id));
+                        self.project_settled_inspector(cx);
+                        ActionOutcome::Handled
+                    } else { ActionOutcome::Rejected(ActionRefusal::InvalidRequest) }
+                }
+                _ => match (TaskCommand::from_request(request), target.targets()) {
+                    (Some(command), Some(targets)) => self.settle_task_command(cx, command, targets),
+                    _ => ActionOutcome::Rejected(ActionRefusal::InvalidRequest),
+                },
+            }
+        } else { ActionOutcome::Rejected(ActionRefusal::InvalidRequest) };
+        self.publish_command_facts(cx);
+        outcome
+    }
+
+    fn complete_action(
+        &mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject,
+    ) -> ActionOutcome {
+        if DELETE.arguments(request).is_none() {
+            return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
+        }
+        let Some(targets) = subject.value::<TaskActionSubject>().and_then(TaskActionSubject::targets) else {
+            return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
+        };
+        let outcome = self.delete_tasks(cx, targets);
+        self.publish_command_facts(cx);
+        outcome
+    }
+
+    fn evaluate_action_confirmation(&self, request: &ActionRequest, subject: &ActionSubject) -> ActionClaim {
+        if DELETE.arguments(request).is_none() {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+        }
+        let Some(targets) = subject.value::<TaskActionSubject>().and_then(TaskActionSubject::targets) else {
+            return ActionClaim::Rejected(ActionRefusal::InvalidRequest);
+        };
+        if targets.ids().is_empty() || !targets.admitted(&self.model.borrow()) {
+            return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
+        }
+        ActionClaim::present(subject.clone(), ActionFacts::enabled())
+    }
+
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         if let Some(menu) = self.task_context.take() {
             menu.dismiss();
@@ -956,10 +1129,12 @@ impl Screen for TodoScreen {
         );
         let new_task = tree.add_child(
             commands,
-            Box::new(button("New task", true, &self.intents, || Intent::NewTask)),
+            Box::new(Button::with_text("New task")),
             None,
             0,
         );
+        cx.app.bind_action_button(tree, new_task, ActionExposure::new(NEW_TASK.request(()), ActionTarget::contextual()))
+            .expect("ordinary mounted new task Button");
         let tip = tree.add_child(
             commands,
             Box::new(TooltipHost::new("Actions for the focused task")),
@@ -975,6 +1150,7 @@ impl Screen for TodoScreen {
             None,
             0,
         );
+        cx.app.enroll_action_dropdown(tree, actions).expect("ordinary mounted task DropdownMenu");
         tree.set_flex(tip, FlexParams::fixed(80.0));
         let sort = tree.add_child(
             commands,
@@ -1078,6 +1254,7 @@ impl Screen for TodoScreen {
             order_input: 0,
             order_revision: None,
             inspector: None,
+            new_inspector_commands: None,
             selection_available: self.model.borrow().current().is_some(),
             progress,
             completion,
@@ -1086,7 +1263,7 @@ impl Screen for TodoScreen {
         };
         mounted.project(tree, &self.model, &self.status, &self.intents, &mut self.inspected);
         self.mounted = Some(mounted);
-        self.project_menus(tree);
+        self.project_menus(tree, Some(cx.app));
         self.project_tour(tree);
         &mut self.placeholder
     }
@@ -1099,6 +1276,8 @@ impl Screen for TodoScreen {
         self.actions_menu.dismiss();
         self.sort_menu.dismiss();
         self.tour.end();
+        self.action_provider = None;
+        self.published_commands = None;
         if let Some(menu) = self.task_context.take() {
             menu.dismiss();
         }
@@ -1109,6 +1288,7 @@ impl Screen for TodoScreen {
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        self.action_provider = cx.action_provider();
         self.tour.obscured = !cx.modals.is_empty();
         if let Some(tree) = cx.tree.as_deref_mut() {
             self.capture_edits(tree);
@@ -1130,8 +1310,14 @@ impl Screen for TodoScreen {
             self.tour.signal(TourAction::Context);
         }
         if let Some(tree) = cx.tree.as_deref_mut() {
+            if let Some(nodes) = self.mounted.as_mut().and_then(|mount| mount.new_inspector_commands.take()) {
+                for (node, key) in nodes.into_iter().zip([APPLY, CANCEL]) {
+                    cx.app.bind_action_button(tree, node, ActionExposure::new(key.request(()), ActionTarget::contextual()))
+                        .expect("ordinary mounted inspector action Button");
+                }
+            }
             self.project_context_row(tree);
-            self.project_menus(tree);
+            self.project_menus(tree, Some(cx.app));
             self.project_tour(tree);
         }
         if let Some(form) = self
@@ -1142,6 +1328,7 @@ impl Screen for TodoScreen {
             form.sync_choices(cx)
                 .expect("live task form choices synchronize at the post-route owner boundary");
         }
+        self.publish_command_facts(cx);
     }
 
     fn update(&mut self, tree: &mut WidgetTree) {
@@ -1152,7 +1339,7 @@ impl Screen for TodoScreen {
         {
             self.tour.signal(TourAction::Project);
         }
-        self.project_menus(tree);
+        self.project_menus(tree, None);
         self.project_tour(tree);
     }
 

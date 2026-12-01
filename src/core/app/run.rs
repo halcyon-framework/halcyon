@@ -1686,7 +1686,10 @@ impl App {
                         );
 
                         // Process navigation commands
-                        app_root.process_nav_queue();
+                        app_root.process_nav_queue_with_actions(
+                            &mut widget_tree, &mut event_router,
+                            interaction_domains.primary_state_mut(), renderer.text_engine_mut(),
+                        );
 
                         #[cfg(target_arch = "wasm32")]
                         if let Some((navigation, coordinator, participant)) = web_navigation.as_mut() {
@@ -1944,6 +1947,9 @@ impl App {
                             renderer.text_engine_mut(), composite_frame_time,
                         );
 
+                        app_root.observe_action_route(&widget_tree, interaction_domains.primary_state());
+                        app_root.publish_action_exposures(&mut widget_tree);
+                        app_root.publish_menu_host(&mut widget_tree);
                         if widget_tree.has_pending_widget_availability() {
                             debug_assert!(interaction_domains.active_window() == Some(WindowId::PRIMARY)
                                 || interaction_domains.active_window().is_none());

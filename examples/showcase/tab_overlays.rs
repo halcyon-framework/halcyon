@@ -430,6 +430,11 @@ fn child_sculpted_rect(
 }
 
 impl ShowcaseScreen {
+    pub(super) fn push_showcase_toast(&mut self, cx: &mut ScreenContext<'_>) {
+        cx.push_toast("Overlay toast from AppRoot queue.", 4000, None);
+        self.overlay_status = "Toast pushed".to_string();
+    }
+
     pub(super) fn overlay_child_state(&self) -> String {
         match self.composition {
             ShowcaseComposition::Hosted => HOSTED_CHILD_UNAVAILABLE.to_string(),
@@ -630,12 +635,18 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree.replace_widget_only(
-            toast_button_host,
-            Box::new(
-                Button::new(toast_button_label).with_binding("overlay_push_toast", writer.clone()),
-            ),
-        );
+        let toast = Button::new(toast_button_label);
+        if self.composition == ShowcaseComposition::Standalone {
+            cx.tree.replace_widget_only(toast_button_host, Box::new(toast));
+            cx.bind_action_button(toast_button_host, menu::toast_action(menu::PUSH_TOAST))
+                .expect("Push Toast mounts one ordinary Button");
+        } else {
+            // Embedded compositions delegate app command ownership to their host.
+            cx.tree.replace_widget_only(
+                toast_button_host,
+                Box::new(toast.with_binding("overlay_push_toast", writer.clone())),
+            );
+        }
 
         let action_toast_button_host =
             cx.tree
@@ -1264,7 +1275,9 @@ impl ShowcaseScreen {
             if b.bool("overlay_open_strict_dialog").take().is_some() {
                 open_strict_dialog = true;
             }
-            if b.bool("overlay_push_toast").take().is_some() {
+            if self.composition != ShowcaseComposition::Standalone
+                && b.bool("overlay_push_toast").take().is_some()
+            {
                 push_toast = true;
             }
             if b.bool("overlay_push_action_toast").take().is_some() {
@@ -1346,8 +1359,7 @@ impl ShowcaseScreen {
         }
 
         if push_toast {
-            cx.push_toast("Overlay toast from AppRoot queue.", 4000, None);
-            self.overlay_status = "Toast pushed".to_string();
+            self.push_showcase_toast(cx);
             self.needs_rebuild = true;
         }
 

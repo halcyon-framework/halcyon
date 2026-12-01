@@ -440,7 +440,7 @@ pub struct PointerEvent {
 }
 
 /// Key codes (simplified for now, can be extended)
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyCode {
     /// No logical key was supplied. Physical identity remains independent.
     Unknown,
@@ -479,7 +479,7 @@ pub enum KeyCode {
 }
 
 /// Framework-owned keyboard positions, independent of layout and composed text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum PhysicalKeyCode {
     #[default]
     Unknown,
@@ -625,7 +625,7 @@ impl PhysicalKeyCode {
 }
 
 /// Canonical binding identity. Neither variant is an alias for the other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum BindingKey {
     Logical(KeyCode),
     Physical(PhysicalKeyCode),

@@ -1,6 +1,6 @@
 use crate::core::app::UiWakeHandle;
 use crate::model::menu_item::MenuItemId;
-use crate::model::menu_model::MenuModel;
+use crate::model::menu_model::{MenuActivation, MenuModel};
 use crate::runtime::actions::ActionRegistry;
 
 pub trait MenuHost {
@@ -14,6 +14,18 @@ pub trait MenuHost {
     fn install(&mut self, model: &MenuModel, registry: &ActionRegistry);
     fn sync_item(&mut self, model: &MenuModel, id: MenuItemId);
     fn drain_activations(&mut self) -> Vec<MenuItemId>;
+    /// Built-in hosts override this with the installed item's qualification.
+    /// An ID-only custom host remains usable for legacy actions.
+    fn drain_qualified_activations(&mut self) -> Vec<MenuActivation> {
+        self.drain_activations().into_iter().map(MenuActivation::legacy_transport).collect()
+    }
+
+    /// Refresh platform equivalents when the authoritative binding view changes.
+    fn sync_bindings(&mut self, _model: &MenuModel, _registry: &ActionRegistry) {}
+
+    /// AppRoot supplies whether raw input has a competing context authority.
+    fn set_native_equivalents_allowed(&mut self, _allowed: bool) {}
+
     fn occupies_in_window_bar(&self) -> bool;
 }
 

@@ -77,7 +77,7 @@ impl AppRoot {
     /// Stage 6: Calls on_leave on old top (if any), then on_enter on new screen.
     pub fn push_screen(&mut self, screen: Box<dyn Screen>) {
         // 1. Pop old top temporarily to call on_leave (avoids double borrow)
-        if let Some(mut old_top) = self.screens.pop() {
+        if let Some(mut old_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
                     composite_editors: None,
@@ -86,17 +86,17 @@ impl AppRoot {
                     modals: &mut self.modals,
                     tree: None,
                 };
-                old_top.on_leave(&mut cx);
+                old_top.screen.on_leave(&mut cx);
             }
             // Put it back
-            self.screens.push(old_top);
+            self.screens.push_entry(old_top);
         }
 
         // 2. Push new screen
         self.screens.push(screen);
 
         // 3. Pop new screen temporarily to call on_enter
-        if let Some(mut new_top) = self.screens.pop() {
+        if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
                     composite_editors: None,
@@ -105,10 +105,10 @@ impl AppRoot {
                     modals: &mut self.modals,
                     tree: None,
                 };
-                new_top.on_enter(&mut cx);
+                new_top.screen.on_enter(&mut cx);
             }
             // Put it back
-            self.screens.push(new_top);
+            self.screens.push_entry(new_top);
         }
     }
 
@@ -131,7 +131,7 @@ impl AppRoot {
         }
 
         // 2. Pop new top temporarily to call on_enter (if any)
-        if let Some(mut new_top) = self.screens.pop() {
+        if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
                     composite_editors: None,
@@ -140,10 +140,10 @@ impl AppRoot {
                     modals: &mut self.modals,
                     tree: None,
                 };
-                new_top.on_enter(&mut cx);
+                new_top.screen.on_enter(&mut cx);
             }
             // Put it back
-            self.screens.push(new_top);
+            self.screens.push_entry(new_top);
         }
 
         // Stage 12: Mark the new top for rebuild
@@ -178,7 +178,7 @@ impl AppRoot {
         self.screens.push(screen);
 
         // 3. Pop new screen temporarily to call on_enter
-        if let Some(mut new_top) = self.screens.pop() {
+        if let Some(mut new_top) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
                     composite_editors: None,
@@ -187,10 +187,10 @@ impl AppRoot {
                     modals: &mut self.modals,
                     tree: None,
                 };
-                new_top.on_enter(&mut cx);
+                new_top.screen.on_enter(&mut cx);
             }
             // Put it back
-            self.screens.push(new_top);
+            self.screens.push_entry(new_top);
         }
 
         old
@@ -321,7 +321,7 @@ impl AppRoot {
     /// The palette allows searching and executing actions via keyboard shortcuts.
     pub fn open_action_palette(&mut self) {
         let modal = Box::new(crate::core::action_palette_modal::ActionPaletteModal::new());
-        self.open_modal(modal);
+        self.context.queue_nav(NavCommand::OpenModal(modal));
     }
 
     /// Stage 6: Initialize the first screen's lifecycle.
@@ -333,7 +333,7 @@ impl AppRoot {
     /// push_screen/pop_screen/replace_screen handle lifecycle automatically.
     pub fn initialize_screens(&mut self) {
         // Pop screen temporarily to call on_enter (avoids double borrow)
-        if let Some(mut screen) = self.screens.pop() {
+        if let Some(mut screen) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
                     composite_editors: None,
@@ -342,10 +342,10 @@ impl AppRoot {
                     modals: &mut self.modals,
                     tree: None,
                 };
-                screen.on_enter(&mut cx);
+                screen.screen.on_enter(&mut cx);
             }
             // Put it back
-            self.screens.push(screen);
+            self.screens.push_entry(screen);
         }
     }
 
@@ -383,6 +383,11 @@ impl AppRoot {
         // Use pop_entry to get the entry with rebuild flag, not just the screen.
         // Stage 15: OR entry.needs_rebuild with screen.take_rebuild_flag() so screens
         // can trigger rebuild purely via their internal flag.
+        if self.screens.stack.last().is_some_and(|entry| entry.needs_rebuild)
+            || self.modals.top_entry().is_some_and(|entry| entry.needs_rebuild)
+        {
+            self.index_screen_actions();
+        }
         if let Some(mut entry) = self.screens.pop_entry() {
             let mut needs = entry.needs_rebuild;
             if !needs {
@@ -427,6 +432,7 @@ impl AppRoot {
                     "INV-REBUILD-ROOT: Screen::build must mount exactly one root widget"
                 );
                 self.base_screen_node = mounted_children.first().copied();
+                entry.mounted_node = self.base_screen_node;
 
                 // Mark root dirty so layout re-runs for new children
                 tree.mark_layout_dirty(self.root_node);
@@ -597,7 +603,7 @@ impl AppRoot {
     /// AppRoot phase as action flushing — never layout or paint.
     /// 1. Install the application model once per replacement (INV-G1).
     /// 2. Mirror dirty item state to the host (INV-A5).
-    /// 3. Drain activations and dispatch through the Action System (INV-E1/E2).
+    /// 3. Buffer qualified activations for the ordered Action System drain (INV-E1/E2).
     /// 4. In-window: apply staged projection and mark the bar layout-dirty
     ///    (SPEC-HAL-158: dirty authority lives here, never in the widget).
     pub(super) fn sync_menu_host(&mut self, tree: &mut WidgetTree) {
@@ -605,6 +611,23 @@ impl AppRoot {
             tracing::info!(target: "halcyon::native_quit", "HAL333_QUIT menu_sync_exit");
             return;
         }
+        self.publish_menu_host(tree);
+        let action_window = self.action_window_is_admitted();
+        let Some(host) = self.menu_host.as_mut() else { return; };
+        let activations = host.drain_qualified_activations();
+        for activation in activations {
+            if !action_window { break; }
+            let Some(model) = self.context.menu_model.as_ref() else { break; };
+            if !model.admits_activation(activation) {
+                continue;
+            }
+            self.context.queue_menu_action(activation);
+        }
+    }
+
+    pub(super) fn publish_menu_host(&mut self, tree: &mut WidgetTree) {
+        if self.context.exit_requested() { return; }
+        let (native_allowed, native_changed) = self.native_action_bindings_view();
         let Some(host) = self.menu_host.as_mut() else {
             return;
         };
@@ -612,43 +635,21 @@ impl AppRoot {
         {
             let context = &mut self.context;
             if let Some(model) = context.menu_model.as_mut() {
+                model.refresh_legacy_hints(&context.registry);
+                host.set_native_equivalents_allowed(native_allowed);
+                let mut sync_bindings = native_changed;
                 if !context.menu_model_installed {
                     host.install(model, &context.registry);
                     context.menu_model_installed = true;
+                    sync_bindings = true;
                 }
                 for id in model.drain_dirty() {
                     host.sync_item(model, id);
+                    sync_bindings = true;
                 }
-            }
-        }
-
-        let activations = host.drain_activations();
-        for item_id in activations {
-            let Some(action_id) = self
-                .context
-                .menu_model
-                .as_ref()
-                .and_then(|m| m.bound_action(item_id))
-            else {
-                continue;
-            };
-            // INV-E1: menu items bind app-scope commands. Engine-ranged ids
-            // (SPEC-HAL-176) are keyboard-router territory; a menu binding
-            // one is an authoring error — rejected, never half-dispatched.
-            if action_id.is_engine_action() {
-                tracing::debug!(target: "halcyon::core::app",
-                    "SPEC-HAL-333: menu item {item_id} bound to engine action {action_id:?}; ignored"
-                );
-                continue;
-            }
-            let handler = self
-                .context
-                .registry
-                .actions
-                .get(&action_id)
-                .map(|a| a.handler);
-            if let Some(handler) = handler {
-                handler(&mut self.context);
+                if sync_bindings {
+                    host.sync_bindings(model, &context.registry);
+                }
             }
         }
 
@@ -756,7 +757,7 @@ impl AppRoot {
     /// 3. Otherwise, event falls through
     ///
     /// Note: Stage 7 introduces handle_fused_input_modal_first which wraps this.
-    pub(super) fn reserves_key(&mut self, key: &crate::core::event::KeyEvent) -> bool {
+    pub(super) fn reserves_key(&self, tree: &WidgetTree, key: &crate::core::event::KeyEvent) -> bool {
         self.shortcuts.contains_key(key)
             || self
                 .context
@@ -764,7 +765,8 @@ impl AppRoot {
                 .binding_registry
                 .lookup_key(key.key_code, key.physical_key, key.modifiers)
                 .is_some_and(|id| {
-                    !id.is_engine_action() && self.context.registry.actions.contains_key(&id)
+                    !id.is_engine_action() && self.action_shortcut_claims(tree, id)
+                        && self.action_shortcut_is_admitted(id, key.modifiers)
                 })
     }
 
@@ -928,8 +930,6 @@ impl AppRoot {
         event: &crate::core::event::FusedInputEvent,
         tree: &mut WidgetTree,
     ) -> bool {
-        use crate::core::event::FusedInputEvent;
-
         // 1. Top modal gets first crack (if any)
         //    Use pop-modify-push pattern to avoid borrow conflicts
         //    Stage 12: Use pop_entry/open_entry to preserve mounted_node
@@ -965,7 +965,7 @@ impl AppRoot {
             if self.handle_fused_input_pre(event) {
                 return true;
             }
-            return false;
+            return self.try_dispatch_action_key(event, tree);
         }
 
         // 2. Base screen gets next shot (if any)
@@ -999,39 +999,25 @@ impl AppRoot {
             return true;
         }
 
-        // 4. SPEC-HAL-020 Stage 2: Action system shortcut dispatch
-        //    After global shortcuts but before modal pointer shielding.
-        //    Only handles KeyDown events.
+        self.try_dispatch_action_key(event, tree)
+    }
+
+    fn try_dispatch_action_key(&mut self, event: &FusedInputEvent, tree: &mut WidgetTree) -> bool {
         if let FusedInputEvent::KeyDown {
+            window_id,
             key_code,
             physical_key,
             modifiers,
+            repeat: false,
             ..
         } = event
+            && *window_id == WindowId::PRIMARY
+            && !matches!(key_code, crate::core::event::KeyCode::Tab | crate::core::event::KeyCode::Escape)
+            && let Some(id) = self.context.registry.binding_registry.lookup_key(*key_code, *physical_key, *modifiers)
+            && self.action_shortcut_is_admitted(id, *modifiers)
         {
-            // SPEC-HAL-020C: Layered binding lookup
-            // Look up action via binding_registry (mutable for lazy resolve), then copy handler.
-            // SPEC-HAL-176: Skip engine-level actions (100..199) — they are dispatched by
-            // the event router which has full context (tree, domain_state, focus).
-            let handler_opt = {
-                let action_id = self.context.registry.binding_registry.lookup_key(
-                    *key_code,
-                    *physical_key,
-                    *modifiers,
-                );
-                action_id
-                    .filter(|id| !id.is_engine_action())
-                    .and_then(|id| self.context.registry.actions.get(&id))
-                    .map(|action| action.handler)
-            };
-            // If found, call handler with mutable context (no borrow conflict)
-            if let Some(handler) = handler_opt {
-                handler(&mut self.context);
-                return true;
-            }
+            return self.dispatch_bound_action(tree, id);
         }
-
-        // 6. Not handled - falls through to widget tree
         false
     }
 
@@ -1094,7 +1080,26 @@ impl AppRoot {
         tree: &mut WidgetTree,
         mut resources: Option<CompositeEditorScreenResources<'_>>,
     ) {
+        if let Some(resources) = resources.as_ref() {
+            self.observe_action_route(tree, resources.domain);
+        }
+        self.flush_screen_action_reducers(tree, resources.as_mut().map(|r| r.reborrow()));
+        self.drain_component_action_requests(tree, resources.as_mut().map(|r| r.reborrow()));
+        self.publish_action_exposures(tree);
+        self.sync_menu_host(tree);
+        self.drain_action_activations(tree, resources.as_mut().map(|r| r.reborrow()));
+        self.publish_action_exposures(tree);
+        self.publish_menu_host(tree);
+        self.sync_toast_widget(tree);
+    }
+
+    pub(super) fn flush_screen_action_reducers(
+        &mut self,
+        tree: &mut WidgetTree,
+        mut resources: Option<CompositeEditorScreenResources<'_>>,
+    ) {
         // 1. Modal flush (if any)
+        self.begin_action_settlement(true);
         if let Some(mut entry) = self.modals.pop_entry() {
             {
                 let mut cx = ScreenContext {
@@ -1113,8 +1118,10 @@ impl AppRoot {
                 self.screens.mark_top_rebuild();
             }
         }
+        self.end_action_settlement();
 
         // 2. Base screen flush (if any)
+        self.begin_action_settlement(false);
         if let Some(mut entry) = self.screens.pop_entry() {
             {
                 let mut cx = ScreenContext {
@@ -1133,9 +1140,8 @@ impl AppRoot {
                 self.screens.mark_top_rebuild();
             }
         }
+        self.end_action_settlement();
 
-        self.sync_toast_widget(tree);
-        self.sync_menu_host(tree);
     }
 
     pub(super) fn flush_pending_startup_modal_actions_inner(
@@ -1286,6 +1292,24 @@ impl AppRoot {
     /// The queue is always empty initially (no screens use nav_* helpers yet),
     /// so this is a no-op until screens start using the new API.
     pub fn process_nav_queue(&mut self) {
+        self.process_nav_queue_inner(None);
+    }
+
+    pub(super) fn process_nav_queue_with_actions(
+        &mut self, tree: &mut WidgetTree, router: &mut EventRouter,
+        domain: &mut crate::core::event::InteractionDomainState,
+        text_engine: &mut dyn crate::core::text_engine::TextEngine,
+    ) {
+        self.process_nav_queue_inner(Some(tree));
+        self.settle_chooser_action(tree, CompositeEditorScreenResources {
+            frame_time_ms: router.frame_time_ms(), router, domain, text_engine,
+        });
+        self.process_nav_queue_inner(Some(tree));
+        self.observe_action_route(tree, domain);
+        self.publish_action_exposures(tree);
+    }
+
+    pub(super) fn process_nav_queue_inner(&mut self, tree: Option<&WidgetTree>) {
         // Take queued commands from AppContext
         let cmds = self.context.take_nav_queue();
 
@@ -1316,8 +1340,12 @@ impl AppRoot {
                 NavCommand::ClearScreens => {
                     self.clear_screens();
                 }
-                NavCommand::OpenModal(modal) => {
+                NavCommand::OpenModal(mut modal) => {
+                    if let Some(tree) = tree {
+                        self.prepare_action_chooser(tree, modal.as_mut());
+                    }
                     self.open_modal(modal);
+                    self.finish_opening_action_chooser();
                 }
                 NavCommand::CloseModal => {
                     self.close_modal();

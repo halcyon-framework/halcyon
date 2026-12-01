@@ -463,15 +463,15 @@ impl TaskForm {
         tree: &mut WidgetTree,
         has_draft: bool,
         buttons: impl FnOnce() -> [Button; 2],
-    ) {
+    ) -> Option<[NodeId; 2]> {
         if !has_draft {
             if let Some(actions) = self.actions.take() {
                 tree.remove_node(actions);
             }
-            return;
+            return None;
         }
         if self.actions.is_some() {
-            return;
+            return None;
         }
         let actions = tree.add_child(
             self.fields.root,
@@ -484,11 +484,10 @@ impl TaskForm {
             None,
             0,
         );
-        for button in buttons() {
-            tree.add_child(actions, Box::new(button), None, 0);
-        }
+        let buttons = buttons().map(|button| tree.add_child(actions, Box::new(button), None, 0));
         tree.add_child(actions, Box::new(Label::new("Unapplied edits")), None, 0);
         self.actions = Some(actions);
+        Some(buttons)
     }
 
     pub(crate) fn capture_edits(&self, tree: &mut WidgetTree, model: &mut Planner) {

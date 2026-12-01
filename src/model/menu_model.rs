@@ -1,21 +1,16 @@
-// SPEC-HAL-333 Rev 3: MenuModel — single source of truth for the application menu.
-// Owns exactly three tables (INV-A1): structure (MenuItem trees, SPEC-HAL-222),
-// bindings (MenuItemId -> ActionId, SPEC-HAL-020), and live state
-// (MenuItemId -> MenuItemState). No pixels, geometry, theme, focus, or
-// platform state.
-//
-// INV-A2: the model owns all live item state; hosts mirror, never own.
-// INV-A4: command identity belongs to the Action System; no menu-local registry.
-// INV-A5: mutation applies to the model immediately and queues the item id
-//         dirty; sync is projection refresh, never an edit channel.
-// INV-A6 (Rev 3): shortcut display hints are derived at bind time from the
-//         bound Action's structured Shortcut, never authored and never
-//         stored — the menu system holds no Shortcut anywhere.
+// HAL-333: authored menu structure and local gates. Managed operation facts
+// arrive from AppRoot and are projected to the existing native/in-window hosts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::model::menu_item::{MenuItem, MenuItemId};
-use crate::runtime::actions::{ActionId, ActionRegistry};
+use crate::runtime::actions::{
+    ActionActivationToken, ActionAvailability, ActionExposure, ActionId, ActionMark,
+    ActionProjection, ActionRefusal, ActionRegistry,
+};
+#[cfg(target_os = "macos")]
+use crate::runtime::actions::Shortcut;
 
 /// Live, host-mirrored state of one item (SPEC-HAL-333 §1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,11 +26,41 @@ pub struct MenuTitle {
     pub items: Vec<MenuItem>,
 }
 
+/// Identity of one installed menu command item. Hosts carry this value with
+/// the actual activation; AppRoot is still the execution authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuActivation {
+    item: MenuItemId,
+    installed: Option<(u64, u64)>,
+    action: Option<ActionActivationToken>,
+}
+
+impl MenuActivation {
+    pub fn id(self) -> MenuItemId { self.item }
+    pub fn action_token(self) -> Option<ActionActivationToken> { self.action }
+
+    pub(crate) fn legacy_transport(item: MenuItemId) -> Self {
+        Self { item, installed: None, action: None }
+    }
+}
+
+struct ManagedItem {
+    exposure: ActionExposure,
+    projection: Option<ActionProjection>,
+}
+
 /// Single source of truth for the application menu (SPEC-HAL-333 Class A).
 pub struct MenuModel {
+    lifetime: u64,
+    managed_revision: u64,
     titles: Vec<MenuTitle>,
     /// Per-item command binding (INV-A4): MenuItemId -> ActionId.
     bindings: HashMap<MenuItemId, ActionId>,
+    legacy_admitted: HashSet<MenuItemId>,
+    managed: HashMap<MenuItemId, ManagedItem>,
+    caption_overrides: HashSet<MenuItemId>,
+    activation_revisions: HashMap<MenuItemId, u64>,
+    binding_revision: Option<(u64, usize)>,
     state: HashMap<MenuItemId, MenuItemState>,
     /// Item ids mutated since the last drain (INV-A5). Deduplicated, FIFO.
     dirty: Vec<MenuItemId>,
@@ -43,9 +68,19 @@ pub struct MenuModel {
 
 impl MenuModel {
     pub fn new() -> Self {
+        static NEXT_LIFETIME: AtomicU64 = AtomicU64::new(1);
         Self {
+            lifetime: NEXT_LIFETIME.try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                next.checked_add(1)
+            }).expect("menu model lifetime exhausted"),
+            managed_revision: 0,
             titles: Vec::new(),
             bindings: HashMap::new(),
+            legacy_admitted: HashSet::new(),
+            managed: HashMap::new(),
+            caption_overrides: HashSet::new(),
+            activation_revisions: HashMap::new(),
+            binding_revision: None,
             state: HashMap::new(),
             dirty: Vec::new(),
         }
@@ -63,29 +98,115 @@ impl MenuModel {
             title: title.to_string(),
             items,
         });
+        self.managed_revision += 1;
     }
 
-    /// Bind an activatable leaf to its Action (INV-A4). Derives the display
-    /// hint from the Action's structured Shortcut and writes it into the
-    /// item's shortcut slot (INV-A6 Rev 3) — derived output replaces any
-    /// authored hint unconditionally; an unregistered action clears the
-    /// slot. No Shortcut is stored (the Rev 2 snapshot served native key
-    /// equivalents, retired).
+    /// Bind a legacy application action to an authored menu leaf.
     pub fn bind(&mut self, id: MenuItemId, action: ActionId, registry: &ActionRegistry) {
-        self.bindings.insert(id, action);
-        let hint = registry
-            .actions
-            .get(&action)
-            .and_then(|a| a.shortcut)
-            .map(|s| s.to_display_string());
-        if let Some(MenuItem::ActionRow { shortcut: slot, .. }) = self.find_item_mut(id) {
-            *slot = hint;
+        if !self.is_leaf(id) || action.is_engine_action() {
+            return;
         }
+        let changed = self.bindings.insert(id, action) != Some(action);
+        if self.managed.remove(&id).is_some() || changed {
+            self.managed_revision += 1;
+            self.retire_activation(id);
+            self.mark_dirty(id);
+        }
+        self.publish_legacy_binding(id, action, registry);
+    }
+
+    /// Enroll one authored command leaf in the checked Action System.
+    pub fn bind_action(&mut self, id: MenuItemId, exposure: ActionExposure) -> Result<(), ActionRefusal> {
+        if !self.is_leaf(id) || exposure.request.id().is_engine_action() {
+            return Err(ActionRefusal::InvalidRequest);
+        }
+        if self.managed.get(&id).is_some_and(|item| item.exposure == exposure) {
+            return Ok(());
+        }
+        self.bindings.remove(&id);
+        self.legacy_admitted.remove(&id);
+        if let Some(state) = self.state.get_mut(&id) {
+            state.checked = None;
+        }
+        self.managed.insert(id, ManagedItem { exposure, projection: None });
+        self.managed_revision += 1;
+        self.retire_activation(id);
+        self.mark_dirty(id);
+        Ok(())
+    }
+
+    pub(crate) fn managed_bindings(&self) -> impl Iterator<Item = (MenuItemId, &ActionExposure)> {
+        self.managed.iter().map(|(&id, item)| (id, &item.exposure))
+    }
+
+    pub(crate) fn action_revision(&self) -> (u64, u64) {
+        (self.lifetime, self.managed_revision)
+    }
+
+    pub(crate) fn publish_action(&mut self, id: MenuItemId, projection: Option<ActionProjection>) {
+        let Some(item) = self.managed.get_mut(&id) else { return };
+        if item.projection == projection {
+            return;
+        }
+        let key = |projection: &Option<ActionProjection>| projection.as_ref().map(|p| {
+            (p.activation, p.facts.availability == ActionAvailability::Enabled)
+        });
+        let retire = key(&item.projection) != key(&projection);
+        item.projection = projection;
+        if retire {
+            self.retire_activation(id);
+        }
+        self.mark_dirty(id);
+    }
+
+    pub(crate) fn refresh_legacy_hints(&mut self, registry: &ActionRegistry) {
+        let revision = (registry.binding_registry.effective_revision(), registry.definition_revision());
+        if self.binding_revision.replace(revision) == Some(revision) {
+            return;
+        }
+        let bindings: Vec<_> = self.bindings.iter().map(|(&id, &action)| (id, action)).collect();
+        for (id, action) in bindings {
+            self.publish_legacy_binding(id, action, registry);
+        }
+    }
+
+    fn publish_legacy_binding(&mut self, id: MenuItemId, action: ActionId, registry: &ActionRegistry) {
+        let executable = registry.app_handler(action).is_some();
+        let changed = if executable { self.legacy_admitted.insert(id) }
+            else { self.legacy_admitted.remove(&id) };
+        if changed {
+            self.retire_activation(id);
+            self.mark_dirty(id);
+        }
+        let hint = executable.then(|| registry.binding_registry.preferred_binding(action)).flatten()
+            .map(|binding| binding.shortcut().to_display_string());
+        self.update_hint(id, hint);
+    }
+
+    fn update_hint(&mut self, id: MenuItemId, hint: Option<String>) {
+        if let Some(MenuItem::ActionRow { shortcut, .. }) = self.find_item_mut(id)
+            && *shortcut != hint
+        {
+            *shortcut = hint;
+            self.mark_dirty(id);
+        }
+    }
+
+    fn is_leaf(&self, id: MenuItemId) -> bool {
+        self.titles.iter().any(|title| matches!(
+            find_row(&title.items, id), Some(MenuItem::ActionRow { submenu: None, .. })
+        ))
+    }
+
+    fn retire_activation(&mut self, id: MenuItemId) {
+        let revision = self.activation_revisions.entry(id).or_default();
+        *revision = revision.checked_add(1).expect("menu item activation revision exhausted");
     }
 
     /// Declare an item checkable; initial value false. Build-time API:
     /// does not mark dirty. No effect on items already checkable.
     pub fn set_checkable(&mut self, id: MenuItemId) {
+        if self.managed.contains_key(&id) { return; }
         if let Some(st) = self.state.get_mut(&id) {
             if st.checked.is_none() {
                 st.checked = Some(false);
@@ -104,6 +225,8 @@ impl MenuModel {
         };
         if st.enabled != enabled {
             st.enabled = enabled;
+            self.managed_revision += 1;
+            self.retire_activation(id);
             self.mark_dirty(id);
         }
     }
@@ -112,6 +235,7 @@ impl MenuModel {
     /// set_checkable — no silent upgrade of non-checkable items. Marks
     /// dirty only when the value changes.
     pub fn set_checked(&mut self, id: MenuItemId, checked: bool) {
+        if self.managed.contains_key(&id) { return; }
         let Some(st) = self.state.get_mut(&id) else {
             return;
         };
@@ -127,7 +251,7 @@ impl MenuModel {
     /// Set the item's label in the structure tree. Marks dirty only when
     /// the value changes.
     pub fn set_label(&mut self, id: MenuItemId, label: String) {
-        let mut changed = false;
+        let mut changed = self.managed.contains_key(&id) && self.caption_overrides.insert(id);
         if let Some(MenuItem::ActionRow { label: slot, .. }) = self.find_item_mut(id) {
             if slot.as_str() != label.as_str() {
                 *slot = label;
@@ -153,10 +277,29 @@ impl MenuModel {
     }
 
     pub fn item_state(&self, id: MenuItemId) -> Option<MenuItemState> {
-        self.state.get(&id).copied()
+        let mut state = self.state.get(&id).copied()?;
+        if self.bindings.contains_key(&id) {
+            state.enabled &= self.legacy_admitted.contains(&id);
+        }
+        if let Some(item) = self.managed.get(&id) {
+            state.enabled &= item.projection.as_ref().is_some_and(|p| {
+                p.facts.availability == ActionAvailability::Enabled
+            });
+            state.checked = match self.item_mark(id) {
+                ActionMark::None => None,
+                ActionMark::On => Some(true),
+                ActionMark::Off | ActionMark::Mixed => Some(false),
+            };
+        }
+        Some(state)
     }
 
     pub fn item_label(&self, id: MenuItemId) -> Option<&str> {
+        if !self.caption_overrides.contains(&id)
+            && let Some(label) = self.managed_projection(id).and_then(|p| p.facts.label.as_deref())
+        {
+            return Some(label);
+        }
         for title in &self.titles {
             if let Some(MenuItem::ActionRow { label, .. }) = find_row(&title.items, id) {
                 return Some(label.as_str());
@@ -166,7 +309,77 @@ impl MenuModel {
     }
 
     pub fn bound_action(&self, id: MenuItemId) -> Option<ActionId> {
-        self.bindings.get(&id).copied()
+        self.managed.get(&id).map(|item| item.exposure.request.id())
+            .or_else(|| self.bindings.get(&id).copied())
+    }
+
+    pub(crate) fn managed_projection(&self, id: MenuItemId) -> Option<&ActionProjection> {
+        self.managed.get(&id)?.projection.as_ref()
+    }
+
+    pub(crate) fn is_managed(&self, id: MenuItemId) -> bool {
+        self.managed.contains_key(&id)
+    }
+
+    pub(crate) fn item_hidden(&self, id: MenuItemId) -> bool {
+        self.is_managed(id) && self.managed_projection(id)
+            .is_none_or(|p| p.facts.availability == ActionAvailability::Hidden)
+    }
+
+    pub(crate) fn item_mark(&self, id: MenuItemId) -> ActionMark {
+        if self.is_managed(id) {
+            return self.managed_projection(id).map_or(ActionMark::None, |p| p.facts.mark);
+        }
+        match self.state.get(&id).and_then(|s| s.checked) {
+            None => ActionMark::None,
+            Some(false) => ActionMark::Off,
+            Some(true) => ActionMark::On,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn item_shortcut(&self, id: MenuItemId, registry: &ActionRegistry) -> Option<Shortcut> {
+        if self.is_managed(id) {
+            return self.managed_projection(id)?.shortcut;
+        }
+        registry.binding_registry.preferred_binding(self.bound_action(id)?)
+            .map(|binding| binding.shortcut())
+    }
+
+    pub(crate) fn item_hint(&self, id: MenuItemId) -> Option<String> {
+        if self.is_managed(id) {
+            return self.managed_projection(id)?.shortcut.map(|key| key.to_display_string());
+        }
+        self.titles.iter().find_map(|title| match find_row(&title.items, id) {
+            Some(MenuItem::ActionRow { shortcut, .. }) => shortcut.clone(),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn item_icon(&self, id: MenuItemId) -> Option<crate::core::icon::IconId> {
+        self.managed_projection(id)?.icon
+    }
+
+    pub fn activation_for(&self, id: MenuItemId) -> Option<MenuActivation> {
+        if !self.is_leaf(id) || !self.item_state(id)?.enabled {
+            return None;
+        }
+        let action = self.managed_projection(id).map(|p| p.activation);
+        Some(MenuActivation {
+            item: id,
+            installed: Some((self.lifetime, *self.activation_revisions.get(&id).unwrap_or(&0))),
+            action,
+        })
+    }
+
+    pub(crate) fn admits_activation(&self, activation: MenuActivation) -> bool {
+        let Some(current) = self.activation_for(activation.id()) else { return false };
+        if activation.installed.is_none() {
+            // Existing custom hosts returning only an item ID cannot activate
+            // a managed exposure, which requires an installed qualification.
+            return !self.is_managed(activation.id());
+        }
+        activation == current
     }
 
     // ------------------------------------------------------------------

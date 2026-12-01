@@ -1727,3 +1727,34 @@ Documentation acceptance consists of coherent authority and status, complete
 coverage of the six decisions, valid references, explicit owner boundaries,
 and reviewable acceptance criteria. Runtime correctness, actual rendered
 quality, and final product visual approval remain separately evidenced facts.
+
+## Action System completion relationship — 2026-12-01
+
+**Status: Adopted / Binding clarification.** Section 5's existing
+ownership and one-operation/multiple-exposure rules remain controlling.
+The completed semantic admission, availability publication, target
+qualification and execution contracts are owned by HAL-020A/B/C/D.
+The dated managed-action extension of HAL-333 qualifies section 5.2's
+app-only menu restriction for enrolled requests, not for engine IDs or
+arbitrary domain access. A command surface can use these actual managed
+capabilities when implemented; it does not gain a separate action,
+state, target or gesture owner. Section 20's source observations remain
+historical baseline evidence, not a claim that the completion exists.
+No Toolbar implementation or new product semantics is adopted by
+this cross-reference.
+
+## Concrete Toolbar component — 2026-12-01
+
+**Status: Adopted / Binding extension.**
+[SPEC-HAL-405](SPEC-HAL-405-Toolbar-and-Tool-Groups.md) establishes the
+ordinary retained Toolbar and ToolGroup component, its actual tree
+construction, grouped layout, Scroll/Wrap constrained-space policies,
+Theme appearance and concrete consumer acceptance. This extends
+the earlier composition vocabulary into a real widget contract.
+HAL-404's semantic scope, placement, persistence, presentation,
+mechanical affordance and lifetime laws remain controlling.
+HAL-020A/B/C/D continue to own enrolled command admission, shared
+availability and execution. This extension adds no toolbar-local
+action or value owner, docking runtime or arbitrary widget-to-menu
+conversion. The source observations in section 20 remain historical;
+design adoption is not implementation evidence.

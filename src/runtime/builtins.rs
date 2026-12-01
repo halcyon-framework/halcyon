@@ -51,7 +51,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     let noop: ActionHandler = |_cx| {};
 
     // Spatial navigation
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::FOCUS_LEFT,
         name: "Focus Left",
         description: "Move focus to nearest widget to the left",
@@ -60,7 +60,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope: ActionScope::Global,
         handler: noop,
     });
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::FOCUS_RIGHT,
         name: "Focus Right",
         description: "Move focus to nearest widget to the right",
@@ -69,7 +69,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope: ActionScope::Global,
         handler: noop,
     });
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::FOCUS_UP,
         name: "Focus Up",
         description: "Move focus to nearest widget above",
@@ -78,7 +78,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope: ActionScope::Global,
         handler: noop,
     });
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::FOCUS_DOWN,
         name: "Focus Down",
         description: "Move focus to nearest widget below",
@@ -89,7 +89,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     });
 
     // Structural navigation
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::FOCUS_NEXT,
         name: "Focus Next",
         description: "Move focus to next widget in tab order",
@@ -98,7 +98,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope: ActionScope::Global,
         handler: noop,
     });
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::FOCUS_PREV,
         name: "Focus Previous",
         description: "Move focus to previous widget in tab order",
@@ -109,7 +109,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     });
 
     // Mode transitions
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::ENTER_WIDGET,
         name: "Enter Widget",
         description: "Enter capture mode or push focus scope",
@@ -118,7 +118,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope: ActionScope::Global,
         handler: noop,
     });
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::RELEASE_CAPTURE,
         name: "Release Capture",
         description: "Release keyboard capture, return to navigation mode",
@@ -127,7 +127,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
         scope: ActionScope::Global,
         handler: noop,
     });
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::EXIT_SCOPE,
         name: "Exit Scope",
         description: "Pop current focus scope level",
@@ -138,7 +138,7 @@ pub fn register_builtin_actions(registry: &mut ActionRegistry) {
     });
 
     // Activation
-    registry.add(Action {
+    registry.add_engine_metadata(Action {
         id: ActionId::ACTIVATE,
         name: "Activate",
         description: "Activate focused widget without mode change",

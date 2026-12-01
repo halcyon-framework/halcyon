@@ -22,6 +22,8 @@ use halcyon::widgets::panel::Panel;
 use halcyon::widgets::tabular_view::intents::SortDirection;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
+use halcyon::runtime::actions::{ActionDefinition, ActionExposure, ActionId, ActionKey, ActionProviderId, ActionRequest, ActionSchema, ActionSubject, ActionTarget};
 
 #[derive(Clone)]
 pub(super) enum MenuCommand {
@@ -34,6 +36,76 @@ pub(super) enum TaskCommand {
     Duplicate,
     SetCompleted(bool),
     Delete,
+}
+
+pub(super) const NEW_TASK: ActionKey<()> = ActionKey::unit(ActionId(3101));
+pub(super) const DUPLICATE: ActionKey<()> = ActionKey::unit(ActionId(3102));
+pub(super) const SET_COMPLETED: ActionKey<bool> = ActionKey::parameterized(
+    ActionId(3103), ActionSchema { name: "todo.set-completed", version: 1 },
+);
+pub(super) const DELETE: ActionKey<()> = ActionKey::unit(ActionId(3104));
+pub(super) const APPLY: ActionKey<()> = ActionKey::unit(ActionId(3105));
+pub(super) const CANCEL: ActionKey<()> = ActionKey::unit(ActionId(3106));
+
+pub(super) static TASK_ACTIONS: [ActionDefinition; 6] = [
+    NEW_TASK.definition("todo.new-task", "New task", "Open the new task form", "TODO"),
+    DUPLICATE.definition("todo.duplicate", "Duplicate", "Duplicate the qualified tasks", "TODO"),
+    SET_COMPLETED.definition("todo.set-completed", "Mark completed", "Set committed task completion", "TODO"),
+    DELETE.definition("todo.delete", "Delete", "Review and confirm deletion of the qualified tasks", "TODO"),
+    APPLY.definition("todo.apply", "Apply", "Validate and apply the inspected task's draft", "TODO"),
+    CANCEL.definition("todo.cancel", "Cancel", "Discard the inspected task's draft", "TODO"),
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum TaskActionSubject {
+    Focused(TaskId),
+    Captured { ids: Arc<[TaskId]>, completed: Arc<[bool]> },
+    Inspected(TaskId),
+}
+
+impl TaskActionSubject {
+    pub(super) fn captured(tasks: &[&Task]) -> Self {
+        Self::Captured {
+            ids: tasks.iter().map(|task| task.id).collect(),
+            completed: tasks.iter().map(|task| task.completed).collect(),
+        }
+    }
+
+    pub(super) fn admitted(&self, planner: &Planner, inspected: Option<TaskId>) -> bool {
+        match self {
+            Self::Focused(id) => planner.current() == Some(*id) && planner.task(*id).is_some(),
+            Self::Captured { ids, completed } => !ids.is_empty() && ids.len() == completed.len()
+                && ids.iter().zip(completed.iter()).all(|(&id, &completed)| {
+                    planner.task(id).is_some_and(|task| task.completed == completed)
+                }),
+            Self::Inspected(id) => inspected == Some(*id) && planner.contains_visible(*id),
+        }
+    }
+
+    pub(super) fn targets(&self) -> Option<TaskTargets> {
+        match self {
+            Self::Focused(id) => Some(TaskTargets::Focused(*id)),
+            Self::Captured { ids, .. } => Some(TaskTargets::Context(Rc::from(ids.as_ref()))),
+            Self::Inspected(_) => None,
+        }
+    }
+}
+
+impl TaskCommand {
+    fn request(self) -> ActionRequest {
+        match self {
+            Self::Duplicate => DUPLICATE.request(()),
+            Self::SetCompleted(value) => SET_COMPLETED.request(value),
+            Self::Delete => DELETE.request(()),
+        }
+    }
+
+    pub(super) fn from_request(request: &ActionRequest) -> Option<Self> {
+        if DUPLICATE.arguments(request).is_some() { Some(Self::Duplicate) }
+        else if let Some(&value) = SET_COMPLETED.arguments(request) { Some(Self::SetCompleted(value)) }
+        else if DELETE.arguments(request).is_some() { Some(Self::Delete) }
+        else { None }
+    }
 }
 
 #[derive(Clone)]
@@ -74,36 +146,28 @@ fn action(id: MenuItemId, label: String) -> MenuItem {
 
 pub(super) struct TaskContextMenu {
     anchor: TaskId,
-    targets: Rc<[TaskId]>,
-    completion_facts: Vec<bool>,
-    commands: [(MenuItemId, TaskCommand); 3],
+    target: TaskActionSubject,
     handle: ContextMenuHandle,
-    selection: SelectionSink,
 }
 
 impl TaskContextMenu {
-    pub(super) fn open(cx: &mut ScreenContext<'_>, anchor: TaskId, point: Point, tasks: &[&Task]) -> Self {
-        let (handle, selection) = context_menu_handle();
-        let all_completed = tasks.iter().all(|task| task.completed);
-        let entries = task_commands(all_completed, None);
-        let commands = entries.each_ref().map(|(id, _, command)| (*id, *command));
+    pub(super) fn open(cx: &mut ScreenContext<'_>, anchor: TaskId, point: Point, tasks: &[&Task]) -> Option<Self> {
+        let provider = cx.action_provider()?;
+        let (handle, _) = context_menu_handle();
+        let target = TaskActionSubject::captured(tasks);
+        let policy = ActionTarget::explicit(provider, ActionSubject::new(target.clone()));
+        let entries = task_commands(tasks.iter().all(|task| task.completed), None);
+        let bindings = entries.iter().map(|(id, _, command)| {
+            (*id, ActionExposure::new(command.request(), policy.clone()))
+        }).collect();
         let items = entries.into_iter().map(|(id, label, _)| action(id, label)).collect();
-        handle.borrow_mut().show(Anchor::Point(point), items);
+        handle.borrow_mut().show_actions(Anchor::Point(point), items, bindings).ok()?;
         cx.nav_open_modal(Box::new(ContextMenuScreen::new(Rc::clone(&handle))));
-        Self {
-            anchor,
-            targets: tasks.iter().map(|task| task.id).collect(),
-            completion_facts: tasks.iter().map(|task| task.completed).collect(),
-            commands,
-            handle,
-            selection,
-        }
+        Some(Self { anchor, target, handle })
     }
 
     pub(super) fn is_current(&self, planner: &Planner) -> bool {
-        self.targets.iter().zip(&self.completion_facts).all(|(&id, &completed)| {
-            planner.task(id).is_some_and(|task| task.completed == completed)
-        })
+        self.target.admitted(planner, None)
     }
 
     pub(super) fn is_open(&self) -> bool {
@@ -114,15 +178,8 @@ impl TaskContextMenu {
         self.is_open().then_some(self.anchor)
     }
 
-    pub(super) fn result(&self) -> Option<MenuCommand> {
-        let id = self.selection.take()?;
-        let command = self.commands.iter().find_map(|&(item, command)| (item == id).then_some(command))?;
-        Some(MenuCommand::Tasks(command, TaskTargets::Context(Rc::clone(&self.targets))))
-    }
-
     pub(super) fn dismiss(&self) {
         self.handle.borrow_mut().dismiss();
-        self.selection.take();
     }
 }
 
@@ -178,6 +235,14 @@ impl PlannerMenu {
         let commands = task_commands(task.completed, multiple.then_some(task.title.as_str()))
             .map(|(id, label, command)| (id, label, MenuCommand::Tasks(command, TaskTargets::Focused(task.id))));
         Some(self.prepare(&[&commands]))
+    }
+
+    pub(super) fn action_bindings(&self, provider: &ActionProviderId) -> Vec<(MenuItemId, ActionExposure)> {
+        self.commands.iter().filter_map(|(id, command)| {
+            let MenuCommand::Tasks(command, TaskTargets::Focused(task)) = command else { return None };
+            let policy = ActionTarget::explicit(provider.clone(), ActionSubject::new(TaskActionSubject::Focused(*task)));
+            Some((*id, ActionExposure::new(command.request(), policy)))
+        }).collect()
     }
 
     pub(super) fn prepare_sort(

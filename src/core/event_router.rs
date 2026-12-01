@@ -1921,6 +1921,38 @@ impl EventRouter {
         if row_escape { handled } else { settled }
     }
 
+    pub(crate) fn dispatch_component_action(
+        &mut self, tree: &mut WidgetTree, mount: &crate::core::widget_tree::WidgetMountToken,
+        domain: &mut InteractionDomainState, text_engine: &mut dyn crate::core::text_engine::TextEngine,
+        request: &crate::runtime::actions::ActionRequest, subject: &crate::runtime::actions::ActionSubject,
+    ) -> crate::runtime::actions::ActionOutcome {
+        use crate::runtime::actions::{ActionOutcome, ActionRefusal};
+        let owner = mount.owner();
+        let Some(node) = tree.find_node_by_widget_id(owner) else {
+            return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
+        };
+        if tree.concrete_mount(owner).as_ref() != Some(mount) {
+            return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
+        }
+        let tree_ptr = tree as *mut WidgetTree;
+        let text_ptr = text_engine as *mut dyn crate::core::text_engine::TextEngine;
+        let previous = self.current_phase.replace(Some(InputPipelinePhase::Routing));
+        let (outcome, effects) = {
+            let mut cx = crate::core::widget::EventContext::new(
+                owner, tree_ptr, self.frame_time_ms, self.clipboard_ptr(),
+                Some(unsafe { &mut *text_ptr }), None, false, false, domain.keyboard_mode,
+            );
+            let outcome = tree.node_mut(node).unwrap().widget.execute_action(&mut cx, request, subject);
+            (outcome, cx.take_dispatch_effects())
+        };
+        self.finish_widget_dispatch(
+            tree, node, owner, None, EventPhase::Target, PointerRouteOrigin::Regular,
+            Some(text_ptr), domain, false, matches!(outcome, ActionOutcome::Handled), effects,
+        );
+        self.current_phase.set(previous);
+        outcome
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn finish_widget_dispatch<'te>(
         &mut self,
