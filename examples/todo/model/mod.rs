@@ -503,6 +503,9 @@ impl Planner {
         let Some(task) = self.tasks.get_mut(&id) else {
             return false;
         };
+        if task.completed {
+            return false;
+        }
         let committed_changed = task.priority != value;
         task.priority = value;
         let mut draft_changed = false;
@@ -710,6 +713,29 @@ mod tests {
         model.cancel(id);
         assert_eq!(model.task(id).unwrap().priority, Priority::High);
         assert!(!model.set_priority(TaskId(999), Priority::Low));
+    }
+
+    #[test]
+    fn completed_task_refuses_direct_priority_with_pending_reopen() {
+        let mut model = planner();
+        let id = TaskId(11);
+        assert!(model.edit(id, Edit::Notes("Pending notes".into())));
+        assert!(model.complete(id, true));
+        assert!(model.edit(id, Edit::Completed(false)));
+        let committed = model.task(id).unwrap().clone();
+        let draft = model.draft(id).unwrap().clone();
+        let revisions = (model.editor_revision(), model.order_input_revision());
+
+        assert!(!model.set_priority(id, Priority::Low));
+        assert!(!model.set_priority(id, committed.priority));
+        assert_eq!(model.task(id), Some(&committed));
+        assert_eq!(model.draft(id), Some(&draft));
+        assert_eq!((model.editor_revision(), model.order_input_revision()), revisions);
+
+        model.apply(id).unwrap();
+        assert_eq!(model.task(id), Some(&draft));
+        assert!(model.set_priority(id, Priority::Low));
+        assert_eq!(model.task(id).unwrap().notes, "Pending notes");
     }
 
     #[test]

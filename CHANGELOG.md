@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **TODO completed task Priority** — Keep Priority readable on completed rows and restore its table editor when the task reopens.
 - **Disabled input foregrounds** — Use muted text and icons in disabled TextField and ComboBox controls, including editable ComboBox values.
 - **TODO inspector activation** — Open the task inspector with double-click or Enter and retain its target while selection and focus move. Preserve drafts when row Escape or filtering closes it.
 - **TODO Quick tour** — Guide users through the mounted planner controls in six steps, with optional action-driven progress, a manual Next or Finish button, and End tour.

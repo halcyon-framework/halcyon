@@ -33,6 +33,7 @@ const TITLE: ColumnId = ColumnId::from_raw(2);
 const PRIORITY: ColumnId = ColumnId::from_raw(3);
 const DUE: ColumnId = ColumnId::from_raw(4);
 const COLUMNS: [ColumnId; 4] = [DONE, TITLE, PRIORITY, DUE];
+const OPEN_TASK_EDITORS: [ColumnId; 2] = [PRIORITY, DUE];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DueUrgency {
@@ -95,13 +96,16 @@ impl CellPainter for TaskCellPainter {
         font_size: f32,
         text_padding: f32,
     ) {
-        if column == DONE || column == PRIORITY {
-            return; // CMS owns the real Checkbox and Choice presentation/input.
+        if column == DONE {
+            return; // CMS owns the real Checkbox presentation and input.
         }
         let snapshot = Rc::clone(&self.presentation.borrow());
         let Some(facts) = snapshot.rows.get(&TaskId(row.raw())) else {
             return;
         };
+        if column == PRIORITY && !facts.completed {
+            return; // An open task uses the resident Choice for this value.
+        }
         let text = match value {
             ValueState::Ready(CellValue::String(text)) => text,
             ValueState::Ready(CellValue::DateTime(_)) if column == DUE => facts.due_caption.clone(),
@@ -140,7 +144,7 @@ impl CellPainter for TaskCellPainter {
         } else {
             text_color
         };
-        let mut text_x = rect.x + if column == DUE {
+        let mut text_x = rect.x + if OPEN_TASK_EDITORS.contains(&column) {
             cx.theme.geometry.text_field.padding_x
         } else { text_padding };
         if let Some(icon) = facts.icon(column) {
@@ -159,7 +163,11 @@ impl CellPainter for TaskCellPainter {
         }
         // Display text was resolved by the provider. Use the ordinary text
         // lowering once when this public custom-painter path supplies no run.
-        let font_size = if column == DUE { cx.theme.typography.font_size } else { font_size };
+        let font_size = if OPEN_TASK_EDITORS.contains(&column) {
+            cx.theme.typography.font_size
+        } else {
+            font_size
+        };
         let fallback;
         let run = if let Some(run) = shaped {
             run
@@ -167,9 +175,15 @@ impl CellPainter for TaskCellPainter {
             fallback = cx.text_engine.shape(&text, font_size);
             &fallback
         };
+        let (ascent, descent) = if column == PRIORITY {
+            let metrics = cx.text_engine.font_metrics(font_size);
+            (metrics.ascent, metrics.descent)
+        } else {
+            (run.ascent, run.descent)
+        };
         let text_y = rect.y + halcyon::core::text_engine::compute_control_text_baseline_y(
-            rect.height, run.ascent, run.descent, cx.theme.typography.baseline_offset,
-        ) - run.ascent;
+            rect.height, ascent, descent, cx.theme.typography.baseline_offset,
+        ) - ascent;
         cx.scene
             .push_text_with_backgrounds(run, text_x, text_y, text_color, Vec::new(), 3, None);
     }
@@ -200,6 +214,7 @@ pub(crate) struct TaskSource {
     applied: AppliedSortSnapshot,
     order: Vec<RowId>,
     cells: BTreeMap<TaskId, [CellValue; 4]>,
+    completion_by_task: BTreeMap<TaskId, bool>,
     presentation: Rc<RefCell<Rc<TaskPresentationSnapshot>>>,
     invalidations: Vec<DataInvalidationEvent>,
     on_completion: Box<dyn Fn(TaskId, bool)>,
@@ -217,6 +232,7 @@ impl TaskSource {
             },
             order: Vec::new(),
             cells: BTreeMap::new(),
+            completion_by_task: BTreeMap::new(),
             presentation: Rc::new(RefCell::new(Rc::new(TaskPresentationSnapshot::default()))),
             invalidations: Vec::new(),
             on_completion: Box::new(on_completion),
@@ -249,10 +265,21 @@ impl TaskSource {
             .collect();
         let ids = model.ordered_ids(&terms);
         let order: Vec<_> = ids.iter().map(|id| RowId::from_raw(id.0)).collect();
+        // Keep the last published completion of known tasks while they are filtered out.
+        let mut completion_changes = Vec::new();
+        self.completion_by_task.retain(|id, previous| {
+            let Some(task) = model.task(*id) else { return false };
+            if *previous != task.completed {
+                *previous = task.completed;
+                completion_changes.push(RowId::from_raw(id.0));
+            }
+            true
+        });
         let mut next = BTreeMap::new();
         let mut presentation_rows = BTreeMap::new();
         for id in ids {
             let task = model.task(id).expect("order references live task");
+            self.completion_by_task.insert(id, task.completed);
             let due = if task.completed {
                 DueUrgency::Other
             } else if task.due < model.today() {
@@ -318,16 +345,6 @@ impl TaskSource {
                 ],
             );
         }
-        let date_policy_changes: Vec<_> = previous_presentation
-            .rows
-            .iter()
-            .filter(|(id, old)| {
-                model
-                    .task(**id)
-                    .is_some_and(|task| task.completed != old.completed)
-            })
-            .map(|(id, _)| RowId::from_raw(id.0))
-            .collect();
         drop(model);
 
         if order != self.order || spec != self.applied.spec || self.applied.order_revision.0 == 0 {
@@ -375,25 +392,28 @@ impl TaskSource {
                 }
             }
         }
-        if !date_policy_changes.is_empty() {
-            let hidden: Vec<_> = date_policy_changes
+        if !completion_changes.is_empty() {
+            let outside_visible_window: Vec<_> = completion_changes
                 .iter()
                 .copied()
-                .filter(|row| !next.contains_key(&TaskId(row.raw())))
+                .filter(|row| {
+                    let id = TaskId(row.raw());
+                    !self.cells.contains_key(&id) || !next.contains_key(&id)
+                })
                 .collect();
-            if !hidden.is_empty() {
+            if !outside_visible_window.is_empty() {
                 self.invalidations
                     .push(DataInvalidationEvent::CellsInvalidated {
-                        rows: hidden,
-                        columns: ColumnInvalidationScope::Specific(vec![DUE]),
+                        rows: outside_visible_window,
+                        columns: ColumnInvalidationScope::Specific(OPEN_TASK_EDITORS.to_vec()),
                     });
             }
             self.invalidations
                 .push(DataInvalidationEvent::PolicyInvalidated {
                     scope: PolicyInvalidationScope::Cells(
-                        date_policy_changes
+                        completion_changes
                             .into_iter()
-                            .map(|row| (row, DUE))
+                            .flat_map(|row| OPEN_TASK_EDITORS.map(|column| (row, column)))
                             .collect(),
                     ),
                 });
@@ -567,8 +587,7 @@ impl DataSource for TaskSource {
         let live = self.cells.contains_key(&TaskId(row.raw()));
         let editable = live
             && (column == DONE
-                || column == PRIORITY
-                || (column == DUE
+                || (OPEN_TASK_EDITORS.contains(&column)
                     && self
                         .presentation
                         .borrow()
@@ -836,7 +855,7 @@ mod tests {
                     columns: ColumnInvalidationScope::Specific(vec![DONE, TITLE, PRIORITY, DUE]),
                 },
                 DataInvalidationEvent::PolicyInvalidated {
-                    scope: PolicyInvalidationScope::Cells(vec![(row, DUE)]),
+                    scope: PolicyInvalidationScope::Cells(vec![(row, PRIORITY), (row, DUE)]),
                 }
             ]
         );
@@ -851,7 +870,9 @@ mod tests {
         );
         assert!(!initial.rows[&id].completed); // A published snapshot remains immutable.
 
-        model.borrow_mut().edit(id, Edit::Priority(Priority::Low));
+        assert!(source.commit_cell(row, DONE, CellValue::Bool(false)));
+        source.drain_invalidation_events();
+        assert!(model.borrow_mut().edit(id, Edit::Priority(Priority::Low)));
         model.borrow_mut().apply(id).unwrap();
         assert_eq!(
             source.drain_invalidation_events(),
@@ -864,8 +885,6 @@ mod tests {
             source.read_cell(row, PRIORITY),
             ValueState::Ready(CellValue::String("Low".into()))
         );
-        assert!(source.commit_cell(row, DONE, CellValue::Bool(false)));
-        source.drain_invalidation_events();
         model
             .borrow_mut()
             .set_today(today + chrono::Duration::days(1));
@@ -1059,7 +1078,7 @@ mod tests {
                     columns: ColumnInvalidationScope::Specific(vec![DONE, TITLE, PRIORITY, DUE]),
                 },
                 DataInvalidationEvent::PolicyInvalidated {
-                    scope: PolicyInvalidationScope::Cells(vec![(row, DUE)]),
+                    scope: PolicyInvalidationScope::Cells(vec![(row, PRIORITY), (row, DUE)]),
                 }
             ]
         );
@@ -1115,13 +1134,13 @@ mod tests {
     fn completed_due_is_readonly_and_reopens_without_changing_date_or_other_draft() {
         let today = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
         let model = Rc::new(RefCell::new(Planner::new(today)));
-        let mut source = TaskSource::new(model.clone(), |_, _| {});
         let row = RowId::from_raw(19);
         let id = TaskId(19);
+        assert!(model.borrow_mut().complete(id, false));
+        assert!(model.borrow_mut().edit(id, Edit::Notes("Keep pending notes".into())));
+        assert!(model.borrow_mut().complete(id, true));
+        let mut source = TaskSource::new(model.clone(), |_, _| {});
         let original = source.read_cell(row, DUE).unwrap();
-        model
-            .borrow_mut()
-            .edit(id, Edit::Notes("Keep pending notes".into()));
         assert!(!source.capabilities(row, DUE).editable);
         assert!(!source.capabilities(row, DUE).committable);
         let display = source.date_time_cell_presentation(row, DUE).unwrap();
@@ -1153,8 +1172,52 @@ mod tests {
         assert_eq!(model.borrow().draft(id).unwrap().due, today);
         let events = source.drain_invalidation_events();
         assert!(events.contains(&DataInvalidationEvent::PolicyInvalidated {
-            scope: PolicyInvalidationScope::Cells(vec![(row, DUE)]),
+            scope: PolicyInvalidationScope::Cells(vec![(row, PRIORITY), (row, DUE)]),
         }));
+    }
+
+    #[test]
+    fn completed_priority_retires_table_policy_across_filter_and_reopen() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let model = Rc::new(RefCell::new(Planner::new(today)));
+        let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
+        let id = TaskId(11);
+        let row = RowId::from_raw(id.0);
+        let cells = || DataInvalidationEvent::CellsInvalidated {
+            rows: vec![row],
+            columns: ColumnInvalidationScope::Specific(vec![PRIORITY, DUE]),
+        };
+        let policy = || DataInvalidationEvent::PolicyInvalidated {
+            scope: PolicyInvalidationScope::Cells(vec![(row, PRIORITY), (row, DUE)]),
+        };
+
+        assert!(source.capabilities(row, PRIORITY).editable);
+        assert!(model.borrow_mut().complete(id, true));
+        assert!(source.capabilities(row, PRIORITY).editable, "stale provider snapshot");
+        assert!(!source.commit_cell(row, PRIORITY, CellValue::String("Low".into())));
+        source.drain_invalidation_events();
+
+        let priority = ValueState::Ready(CellValue::String("High".into()));
+        assert_eq!(source.read_cell(row, PRIORITY), priority);
+        for column in [PRIORITY, DUE] {
+            let capabilities = source.capabilities(row, column);
+            assert!(capabilities.readable);
+            assert!(!capabilities.editable && !capabilities.committable);
+        }
+        assert!(source.capabilities(row, DONE).committable);
+
+        model.borrow_mut().filter(|filters| filters.query = "Rust".into());
+        assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
+        assert!(model.borrow_mut().edit(id, Edit::Completed(false)));
+        assert!(source.drain_invalidation_events().is_empty());
+        model.borrow_mut().apply(id).unwrap();
+        assert_eq!(source.drain_invalidation_events(), [cells(), policy()]);
+
+        model.borrow_mut().filter(|filters| filters.query.clear());
+        assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
+        assert_eq!(source.read_cell(row, PRIORITY), priority);
+        assert!(source.capabilities(row, PRIORITY).editable);
+        assert!(source.capabilities(row, DUE).committable);
     }
 
     #[test]

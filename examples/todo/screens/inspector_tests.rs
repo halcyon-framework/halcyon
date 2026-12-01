@@ -7,7 +7,8 @@ use halcyon::core::event::{
 };
 use halcyon::core::layout::Constraints;
 use halcyon::core::math::{Point, RectF, Size};
-use halcyon::core::scene::{SceneNode, SceneSwapchain};
+use halcyon::core::paint::LAYER_OVERLAY;
+use halcyon::core::scene::{SceneNode, SceneSwapchain, ZIndex};
 use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
 use halcyon::utils::id::{TreeWidgetId, WidgetInternalId};
 use halcyon::widgets::{
@@ -63,6 +64,12 @@ struct Observation {
     editor_revision: u64,
     table: (TreeWidgetId, TreeWidgetId, RectF),
     cells: Vec<(TreeWidgetId, WidgetInternalId, RectF)>,
+    priority: [Option<ChoiceCell>; 2],
+    second_done: Option<RectF>,
+    second_task: Task,
+    priority_header: Option<Point>,
+    priority_popup_option: Option<Point>,
+    priority_sorted: bool,
     form: Option<Form>,
     open_filter: Option<Point>,
     all_filter: Option<Point>,
@@ -70,13 +77,25 @@ struct Observation {
     reopen_action: Option<Point>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct ChoiceCell {
+    owner: TreeWidgetId,
+    rect: RectF,
+    value: String,
+    open: bool,
+}
+
 fn caption(nodes: &[SceneNode], label: &str) -> Option<Point> {
+    caption_with_layer(nodes, label, 0)
+}
+
+fn caption_with_layer(nodes: &[SceneNode], label: &str, min_z: ZIndex) -> Option<Point> {
     nodes.iter().find_map(|node| match node {
-        SceneNode::Text(text) if text.text == label => Some(text.position),
-        SceneNode::RetainedFragment(node) => caption(&node.children, label),
-        SceneNode::Clip(node) => caption(&node.children, label),
-        SceneNode::Layer(node) => caption(&node.children, label),
-        SceneNode::Scroll(node) => caption(&node.children, label)
+        SceneNode::Text(text) if text.text == label && text.z_index >= min_z => Some(text.position),
+        SceneNode::RetainedFragment(node) => caption_with_layer(&node.children, label, min_z),
+        SceneNode::Clip(node) => caption_with_layer(&node.children, label, min_z),
+        SceneNode::Layer(node) => caption_with_layer(&node.children, label, min_z),
+        SceneNode::Scroll(node) => caption_with_layer(&node.children, label, min_z)
             .map(|p| Point::new(p.x - node.offset.0, p.y - node.offset.1)),
         _ => None,
     })
@@ -235,6 +254,7 @@ struct ObservedTodo {
     outgoing: mpsc::Sender<Observation>,
     watch: mpsc::Receiver<Instant>,
     entered: mpsc::Sender<Instant>,
+    complete: mpsc::Receiver<TaskId>,
     requested: Option<Instant>,
     pending: Option<(Instant, Instant)>,
     last_input: Option<Instant>,
@@ -277,6 +297,13 @@ impl Screen for ObservedTodo {
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+        if let Ok(task) = self.complete.try_recv() {
+            self.todo.settle_task_command(
+                cx,
+                TaskCommand::SetCompleted(true),
+                TaskTargets::Context(Rc::from([task])),
+            );
+        }
         self.todo.flush_pending_actions(cx);
         let (Some(tree), Some(frame), Some(mount)) = (
             cx.tree.as_deref(), self.scenes.latest(), self.todo.mounted.as_ref(),
@@ -315,20 +342,37 @@ impl Screen for ObservedTodo {
             return;
         }
         let mut cells = Vec::new();
+        let mut priority = [None, None];
+        let mut second_done = None;
         let mut nodes = vec![mount.tasks];
         while let Some(node) = nodes.pop() {
             let mounted = tree.node(node).unwrap();
             let widget = mounted.widget();
-            if widget.as_any().is::<ComboBox>() || widget.as_any().is::<DateTimePicker>() {
+            let choice = widget.as_any().downcast_ref::<ComboBox>();
+            if choice.is_some() || widget.as_any().is::<DateTimePicker>() || widget.as_any().is::<Checkbox>() {
                 let (x, y) = tree.cumulative_scroll_offset(node);
                 let rect = tree.get_absolute_paint_rect(node).unwrap().translate(-x, -y);
-                if rows.iter().flatten().any(|point| point.y >= rect.y && point.y < rect.bottom()) {
-                    cells.push((mounted.id(), widget.id(), rect));
+                if let Some(row) = rows.iter().position(|point| {
+                    point.is_some_and(|point| point.y >= rect.y && point.y < rect.bottom())
+                }) {
+                    if let Some(choice) = choice {
+                        priority[row] = Some(ChoiceCell {
+                            owner: mounted.id(),
+                            rect,
+                            value: choice.input_text().into(),
+                            open: choice.wants_scroll(),
+                        });
+                    }
+                    if widget.as_any().is::<Checkbox>() {
+                        if row == 1 { second_done = Some(rect); }
+                    } else {
+                        cells.push((mounted.id(), widget.id(), rect));
+                    }
                 }
             }
             nodes.extend(tree.children(node));
         }
-        if !self.initial_sent && (rows.iter().any(Option::is_none) || cells.len() < 3) {
+        if !self.initial_sent && (rows.iter().any(Option::is_none) || priority[1].is_none() || cells.len() < 2) {
             return;
         }
         let planner = self.todo.model.borrow();
@@ -337,6 +381,12 @@ impl Screen for ObservedTodo {
             .then(|| center(tree.get_absolute_paint_rect(mount.actions).unwrap()));
         let observation = Observation {
             input, rows, form, cells,
+            priority,
+            second_done,
+            second_task: planner.task(TaskId(1)).unwrap().clone(),
+            priority_header: caption(&frame.scene.root, "Priority"),
+            priority_popup_option: caption_with_layer(&frame.scene.root, "Low", LAYER_OVERLAY),
+            priority_sorted: list.applied_sort().is_some_and(|sort| !sort.spec.terms.is_empty()),
             focused,
             current: planner.current(),
             focused_visible: focused.is_some_and(|id| planner.contains_visible(id)),
@@ -374,6 +424,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let (outgoing, observed) = mpsc::channel();
     let (watch, requests) = mpsc::channel();
     let (entered, entered_input) = mpsc::channel();
+    let (complete, completion) = mpsc::channel();
     let mut config = UiThreadConfig::new(
         todo_theme(false),
         Box::new(FontManagerTextEngine::new_with_system_ui()),
@@ -387,6 +438,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             outgoing,
             watch: requests,
             entered,
+            complete: completion,
             requested: None,
             pending: None,
             last_input: None,
@@ -487,6 +539,13 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let initial = wait("initial task rows", &|state| {
         state.form.is_none() && state.rows.iter().all(Option::is_some)
     });
+    assert_eq!(initial.cells.len(), 2, "only the open row mounts Choice and Date");
+    assert!(initial.priority[0].is_none());
+    let open_priority = center(initial.priority[1].as_ref().unwrap().rect);
+    let row_delta = initial.rows[1].unwrap().y - initial.rows[0].unwrap().y;
+    click(Point::new(open_priority.x, open_priority.y - row_delta));
+    let readonly = wait("routed click on completed Priority", &|state| state.focused == Some(TaskId(9)));
+    assert!(readonly.priority[0].is_none() && readonly.priority_popup_option.is_none());
     click(Point::new(initial.rows[0].unwrap().x + 10.0, initial.rows[0].unwrap().y + 8.0));
     let selected = wait("single selection without an inspector", &|state| {
         state.form.is_none() && state.focused == Some(TaskId(9)) && state.selection == 1
@@ -573,9 +632,9 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     click(center(switched_form.name));
     text("stale completed edit");
     click(center(switched_form.completed));
-    let unchecked = wait_form("unchecked draft", &|form| !form.draft.completed)
-        .form
-        .unwrap();
+    let unchecked = wait_form("unchecked draft", &|form| !form.draft.completed);
+    assert!(unchecked.priority[0].is_none(), "pending reopen leaves table Priority read-only");
+    let unchecked = unchecked.form.unwrap();
     assert_eq!(unchecked.draft.title, FIRST);
     assert!(unchecked.committed.completed);
     assert_eq!(
@@ -722,6 +781,83 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     assert_eq!(reopened.current, Some(task));
     assert!(reopened.form.is_none());
     println!("TODO Actions recovered retained focus {task:?} after filtering and reopened it without an inspector");
+
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![
+        RawInputEvent::Resize { window_id: WindowId::PRIMARY, width: 1080.0, height: 660.0 },
+        RawInputEvent::PointerMoved { window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+            position: pointer.get(), delta: (0.0, 0.0) },
+    ], time, pointer.get());
+    let wide = wait("restored task table size", &|state| state.table.2 == initial.table.2);
+    row(wide.rows[1].unwrap());
+    let form = wait_form("open second task inspector", &|form| form.committed.id == TaskId(1));
+    click(center(form.form.unwrap().name));
+    text(" pending");
+    let drafted = wait_form("pending name before table completion", &|form| form.draft.title.contains("pending"));
+    let choice = drafted.priority[1].as_ref().unwrap();
+    let original_priority = choice.value.clone();
+    click(center(choice.rect));
+    let popup = wait("open task Priority popup", &|state| {
+        state.priority[1].as_ref().is_some_and(|choice| choice.open)
+            && state.priority_popup_option.is_some()
+    });
+    let old_option = label_hit(popup.priority_popup_option.unwrap());
+    let pending_title = drafted.form.unwrap().draft.title;
+    // Settle the ordinary app command while Choice owns a live popup. A pointer
+    // click on DONE would first exercise ordinary outside-dismissal routing.
+    complete.send(TaskId(1)).unwrap();
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![RawInputEvent::PointerMoved {
+        window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+        position: pointer.get(), delta: (0.0, 0.0),
+    }], time, pointer.get());
+    let completed = wait("live Choice withdrawn by completion", &|state| {
+        state.second_task.completed && state.priority[1].is_none() && state.priority_popup_option.is_none()
+    });
+    assert_eq!(completed.second_task.priority.name(), original_priority);
+    assert_eq!(completed.form.unwrap().draft.title, pending_title);
+    click(old_option);
+    let stale = wait("routed press at the former option", &|_| true);
+    assert_eq!(stale.second_task, completed.second_task);
+    assert!(stale.priority[1].is_none());
+
+    click(label_hit(stale.open_filter.unwrap()));
+    let hidden = wait("completed task filtered out", &|state| state.rows[1].is_none());
+    click(label_hit(hidden.all_filter.unwrap()));
+    let restored = wait("completed task restored", &|state| state.second_done.is_some());
+    assert_eq!(restored.second_task, completed.second_task);
+    assert!(restored.priority[1].is_none());
+    click(center(restored.second_done.unwrap()));
+    let reopened = wait("DONE reopens the task and restores its actual Choice", &|state| {
+        !state.second_task.completed && state.priority[1].is_some()
+    });
+    let choice = reopened.priority[1].as_ref().unwrap();
+    assert_eq!(choice.value, original_priority);
+    click(center(choice.rect));
+    let popup = wait("reopened task admits a Choice option", &|state| state.priority_popup_option.is_some());
+    click(label_hit(popup.priority_popup_option.unwrap()));
+    let changed = wait("Choice commits an ordinary change after reopen", &|state| {
+        state.second_task.priority.name() == "Low"
+    });
+    click(label_hit(changed.priority_header.unwrap()));
+    let sorted = wait("ordinary Priority header sort", &|state| state.priority_sorted && state.priority[1].is_some());
+    let wheel_point = center(sorted.table.2);
+    for (delta, visible, label) in [
+        (-1400.0, false, "scroll away from the edited task"),
+        (1400.0, true, "scroll back to the same edited task"),
+    ] {
+        let time = clock.get() + Duration::from_millis(250);
+        send(vec![RawInputEvent::PointerWheel {
+            window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+            delta: WheelDelta::Pixels(0.0, delta), position: wheel_point,
+        }], time, wheel_point);
+        let state = wait(label, &|state| state.priority[1].is_some() == visible);
+        assert_eq!(state.second_task, changed.second_task);
+        assert_eq!((state.table.0, state.table.1), (initial.table.0, initial.table.1));
+        if let Some(choice) = &state.priority[1] {
+            assert_eq!(choice.value, "Low");
+        }
+    }
 
     println!(
         "TODO inspector viewports {:?} and {:?}; field scroll {}; reachable action and indicator rects {:?} below Notes {:?}",
