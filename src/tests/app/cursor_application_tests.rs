@@ -663,7 +663,91 @@
 
     #[test]
     fn cursor_compound_inputs_exclude_affordances_buttons_track_labels_and_disabled_fields() {
+        use crate::core::event::PointerRouteOrigin;
+        use crate::core::layout::Alignment;
+        use crate::widgets::flex::Flex;
+
         let policy = UiInteractionPolicy::PointerDriven;
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_align_items(Alignment::Stretch)),
+            None,
+            0,
+        );
+        let searchable = ComboBox::simple((1..=20).map(|i| format!("Option {i}")).collect());
+        let editable = tree.add_child(root, Box::new(searchable), None, 0);
+        let field = tree.add_child(root, Box::new(TextField::new().with_text("Name")), None, 0);
+        let mut choice = ComboBox::simple(vec!["First".into(), "Second".into()]);
+        choice.set_text_input_enabled(false);
+        let choice = tree.add_child(root, Box::new(choice), None, 0);
+        let mut f = Fixture::from_tree(tree, root, policy);
+        let rect = |node| f.tree.get_absolute_paint_rect(node).unwrap();
+        let body = |rect: RectF| Point::new(rect.x + rect.width * 0.25, rect.y + rect.height * 0.5);
+        let chevron = |rect: RectF| {
+            let width = Theme::dark().geometry.combo_box.affordance_width;
+            Point::new(rect.right() - width * 0.5, rect.y + rect.height * 0.5)
+        };
+        let field = body(rect(field));
+        let trigger = rect(editable);
+        let choice = rect(choice);
+        f.hover(field, CursorIcon::Text);
+        f.hover(body(choice), CursorIcon::Default);
+        f.hover(field, CursorIcon::Text);
+        f.hover(chevron(choice), CursorIcon::Default);
+        f.hover(body(trigger), CursorIcon::Text);
+        f.hover(Point::new(f.rect().right() + 1.0, trigger.y), CursorIcon::Default);
+        f.assert_no_capture();
+
+        let affordance = chevron(trigger);
+        f.batch(vec![
+            button(affordance, PointerButton::Primary, RawButtonState::Pressed),
+            button(affordance, PointerButton::Primary, RawButtonState::Released),
+        ]);
+        f.frame();
+        f.retained.advance_transition_time(1.0);
+        f.frame();
+        let owner = f.tree.widget_id_for_node(editable).unwrap();
+        let popup = f.tree.combo_popup_input_geometry(owner).unwrap();
+        let option = Point::new(
+            trigger.x + popup.rows.x + popup.rows.width * 0.25,
+            trigger.y + popup.rows.y + 4.0,
+        );
+        let rail = popup.drawn_scrollbar().unwrap().hit_rect;
+        let rail = Point::new(
+            rail.x + rail.width * 0.5 - popup.scroll_offset.0,
+            rail.y + rail.height * 0.5 - popup.scroll_offset.1,
+        );
+        for point in [option, rail] {
+            let (hit, origin) = f.tree.hit_test_for_routing(point.x, point.y).unwrap();
+            assert_eq!(hit.widget_id, owner);
+            assert_eq!(origin, PointerRouteOrigin::Overlay);
+            f.hover(body(trigger), CursorIcon::Text);
+            f.hover(point, CursorIcon::Default);
+        }
+
+        for enabled in [false, true] {
+            f.tree.request_widget_enabled(editable, enabled).unwrap();
+            let settled = crate::core::app::settle_test_widget_availability(
+                &mut f.tree,
+                &mut f.router,
+                &mut f.fusion,
+                f.domains.primary_state_mut(),
+                &mut f.app.context.registry.binding_registry,
+                &mut f.text,
+            );
+            assert_eq!(settled.changed, [owner]);
+            f.frame();
+            assert_eq!(f.tree.get_absolute_paint_rect(editable), Some(trigger));
+            f.hover(field, CursorIcon::Text);
+            let icon = if enabled {
+                CursorIcon::Text
+            } else {
+                CursorIcon::Default
+            };
+            f.hover(body(trigger), icon);
+            f.hover(affordance, CursorIcon::Default);
+        }
+
         for enabled in [true, false] {
             let mut combo = ComboBox::simple(vec!["First".into(), "Second".into()]);
             combo.set_text_input_enabled(enabled);
