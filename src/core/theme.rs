@@ -2193,9 +2193,17 @@ pub(crate) struct GroupBoxRecipe {
 pub(crate) struct TabBarRecipe {
     pub rail: GradientDef,
     pub boundary: Color,
-    pub inactive: InsetSurfaceRecipe,
-    pub selected: InsetSurfaceRecipe,
-    pub hovered: InsetSurfaceRecipe,
+    pub inactive: TabBarFaceRecipe,
+    pub selected: TabBarFaceRecipe,
+    pub hovered: TabBarFaceRecipe,
+    pub selected_bevel: GradientDef,
+    pub selected_upper_light: GradientDef,
+    pub adjacent_shade: [GradientDef; 2],
+}
+
+pub(crate) struct TabBarFaceRecipe {
+    pub edge: Color,
+    pub face: GradientDef,
 }
 
 pub(crate) struct DateTimePopupRecipe {
@@ -2323,7 +2331,7 @@ impl Theme {
         ((0.0, 0.75), 1.5, Color::from_srgb(0.0, 0.0, 0.0, 0.13))
     }
 
-    pub(crate) fn ordinary_light_authority_rim(&self) -> bool {
+    pub(crate) fn ordinary_light_control_focus(&self) -> bool {
         let defaults = FocusRingSpec::for_theme(false);
         !self.is_dark
             && self.colors.borders.focus == ColorSpec::light().borders.focus
@@ -2332,12 +2340,16 @@ impl Theme {
             && self.focus_ring.capture_color == defaults.capture_color
     }
 
-    pub(crate) fn light_authority_rim(&self, captured: bool) -> (Color, f32) {
+    pub(crate) fn light_control_focus_color(&self, captured: bool) -> Color {
         if captured {
-            (Color::from_hex(0x303539), 2.0)
+            Color::from_hex(0x55585b)
         } else {
-            (Color::from_hex(0x505457), 1.25)
+            Color::from_hex(0x77797b)
         }
+    }
+
+    pub(crate) fn light_tab_focus_color(&self) -> Color {
+        Color::from_hex(0x505457)
     }
 
     fn stock_light_selector_colors(&self) -> bool {
@@ -2502,7 +2514,7 @@ impl Theme {
         })
     }
 
-    pub(crate) fn light_tag_chip_close_colors(&self, hovered: bool) -> Option<(Color, Color, Color)> {
+    pub(crate) fn light_tag_chip_close_colors(&self, hovered: bool) -> Option<(Option<Color>, Color)> {
         let defaults = ColorSpec::light();
         let text = &self.colors.typography;
         let hover = self.colors.controls.background_hover;
@@ -2513,9 +2525,9 @@ impl Theme {
             return None;
         }
         if hovered {
-            Some((Color::from_hex(0x858f97), hover, text.primary))
+            Some((Some(hover), text.primary))
         } else {
-            Some((Color::from_hex(0xa6b2b9), Color::from_hex(0xe4e9ec), Color::from_hex(0x414d55)))
+            Some((None, Color::from_hex(0x59646c)))
         }
     }
 
@@ -2544,25 +2556,42 @@ impl Theme {
     }
 
     pub(crate) fn tab_bar_recipe(&self) -> Option<TabBarRecipe> {
-        let inactive_band = || Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xd1d3d5));
+        let mut upper_light = Self::vertical_control_gradient(Color::WHITE, Color::TRANSPARENT);
+        upper_light.stops.insert(1, ColorStop { offset: 0.5, color: Color::WHITE });
+        let contact_shade = |near, far, alpha| {
+            let mut ink = Color::from_hex(0x424c53);
+            ink.a = alpha;
+            GradientDef {
+                kind: GradientKind::Linear,
+                stops: vec![
+                    ColorStop { offset: 0.0, color: ink },
+                    ColorStop { offset: 1.0, color: Color::TRANSPARENT },
+                ],
+                p0: (near, 0.0),
+                p1: (far, 0.0),
+            }
+        };
         self.ordinary_light_tab_bar().then(|| TabBarRecipe {
-            rail: Self::vertical_control_gradient(Color::from_hex(0xf2f3f4), Color::from_hex(0xe4e6e7)),
+            rail: Self::vertical_control_gradient(Color::from_hex(0xe6e8e9), Color::from_hex(0xe8eaeb)),
             boundary: Color::from_hex(0xb5b9bc),
-            inactive: InsetSurfaceRecipe {
-                edge: Color::from_hex(0xb7babd),
-                inner_edge: inactive_band(),
-                face: Self::vertical_control_gradient(Color::from_hex(0xf5f6f6), Color::from_hex(0xe1e3e4)),
+            inactive: TabBarFaceRecipe {
+                edge: Color::from_hex(0xc6cacd),
+                face: Self::vertical_control_gradient(Color::from_hex(0xe3e5e6), Color::from_hex(0xe8eaeb)),
             },
-            selected: InsetSurfaceRecipe {
-                edge: Color::from_hex(0x6d757b),
-                inner_edge: Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xc2c6c9)),
-                face: Self::vertical_control_gradient(Color::from_hex(0xfdfefe), Color::from_hex(0xe0e4e6)),
+            selected: TabBarFaceRecipe {
+                edge: Color::from_hex(0xa2aaaf),
+                face: Self::vertical_control_gradient(Color::from_hex(0xfafbfc), Color::from_hex(0xebeef0)),
             },
-            hovered: InsetSurfaceRecipe {
-                edge: Color::from_hex(0xa3a6a8),
-                inner_edge: inactive_band(),
-                face: Self::vertical_control_gradient(Color::from_hex(0xfcfcfc), Color::from_hex(0xe9ebec)),
+            hovered: TabBarFaceRecipe {
+                edge: Color::from_hex(0xbbc1c5),
+                face: Self::vertical_control_gradient(Color::from_hex(0xe8ebed), Color::from_hex(0xeff0f1)),
             },
+            selected_bevel: GradientDef {
+                p1: (1.0, 0.0),
+                ..Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xa6afb5))
+            },
+            selected_upper_light: upper_light,
+            adjacent_shade: [contact_shade(0.0, 1.0, 0.18), contact_shade(1.0, 0.0, 0.10)],
         })
     }
 

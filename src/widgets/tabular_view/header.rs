@@ -17,6 +17,27 @@ use super::column::ColumnId;
 use super::geometry::{ColumnSlot, GeometryView};
 use super::intents::{ResizeIntent, SortIntent, TabularIntent};
 use crate::core::math::RectF;
+use crate::core::paragraph::TextStyle;
+use crate::core::text_engine::{GlyphRun, TextEngine};
+
+/// Prefer the admitted intermediate face for a stock Light data caption.
+/// Preserve the existing styled request if that face cannot shape the caption.
+pub(crate) fn shape_light_data_caption(
+    text_engine: &mut dyn TextEngine,
+    title: &str,
+    stock_style: Option<&TextStyle>,
+) -> Option<GlyphRun> {
+    let style = stock_style?;
+    let binding = text_engine
+        .font_face_catalog()
+        .and_then(|catalog| catalog.ui_caption_binding(style.cluster_gap));
+    if let Some(binding) = binding
+        && let Ok(run) = text_engine.shape_bound_text(title, style.font_size, &binding)
+    {
+        return Some(run);
+    }
+    text_engine.shape_styled(title, Some(style), style.font_size).ok()
+}
 
 /// Header cell projection.
 ///
@@ -279,4 +300,33 @@ pub enum HeaderHitResult {
         column_id: ColumnId,
         column_index: usize,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::theme::Theme;
+    use crate::platform::font_manager::FontManager;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::platform::system_font_provider::load_embedded_inter_medium;
+
+    #[test]
+    fn stock_data_caption_preserves_styled_fallback_without_intermediate_face() {
+        let mut manager = FontManager::new();
+        let regular = manager
+            .load_font_memory(
+                FontManagerTextEngine::legacy_inter_data(),
+                Some("Inter".to_owned()),
+            )
+            .unwrap();
+        let medium = manager
+            .register_default_ui_medium(load_embedded_inter_medium())
+            .unwrap();
+        let mut engine =
+            FontManagerTextEngine::with_face_catalog(manager.face_catalog(), regular).unwrap();
+        let style = Theme::light().data_view_title_style().unwrap();
+        assert!(shape_light_data_caption(&mut engine, "Property", None).is_none());
+        let run = shape_light_data_caption(&mut engine, "Property", Some(&style)).unwrap();
+        assert_eq!(run.binding.unwrap().face().font_id(), medium);
+    }
 }

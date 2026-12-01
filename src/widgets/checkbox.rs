@@ -9,8 +9,10 @@ use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ZIndex};
+use crate::core::math::{Point, RectF, Size, snap_to_physical};
+use crate::core::paint::{
+    Color, LAYER_CONTENT, LuminousContourAppearance, LuminousContourFronts, RoundedCorners, ZIndex,
+};
 #[cfg(test)]
 use crate::core::paint::LAYER_FOCUS;
 use crate::core::text_engine::compute_control_text_baseline_y;
@@ -707,10 +709,10 @@ impl Widget for Checkbox {
             }
             paint_binary_indicator(cx, surface, radius, &recipe, LAYER_CONTENT + 1);
             if !integrated && !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
-                && theme.ordinary_light_authority_rim()
+                && theme.ordinary_light_control_focus()
             {
                 let clearance = geom.checkmark_inset - geom.checkmark_thickness * 0.5;
-                cx.paint_light_authority_rim(surface, radius, clearance, false, glyph_layer - 1);
+                cx.paint_light_control_focus(surface, radius, clearance, false, glyph_layer - 1);
             }
         } else {
             cx.scene.push_rect(surface, bg_color, 2, cx.scene_key);
@@ -760,26 +762,24 @@ impl Widget for Checkbox {
             let top_y = box_rect.y + inset;
             let bottom_y = box_rect.y + box_size - inset;
 
-            let mid_x = left_x + (right_x - left_x) * leg_ratio;
-            let mid_y = bottom_y;
+            let start = Point::new(left_x, top_y + (bottom_y - top_y) * 0.4);
+            let knee = Point::new(left_x + (right_x - left_x) * leg_ratio, bottom_y);
+            let end = Point::new(right_x, top_y);
 
-            use crate::core::math::Point;
-            cx.scene.push_line(
-                Point::new(left_x, top_y + (bottom_y - top_y) * 0.4),
-                Point::new(mid_x, mid_y),
+            // Use the existing analytic contour's smooth core, with all glow disabled.
+            let analytic = mechanical && cx.scene.push_luminous_contour(
+                std::sync::Arc::from([start, knee, end]),
                 thickness,
                 mark_color,
+                LuminousContourAppearance::try_new(0.0, 0.0, 2.0).unwrap(),
+                LuminousContourFronts::empty(),
                 glyph_layer,
                 None,
-            );
-            cx.scene.push_line(
-                Point::new(mid_x, mid_y),
-                Point::new(right_x, top_y),
-                thickness,
-                mark_color,
-                glyph_layer,
-                None,
-            );
+            ).is_ok();
+            if !analytic {
+                cx.scene.push_line(start, knee, thickness, mark_color, glyph_layer, None);
+                cx.scene.push_line(knee, end, thickness, mark_color, glyph_layer, None);
+            }
         }
 
         // SPEC-HAL-208 INV-C1: Paint label text after indicator
@@ -1779,15 +1779,16 @@ mod tests {
                     && edge.color == recipe.edge.into() && edge.radius == 2.0)));
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::GradientRect(body)
                 if body.z_index == LAYER_CONTENT + 3 && body.gradient.stops.len() == 2)));
-            let lines = nodes
+            let marks = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Line(line) => Some(line),
+                    SceneNode::LuminousContour(mark) => Some(mark),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(lines.len(), if progress > 0.001 { 2 } else { 0 });
-            if !lines.is_empty() {
+            assert_eq!(marks.len(), usize::from(progress > 0.001));
+            assert!(!nodes.iter().any(|node| matches!(node, SceneNode::Line(_))));
+            if let Some(mark) = marks.first() {
                 let geom = &theme.geometry.checkbox;
                 let x = rect.x + geom.checkmark_inset;
                 let right = rect.x + geom.size - geom.checkmark_inset;
@@ -1795,18 +1796,14 @@ mod tests {
                 let bottom = rect.y + (rect.height + geom.size) * 0.5 - geom.checkmark_inset;
                 let middle = Point::new(x + (right - x) * geom.checkmark_leg_ratio, bottom);
                 assert_eq!(
-                    (lines[0].a, lines[0].b),
-                    (Point::new(x, top + (bottom - top) * 0.4), middle)
+                    mark.points().as_ref(),
+                    &[Point::new(x, top + (bottom - top) * 0.4), middle, Point::new(right, top)]
                 );
-                assert_eq!((lines[1].a, lines[1].b), (middle, Point::new(right, top)));
-                for line in lines {
-                    assert_eq!(line.width, geom.checkmark_thickness);
-                    assert_eq!(
-                        line.color,
-                        crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, progress).into()
-                    );
-                    assert_eq!(line.z_index, LAYER_CONTENT + 5);
-                }
+                assert_eq!(mark.core_width(), geom.checkmark_thickness);
+                assert_eq!(mark.color(), Color::from_srgb(1.0, 1.0, 1.0, progress).into());
+                assert_eq!(mark.z_index(), LAYER_CONTENT + 5);
+                assert_eq!(mark.appearance().halo_intensity(), 0.0);
+                assert_eq!(mark.fronts().len(), 0);
             }
         };
         let stable = |tree: &WidgetTree, harness: &RetainedSceneTestHarness| {

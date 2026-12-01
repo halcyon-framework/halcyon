@@ -318,16 +318,13 @@ fn slider_focus_appearance_capture_modulates_the_existing_shape() {
             assert_eq!(captured.track_fill, resting.track_fill);
             assert_eq!(captured.cues.len(), 1);
             assert_eq!(focused.cues.len(), 1);
-            assert_eq!(focused.cues[0].color, Color::from_hex(0x505457));
-            assert_eq!(captured.cues[0].color, Color::from_hex(0x303539));
+            assert_eq!(focused.cues[0].color, Color::from_hex(0x77797b));
+            assert_eq!(captured.cues[0].color, Color::from_hex(0x55585b));
             assert_eq!(captured.cues[0].width, focused.cues[0].width + 1.0);
             for cue in [&focused.cues[0], &captured.cues[0]] {
                 assert_eq!(cue.rect, idle);
                 assert_eq!(cue.radius, idle.height / 2.0);
-                let clip = cue.clips.last().unwrap();
-                assert_eq!(clip.bottom(), idle.bottom());
-                assert!(clip.height <= idle.height / 3.0);
-                assert_eq!(cue.clips[cue.clips.len() - 2], idle);
+                assert_eq!(cue.clips.last(), Some(&idle));
             }
         } else if style == TrackDisplayStyle::Radial {
             assert!(captured.cues.is_empty());

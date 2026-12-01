@@ -38,6 +38,7 @@ use crate::model::tabular::column::{Column, ColumnScrollDomain};
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tabular_view::header::shape_light_data_caption;
 
 use super::body::PropertyEditorBody;
 use super::core::{ColumnIntent, PEIntent, PropertyEditorCore};
@@ -797,7 +798,8 @@ impl Widget for PropertyEditor {
                 .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
 
             if let Some(title) = title {
-                let run = super::shape_caption(cx.text_engine, title, title_style.as_ref(), font_size);
+                let run = shape_light_data_caption(cx.text_engine, title, title_style.as_ref())
+                    .unwrap_or_else(|| cx.text_engine.shape(title, font_size));
                 // SPEC-HAL-092 §8A: canonical baseline placement. Header
                 // height differs from row height but the rule is the same
                 // — use ascent+descent, not run.height.

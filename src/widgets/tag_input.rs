@@ -39,7 +39,7 @@ const ROW_HEIGHT: f32 = 24.0;
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
 fn paint_light_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, layer: u32) -> bool {
-    let Some((rim, fill, ink)) = cx.theme.light_tag_chip_close_colors(hovered) else {
+    let Some((backing, ink)) = cx.theme.light_tag_chip_close_colors(hovered) else {
         return false;
     };
     let Some(icon) = cx.icon_registry.get(IconId::CLOSE) else {
@@ -54,14 +54,12 @@ fn paint_light_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, la
     let x = snap_to_physical(close.center().x - size * 0.5, scale);
     let y = snap_to_physical(close.center().y - size * 0.5, scale);
     let radius = size * 0.5;
-    cx.scene.push_rounded_rect(
-        RectF::new(x, y, size, size), rim, RoundedCorners::uniform(radius), layer, None,
-    );
-    cx.scene.push_rounded_rect(
-        RectF::new(x + px, y + px, size - 2.0 * px, size - 2.0 * px),
-        fill, RoundedCorners::uniform(radius - px), layer + 1, None,
-    );
-    cx.scene.push_icon(icon, x, y, size, ink, layer + 2);
+    if let Some(fill) = backing {
+        cx.scene.push_rounded_rect(
+            RectF::new(x, y, size, size), fill, RoundedCorners::uniform(radius), layer, None,
+        );
+    }
+    cx.scene.push_icon(icon, x, y, size, ink, layer + 1);
     true
 }
 

@@ -439,9 +439,9 @@ impl Switch {
             cx.scene.end_clip();
         }
         if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
-            && theme.ordinary_light_authority_rim()
+            && theme.ordinary_light_control_focus()
         {
-            cx.paint_light_authority_rim(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
+            cx.paint_light_control_focus(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
         }
     }
 }

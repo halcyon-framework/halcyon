@@ -503,7 +503,7 @@ impl RangeSlider {
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
         let (rest_accent, rest_hover) = theme.track_accent_colors(false);
         let recipe = theme.slider_track_recipe()
-            .filter(|_| !self.disabled && theme.ordinary_light_authority_rim());
+            .filter(|_| !self.disabled && theme.ordinary_light_control_focus());
         let scale = cx.scale_factor;
         let aligned_legacy = recipe.is_none() && self.aligned_parts.is_some();
 
@@ -641,7 +641,7 @@ impl RangeSlider {
         }
         if recipe.is_some() && (cx.has_capture() || cx.has_focus_cue()) {
             let thumb = if self.focused_handle == RangeHandle::Low { low_thumb } else { high_thumb };
-            cx.paint_light_authority_rim(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), 11);
+            cx.paint_light_control_focus(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), 11);
         }
 
         // Paint label text after track

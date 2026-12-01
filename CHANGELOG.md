@@ -4,8 +4,10 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Light selector details** — Replace the dark lower focus marks with a fine neutral perimeter on selectors and round slider thumbs. Smooth the Checkbox checkmark and show a background behind the TagInput chip close mark only on hover.
+- **Light caption weights** — Keep SegmentedControl captions the same weight across selection and use the lighter 475 face for stock data column headers.
 - **Light canvas and grouping** — Warm the main canvas, give GroupBox recessed relief and an unframed Medium legend, refine TagInput chip close affordances, and lighten PropertyEditor captions with a dedicated genuine 475 face.
-- **Light TabBar selection** — Keep the selected tab's perimeter visible while working in its content and join the tab faces to one shared lower edge.
+- **Light TabBar selection** — Set inactive tabs into a quiet, shared plane and give the active tab a directional inner bevel with a light top and left edge, a shaded right edge, and short side shades.
 - **Showcase control containment** — Keep captions inside constrained controls, reflow narrow Workbench panels, and make Target node a selection-only field.
 - **TreeView column alignment** — Align data column titles with the leading text inset of their cells.
 - **Scrollbar settling** — Keep the default scrollbar's visibility timer running without repainting during its unchanged hold. Reveal, fade and interaction still update the scrollbar when its presentation changes.

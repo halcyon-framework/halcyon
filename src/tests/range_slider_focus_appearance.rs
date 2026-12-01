@@ -403,7 +403,7 @@ fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
 }
 
 #[test]
-fn range_slider_focus_appearance_stock_rim_keeps_endpoint_geometry_and_parent_clip() {
+fn range_slider_focus_appearance_stock_outline_keeps_endpoint_geometry_and_parent_clip() {
     let theme = Theme::default();
     let style = TrackDisplayStyle::Track;
     let (resting, bounds) = range_scene_at(&theme, style, None, 0.0, 100.0, RangeHandle::Low, true);
@@ -437,7 +437,7 @@ fn range_slider_focus_appearance_stock_rim_keeps_endpoint_geometry_and_parent_cl
     assert_eq!(captured.cues.len(), 1);
     let cue = &captured.cues[0];
     assert_eq!(cue.rect, idle[0].0);
-    assert_eq!(cue.color, Color::from_hex(0x303539));
+    assert_eq!(cue.color, Color::from_hex(0x55585b));
     assert!(cue.clips.contains(&bounds));
     for handle in [RangeHandle::Low, RangeHandle::High] {
         let (focused, _) = range_scene_at(
@@ -448,7 +448,7 @@ fn range_slider_focus_appearance_stock_rim_keeps_endpoint_geometry_and_parent_cl
         assert!(focused.fill.is_empty());
         assert_eq!(focused.cues.len(), 1);
         assert_eq!(focused.cues[0].rect, focused.thumbs[0].0);
-        assert_eq!(focused.cues[0].color, Color::from_hex(0x505457));
+        assert_eq!(focused.cues[0].color, Color::from_hex(0x77797b));
         assert!(cue.width > focused.cues[0].width);
     }
 }

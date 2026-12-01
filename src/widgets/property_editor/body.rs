@@ -50,6 +50,7 @@ use crate::engines::hierarchical::VisibleRow;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
+use crate::widgets::tabular_view::header::shape_light_data_caption;
 
 use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
 use crate::engines::cell_mechanics::EditOutcome;
@@ -599,12 +600,12 @@ impl Widget for PropertyEditorBody {
                         let max_w =
                             label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
                         if max_w > 0.0 && !vr.label.is_empty() {
-                            let run = super::shape_caption(
+                            let run = shape_light_data_caption(
                                 cx.text_engine,
                                 &vr.label,
                                 band_title_style.as_ref(),
-                                font_size,
-                            );
+                            )
+                            .unwrap_or_else(|| cx.text_engine.shape(&vr.label, font_size));
                             let metrics = cx.text_engine.font_metrics(font_size);
                             let baseline_y = row_y
                                 + compute_control_text_baseline_y(

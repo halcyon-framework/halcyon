@@ -447,7 +447,6 @@ impl Widget for SegmentedControl {
                 cx.theme.typography.baseline_offset,
             );
         let label_y = baseline_y - metrics.ascent;
-        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
 
         for (i, seg) in self.segments.iter().enumerate() {
             let text_color = if mechanical && !seg.enabled {
@@ -462,13 +461,7 @@ impl Widget for SegmentedControl {
                 cx.theme.colors.typography.muted
             };
 
-            let styled = if mechanical && seg.enabled && i == self.selected {
-                cx.text_engine.shape_styled(&seg.label, Some(&medium), font_size).ok()
-            } else {
-                None
-            };
-            let y = styled.as_ref().map_or(label_y, |run| baseline_y - run.ascent);
-            let run = styled.unwrap_or_else(|| cx.text_engine.shape(&seg.label, font_size));
+            let run = cx.text_engine.shape(&seg.label, font_size);
             let seg_x = rect.x + self.segment_x_offsets[i];
             let seg_w = self.segment_widths[i];
             let text_x = seg_x + (seg_w - run.width) * 0.5;
@@ -482,7 +475,7 @@ impl Widget for SegmentedControl {
             cx.scene.push_text_with_backgrounds(
                 &run,
                 text_x,
-                y,
+                label_y,
                 text_color,
                 vec![],
                 LAYER_CONTENT + 2 + 4 * u32::from(mechanical),

@@ -1595,8 +1595,8 @@ impl<'a> PaintContext<'a> {
             .is_none_or(|facts| facts.navigation_cue_eligible())
     }
 
-    /// Lower-rim paint for an already qualified current Light authority cue.
-    pub(crate) fn paint_light_authority_rim(
+    /// Paint an already qualified Light focus cue inside the control's own perimeter.
+    pub(crate) fn paint_light_control_focus(
         &mut self,
         indicator: RectF,
         radius: f32,
@@ -1611,24 +1611,16 @@ impl<'a> PaintContext<'a> {
         let bottom = snap_to_physical(indicator.bottom(), scale);
         let rect = RectF::new(x, y, snap_to_physical(indicator.right(), scale) - x, bottom - y);
         let extent = rect.width.min(rect.height);
-        let lower_pixels = ((rect.height * scale).round() / 3.0).floor();
-        let lower_height = lower_pixels / scale;
-        let limit = ((extent * 0.5).min(glyph_clearance) * scale).floor().min(lower_pixels);
-        if limit < 1.0 {
+        let limit = (extent * 0.5).min(glyph_clearance);
+        let pixel = self.one_px();
+        if limit < pixel {
             return;
         }
-        let (color, width) = self.theme.light_authority_rim(captured);
-        let focus_width = (self.theme.light_authority_rim(false).1 * scale).round().max(1.0);
-        let pixels = if captured {
-            (width * scale).round().max(focus_width + 1.0)
-        } else {
-            focus_width
-        };
+        let color = self.theme.light_control_focus_color(captured);
+        let width = if captured && limit >= 2.0 * pixel { 2.0 * pixel } else { pixel };
         let corners = crate::core::paint::RoundedCorners::uniform(radius.min(extent * 0.5));
-        self.scene.begin_clip(rect, Some(corners));
-        self.scene.begin_clip(RectF::new(rect.x, bottom - lower_height, rect.width, lower_height), None);
-        self.scene.push_border_rounded_rect(rect, color, pixels.min(limit) / scale, corners, layer, None);
-        self.scene.end_clip();
+        self.scene.begin_clip(rect, None);
+        self.scene.push_border_rounded_rect(rect, color, width, corners, layer, None);
         self.scene.end_clip();
     }
 

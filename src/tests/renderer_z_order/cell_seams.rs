@@ -1301,6 +1301,7 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
         let mut router = EventRouter::new();
         let mut bindings = BindingRegistry::new();
         let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+        let mut published_scene: Option<Arc<[SceneNode]>> = None;
         let mut facts = String::new();
         macro_rules! render {
             ($name:expr, $time:expr) => {{
@@ -1331,7 +1332,16 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
                 );
                 let mut builder = SceneBuilder::with_scale_factor(scale);
                 builder.set_clear_color(theme.colors.surfaces.base0.into());
-                builder.push_retained_fragment(frame.scene_root.into());
+                // A quiet retained frame publishes nothing. App keeps the previous
+                // scene visible, so read back that scene instead of clearing it.
+                if frame.scene_built {
+                    assert!(!frame.scene_root.is_empty(), "the mounted list must be present");
+                    published_scene = Some(frame.scene_root.into());
+                } else {
+                    assert!(!frame.visual_changed && frame.scene_root.is_empty());
+                }
+                facts.push_str(&format!("{} scene_built={}\n", $name, frame.scene_built));
+                builder.push_retained_fragment(Arc::clone(published_scene.as_ref().unwrap()));
                 let plan = DrawPlanBuilder::new()
                     .build_multi(
                         &HashMap::from([(surface, builder.build())]),
@@ -1496,7 +1506,10 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
             ("reentry", mark, 0.8),
         ] {
             motion!(pos);
-            render!(format!("{stage}-start"), time);
+            let entered = render!(format!("{stage}-start"), time);
+            if stage == "row-hover" {
+                assert_ne!(entered, resting, "actual row hover must change the presented pixels");
+            }
             let pixels = render!(stage, time + 0.12);
             let cb = tree
                 .node(checked)
@@ -1507,6 +1520,9 @@ fn listview_full_cell_checked_hover_real_metal_contrast_and_capture() {
                 .unwrap();
             assert!(cb.is_checked());
             assert_eq!(cb.check_visual_progress_for_test(), 1.0);
+            let editor_hover = stage == "editor-hover" || stage == "reentry";
+            assert_eq!(cb.hover_visual_progress_for_test(), if editor_hover { 1.0 } else { 0.0 });
+            assert_eq!(tree.get_absolute_paint_rect(checked), Some(rect));
             let contrast = assert_mark(&pixels, rect, stage);
             facts.push_str(&format!("{stage} contrast={contrast}\n"));
             assert_eq!(tree.concrete_mount(owner.owner()).as_ref(), Some(&owner));

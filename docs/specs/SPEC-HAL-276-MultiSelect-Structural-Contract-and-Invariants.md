@@ -424,9 +424,9 @@ Icon colors shift on hover (brighten +30% lerp toward white) and press
 **INV-276-R7: Chip Close Hover Feedback**
 
 For the ordinary stock Light chip admitted by HAL-012's "Numeric fields
-and TagInput values" clause, the existing close region uses the recessed
-well and vector CLOSE mark specified there. Its actual hovered-close
-state changes the well and icon appearance; it does not change hit
+and TagInput values" clause, the existing close region uses its vector
+CLOSE mark with no resting backing. Actual hovered-close state adds
+the prescribed circular backing and primary ink; it does not change hit
 geometry, activation, or the committed/working-set transaction.
 
 For all other chip presentations, retain the existing circular hover

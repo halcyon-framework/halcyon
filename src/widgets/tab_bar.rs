@@ -39,6 +39,7 @@ fn paint_tab_face(
     recipe: &TabBarRecipe,
     active: bool,
     hovered: bool,
+    active_neighbor_on_right: Option<bool>,
 ) {
     let extent = face.width.min(face.height);
     if extent <= 0.0 {
@@ -48,20 +49,51 @@ fn paint_tab_face(
     let layer = LAYER_CONTENT + 2;
     let surface = if active { &recipe.selected } else if hovered { &recipe.hovered } else { &recipe.inactive };
     let pixel = cx.one_px();
-    // The asymmetric clip preserves all four radii through scene lowering.
-    cx.scene.begin_clip(face, Some(RoundedCorners::new(radius, radius, 0.0, 0.0)));
+    let bounds_at = |inset: f32| {
+        // The bottom of every layer meets the rail at the same edge.
+        RectF::new(face.x + inset, face.y + inset, face.width - 2.0 * inset, face.height - inset)
+    };
+    let corners_at = |inset: f32| {
+        let upper = (radius - inset).max(0.0);
+        RoundedCorners::new(upper, upper, 0.0, 0.0)
+    };
+    cx.scene.begin_clip(face, Some(corners_at(0.0)));
     cx.scene.push_rect(face, surface.edge, layer, None);
     cx.scene.end_clip();
-    for (i, gradient) in [&surface.inner_edge, &surface.face].into_iter().enumerate() {
-        let inset = pixel * (i + 1) as f32;
-        if extent > 2.0 * inset {
-            // Both layers reach the shared rail. Only the top and sides have a lip.
-            let bounds = RectF::new(face.x + inset, face.y + inset, face.width - 2.0 * inset, face.height - inset);
-            let upper = (radius - inset).max(0.0);
-            cx.scene.begin_clip(bounds, Some(RoundedCorners::new(upper, upper, 0.0, 0.0)));
-            cx.scene.push_gradient_rect(bounds, 0.0, gradient, layer + i as u32 + 1, None);
-            cx.scene.end_clip();
-        }
+
+    let bevel_width = snap_to_physical(1.5, cx.scale_factor).max(pixel);
+    let has_bevel = active && extent > 2.0 * (pixel + bevel_width);
+    let (face_inset, face_layer) = if has_bevel {
+        let bevel = bounds_at(pixel);
+        cx.scene.begin_clip(bevel, Some(corners_at(pixel)));
+        cx.scene.push_gradient_rect(bevel, 0.0, &recipe.selected_bevel, layer + 1, None);
+        let upper_light = RectF::new(bevel.x, bevel.y, bevel.width, 2.0 * bevel_width);
+        cx.scene.push_gradient_rect(upper_light, 0.0, &recipe.selected_upper_light, layer + 2, None);
+        cx.scene.end_clip();
+        (pixel + bevel_width, layer + 3)
+    } else {
+        (pixel, layer + 1)
+    };
+    if extent > 2.0 * face_inset {
+        let bounds = bounds_at(face_inset);
+        cx.scene.begin_clip(bounds, Some(corners_at(face_inset)));
+        cx.scene.push_gradient_rect(bounds, 0.0, &surface.face, face_layer, None);
+        cx.scene.end_clip();
+    }
+    if let Some(on_right) = active_neighbor_on_right {
+        // The selected face casts a short contact shade onto the neighboring
+        // face. The rail and the selected face keep their original bounds.
+        let width = snap_to_physical(2.0, cx.scale_factor).max(pixel).min(face.width);
+        let x = if on_right { face.right() - width } else { face.x };
+        cx.scene.begin_clip(face, Some(corners_at(0.0)));
+        cx.scene.push_gradient_rect(
+            RectF::new(x, face.y, width, face.height),
+            0.0,
+            &recipe.adjacent_shade[usize::from(on_right)],
+            layer + 3,
+            None,
+        );
+        cx.scene.end_clip();
     }
 }
 
@@ -395,7 +427,16 @@ impl Widget for TabBar {
                 let right = snap_to_physical(boundary, scale);
                 let top = snap_to_physical(abs_rect.y + inset, scale);
                 let face = RectF::new(left, top, right - left, rail_y - top);
-                paint_tab_face(cx, face, recipe, is_active, is_hovered);
+                let active_neighbor_on_right = self.active_tab.filter(|_| !is_active).and_then(|active| {
+                    if self.tabs.get(i + 1).is_some_and(|tab| tab.0 == active) {
+                        Some(true)
+                    } else if i > 0 && self.tabs[i - 1].0 == active {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                });
+                paint_tab_face(cx, face, recipe, is_active, is_hovered, active_neighbor_on_right);
                 Some(face)
             } else {
                 let bg = if is_active {
@@ -452,7 +493,7 @@ impl Widget for TabBar {
                     ) {
                         cx.scene.push_rounded_rect(
                             mark,
-                            cx.theme.light_authority_rim(false).0,
+                            cx.theme.light_tab_focus_color(),
                             corners,
                             LAYER_CONTENT + 7,
                             None,
@@ -677,7 +718,7 @@ mod tests {
         assert_eq!(marks.len(), 1);
         let mark = marks[0];
         assert_eq!((mark.rect.width, mark.rect.height), (2.0, 2.0));
-        assert_eq!(mark.color, theme.light_authority_rim(false).0.into());
+        assert_eq!(mark.color, theme.light_tab_focus_color().into());
         assert!(mark.rect.x >= clip.rect.x + 1.0);
         assert!(mark.rect.right() + 1.0 <= caption.x);
         assert_eq!(mark.rect.center().y, clip.rect.center().y);

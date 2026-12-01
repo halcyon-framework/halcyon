@@ -322,6 +322,10 @@ fn assert_column_commands_exclude_settings<'a>(
                     && (text.z_index == HEADER_TEXT_LAYER
                         || text.z_index == DRAG_GHOST_TEXT_LAYER) =>
             {
+                if text.text == "Progress" {
+                    let face = text.binding.as_ref().unwrap().face();
+                    assert_eq!(ttf_parser::Face::parse(face.data(), 0).unwrap().weight().to_number(), 475);
+                }
                 texts.push(text.text.as_str());
                 // Text ink may exceed its cell; the effective clip must still reserve settings.
                 assert!(
@@ -366,15 +370,13 @@ fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
     narrow.tree.mark_paint_dirty(narrow.root);
 
     let theme = Theme::light();
-    let title_width = narrow
-        .text
-        .shape_styled(
-            "Progress",
-            theme.data_view_title_style().as_ref(),
-            theme.typography.font_size,
-        )
-        .unwrap()
-        .width;
+    let title_width = shape_light_data_caption(
+        &mut narrow.text,
+        "Progress",
+        theme.data_view_title_style().as_ref(),
+    )
+    .unwrap()
+    .width;
     for (offset, readable) in [(0.0, false), (60.0, true)] {
         let frame = narrow.scroll_to(offset);
         assert!(frame.scene_built);

@@ -709,24 +709,24 @@ do not infer the request from a widget type, selected state or text
 contents. This rule qualifies HAL-048/HAL-049 closest-weight behavior
 only in this stated case and adopts no remaining Draft/Design scope.
 
-The actual current SegmentedControl, TabBar and Breadcrumbs remain
-ordinary TextStyle Medium consumers. Layout and paint consume the
-same admitted actual style and the existing font metrics owner.
-Qualify genuine 500 bindings and ink through ordinary native bootstrap
-and the ordinary embedded fallback used by WASM; prove unchanged
-primary bytes/id and Regular measurement/ink, preserve explicit-family
-closest-weight and existing Bold/Italic checks, and qualify actual
-selected captions in the existing mounted Metal witness. Do not
-substitute custom app assets or a test-only catalog for ordinary
-bootstrap conformance. Keep this within the current coherent control
-unit and its existing build/verification cycle.
+The current Breadcrumbs and GroupBox legend are ordinary TextStyle
+Medium consumers where their stock appearance admits that weight.
+TabBar and SegmentedControl retain the adopted selection-independent
+Regular captions and existing Regular/Medium measurement reservation.
+Layout and paint consume actual resolved metrics. Qualify genuine
+500 bindings and ink through ordinary native bootstrap and the
+ordinary embedded fallback used by WASM; prove unchanged primary
+bytes/id and Regular measurement/ink, preserve explicit-family
+closest-weight and existing Bold/Italic checks. Do not substitute
+custom app assets or a test-only catalog for ordinary bootstrap
+conformance.
 
-## Scoped PropertyEditor caption face (2026-12-01)
+## Scoped data-caption face (2026-12-01)
 
 **Status: Adopted / Binding appearance and font-owner extension.**
 HAL-012 selects a slightly lighter genuine upright 475 weight for
-the ordinary stock Light PropertyEditor column titles and Section/
-SubSection captions. Admit the single static Inter-Medium475.ttf
+ordinary stock Light ListView, TreeView and PropertyEditor column
+titles and PropertyEditor Section/SubSection captions. Admit the single static Inter-Medium475.ttf
 face derived from the bundled InterVariable.ttf 4.001 source with
 wght=475, opsz=14 and the same existing license and reproducible
 asset preparation documented in assets/fonts/Inter/Inter-Medium.md.
@@ -745,14 +745,14 @@ ordinary Regular, explicit family matching, other component styles
 or OS font handling. No new resolver, runtime variation, dependency
 or per-widget font registration.
 
-The existing PropertyEditor caption shaping owner may request this
-specific catalog binding only under its stock Light title-style
-admission, using the existing configured size and canonical baseline.
-Preserve the previous styled and ordinary shaping fallback when the
-caption binding is unavailable or rejected. No change to body row
-captions, value text, ListView/TreeView titles, GroupBox legends,
-Dark or custom appearance. The genuine 500 bootstrap and all its
-existing admission rules remain binding.
+The existing shared tabular header caption helper and PropertyEditor
+band-caption owner may request this specific catalog binding only
+under their stock Light title-style admission, using the existing
+configured size and canonical baseline. Preserve previous styled
+and ordinary shaping fallbacks if the caption binding is unavailable
+or rejected. No change to body row captions, value text, GroupBox
+legends, Dark or custom appearance. The genuine 500 bootstrap and
+all its existing admission rules remain binding.
 
 The actual face, ordinary bootstrap/handoff, distinct rasterized ink
 and mounted caption projection require existing focused font-owner

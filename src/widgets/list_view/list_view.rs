@@ -43,6 +43,7 @@ use crate::widgets::tabular_view::column::{ColumnId, ColumnScrollDomain};
 use crate::widgets::tabular_view::data_adapter::{
     CellValue, DataSource, SortOperation, ValueState,
 };
+use crate::widgets::tabular_view::header::shape_light_data_caption;
 use crate::widgets::tabular_view::intent_policy::{
     IntentContext, IntentInput, TabularIntentPolicy,
 };
@@ -1517,9 +1518,7 @@ impl<S: DataSource> ListView<S> {
     fn shape_header_title(&self, text_engine: &mut dyn TextEngine, title: &str) -> (GlyphRun, f32) {
         let regular = text_engine.shape(title, self.font_size);
         let text_y = (self.header_height - regular.height) * 0.5;
-        if let Some(style) = &self.header_title_style
-            && let Ok(run) = text_engine.shape_styled(title, Some(style), self.font_size)
-        {
+        if let Some(run) = shape_light_data_caption(text_engine, title, self.header_title_style.as_ref()) {
             let baseline_offset = regular.ascent - run.ascent;
             return (run, text_y + baseline_offset);
         }

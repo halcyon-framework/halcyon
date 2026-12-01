@@ -35,24 +35,3 @@ pub use policy::{
 };
 pub use property_editor::PropertyEditor;
 pub use types::{ColumnKind, PropertyDataSource, PropertyNode, PropertyNodeKind};
-
-fn shape_caption(
-    text_engine: &mut dyn crate::core::text_engine::TextEngine,
-    text: &str,
-    stock_style: Option<&crate::core::paragraph::TextStyle>,
-    font_size: f32,
-) -> crate::core::text_engine::GlyphRun {
-    if let Some(style) = stock_style {
-        if let Some(binding) = text_engine
-            .font_face_catalog()
-            .and_then(|catalog| catalog.ui_caption_binding(style.cluster_gap))
-            && let Ok(run) = text_engine.shape_bound_text(text, style.font_size, &binding)
-        {
-            return run;
-        }
-        if let Ok(run) = text_engine.shape_styled(text, Some(style), font_size) {
-            return run;
-        }
-    }
-    text_engine.shape(text, font_size)
-}

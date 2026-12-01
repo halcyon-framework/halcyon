@@ -62,13 +62,13 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         }
     }
 
-    fn rims(nodes: &[SceneNode], clip: Option<RectF>, out: &mut Vec<(RectF, Color, f32, RectF)>) {
+    fn focus_outlines(nodes: &[SceneNode], clip: Option<RectF>, out: &mut Vec<(RectF, Color, f32, RectF)>) {
         for node in nodes {
             match node {
-                SceneNode::RetainedFragment(fragment) => rims(&fragment.children, clip, out),
-                SceneNode::Clip(clip) => rims(&clip.children, Some(clip.rect), out),
+                SceneNode::RetainedFragment(fragment) => focus_outlines(&fragment.children, clip, out),
+                SceneNode::Clip(clip) => focus_outlines(&clip.children, Some(clip.rect), out),
                 SceneNode::BorderRect(border)
-                    if [Color::from_hex(0x505457), Color::from_hex(0x303539)].contains(&border.border_color) =>
+                    if [Color::from_hex(0x77797b), Color::from_hex(0x55585b)].contains(&border.border_color) =>
                 {
                     out.push((border.rect, border.border_color, border.border_width, clip.unwrap()));
                 }
@@ -84,23 +84,6 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 SceneNode::Clip(clip) => outlines(&clip.children, color, out),
                 SceneNode::RetainedFragment(fragment) => outlines(&fragment.children, color, out),
                 _ => {}
-            }
-        }
-    }
-
-    fn tab_bands(nodes: &[SceneNode], out: &mut Vec<(RectF, u32)>) {
-        for node in nodes {
-            if let SceneNode::Clip(clip) = node {
-                if let (Some(corners), [SceneNode::GradientRect(gradient)]) =
-                    (clip.rounded, clip.children.as_slice())
-                {
-                    assert_eq!((corners.bl, corners.br), (0.0, 0.0));
-                    assert!(corners.tl > 0.0 && corners.tl == corners.tr);
-                    assert_eq!(gradient.rect, clip.rect);
-                    out.push((clip.rect, gradient.z_index));
-                } else {
-                    tab_bands(&clip.children, out);
-                }
             }
         }
     }
@@ -176,7 +159,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         captions(&locals[7], &mut labels);
         captions(&locals[8], &mut labels);
         for (caption, weight, color) in [
-            ("First", FontWeight::Medium, theme.colors.controls.text),
+            ("First", FontWeight::Regular, theme.colors.controls.text),
             ("Last", FontWeight::Regular, theme.colors.typography.primary),
             ("Disabled", FontWeight::Regular, theme.colors.typography.muted),
             ("Active tab", FontWeight::Regular, theme.colors.typography.primary),
@@ -204,6 +187,23 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 + (x * scale).floor() as usize) * 4;
             <[u8; 4]>::try_from(&rgba[offset..offset + 4]).unwrap()
         };
+        let check = geometry[4];
+        let geom = &theme.geometry.checkbox;
+        let check_top = check.center().y - geom.size * 0.5;
+        let mut white = false;
+        let mut antialiased = false;
+        for y in ((check_top + 2.0) * scale).ceil() as usize
+            ..((check_top + geom.size - 2.0) * scale).floor() as usize
+        {
+            for x in ((check.x + 2.0) * scale).ceil() as usize
+                ..((check.x + geom.size - 2.0) * scale).floor() as usize
+            {
+                let red = rgba[(y * physical_width + x) * 4];
+                white |= red == 255;
+                antialiased |= (150..245).contains(&red);
+            }
+        }
+        assert!(white && antialiased, "{scale}x: checkmark needs an opaque core and subpixel coverage");
         let selected = painted.iter().filter(|node| node.z_index == LAYER_CONTENT + 1
             && geometry[..3].iter().any(|rect| rect.y == node.rect.y && rect.height == node.rect.height))
             .collect::<Vec<_>>();
@@ -230,32 +230,59 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             "real drop-shadow coverage beyond the resting thumb");
         let tabs = geometry[7];
         let px = 1.0 / scale;
-        let mut bands = Vec::new();
-        tab_bands(&locals[7], &mut bands);
-        assert_eq!(bands.len(), 6);
+        let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
+        let recipe = theme.tab_bar_recipe().unwrap();
         let mut faces = Vec::new();
-        for (index, layers) in bands.chunks_exact(2).enumerate() {
-            let [(inner, 5), (face, 6)] = layers else { panic!("ordered tab relief {layers:?}") };
-            let outer = RectF::new(inner.x - px, inner.y - px, inner.width + 2.0 * px, inner.height + px);
-            assert!((inner.x - face.x + px).abs() < 0.001);
-            assert!((inner.bottom() - face.bottom()).abs() < 0.001);
-            let y = outer.bottom() - px * 0.5;
-            let edge = if index == 0 { Color::from_hex(0x6d757b) } else { Color::from_hex(0xb7babd) };
-            let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
-            assert!(strip.children.iter().any(|node| matches!(node, SceneNode::Clip(outer_clip)
-                if outer_clip.rounded.is_some_and(|corners| corners.bl == 0.0 && corners.br == 0.0)
-                    && outer_clip.children.iter().any(|part| matches!(part,
-                        SceneNode::Rect(border) if border.color == edge && border.rect == outer_clip.rect
-                            && (border.rect.x - outer.x).abs() < 0.001)))));
-            let bottom_middle = pixel(outer.center().x, y);
-            assert!(bottom_middle[0] > 0xc0, "face reaches the rail without a bottom lip at {scale}x");
-            for x in [outer.x + px * 0.5, outer.right() - px * 0.5] {
-                // Sample inside the upper lip, beyond its first AA row at 2x.
-                let top = outer.y + 0.75;
-                assert!(pixel(x, top)[0] > pixel(outer.center().x, top)[0] + 10,
-                    "rounded upper tab corner at {scale}x");
+        let mut inactive_surfaces = 0;
+        let mut bevels = 0;
+        for node in &strip.children {
+            let SceneNode::Clip(clip) = node else { continue };
+            let corners = clip.rounded.unwrap();
+            assert_eq!((corners.bl, corners.br), (0.0, 0.0));
+            assert_eq!(corners.tl, corners.tr);
+            match clip.children.as_slice() {
+                [SceneNode::Rect(edge)] if edge.z_index == LAYER_CONTENT + 2 => {
+                    assert_eq!(edge.rect, clip.rect);
+                    assert!(corners.tl > 0.0);
+                    let color = if faces.is_empty() { recipe.selected.edge } else { recipe.inactive.edge };
+                    assert_eq!(edge.color, color.into());
+                    faces.push(clip.rect);
+                }
+                [SceneNode::GradientRect(gradient)] if gradient.gradient == recipe.inactive.face => {
+                    inactive_surfaces += 1;
+                    assert_eq!(clip.rect, gradient.rect);
+                    assert!((clip.rect.x - faces.last().unwrap().x - px).abs() < 0.001);
+                }
+                [SceneNode::GradientRect(side), SceneNode::GradientRect(top)] => {
+                    bevels += 1;
+                    assert_eq!(side.gradient, recipe.selected_bevel);
+                    assert_eq!(top.gradient, recipe.selected_upper_light);
+                    assert_eq!(clip.rect, side.rect);
+                    assert_eq!(top.rect.y, clip.rect.y);
+                    assert!(top.rect.bottom() < clip.rect.bottom());
+                }
+                _ => {}
             }
-            faces.push(outer);
+        }
+        assert_eq!((faces.len(), inactive_surfaces, bevels), (3, 2, 1));
+        let selected = faces[0];
+        let neighbor = faces[1];
+        let bevel_width = (1.5 * scale).round().max(1.0) * px;
+        let in_band = px + bevel_width - px * 0.5;
+        let y = selected.center().y;
+        let left = pixel(selected.x + in_band, y)[0];
+        let right = pixel(selected.right() - in_band, y)[0];
+        assert!(left > right + 35, "{scale}x: directional bevel must be visible in the actual edge pixels");
+        let top = selected.y + px + 0.5 * bevel_width;
+        let base = selected.bottom() - 3.0 * px;
+        assert!(pixel(selected.center().x, top)[0] > pixel(selected.center().x, base)[0] + 8,
+            "{scale}x: the upper edge must catch the light");
+        let neutral_top = neighbor.y + 3.0_f32.max(2.5 * px);
+        assert!(pixel(neighbor.center().x, neutral_top)[0].abs_diff(pixel(neighbor.center().x, base)[0]) <= 8,
+            "{scale}x: inactive faces must remain a quiet plane");
+        for face in &faces {
+            assert!(pixel(face.center().x, face.bottom() - px * 0.5)[0] > 0xc0,
+                "the face meets the rail without a bottom lip at {scale}x");
         }
         for pair in faces.windows(2) {
             let [left, right] = pair else { unreachable!() };
@@ -264,7 +291,6 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let tooltip_x = 286.0;
         assert_eq!(pixel(tooltip_x, 365.0 + 0.5 / scale), [0xae, 0xb1, 0xb3, 0xff]);
         let bottom = (tabs.bottom() * scale).round();
-        let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
         assert!(strip.children.iter().any(|node| matches!(node, SceneNode::Rect(boundary)
             if boundary.color == Color::from_hex(0xb5b9bc)
                 && (boundary.rect.height * scale - 1.0).abs() < 0.001
@@ -306,7 +332,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                     assert!(clip.contains(Point::new(x, y)), "unexpected pixel change at {x},{y}, cue {clip:?}");
                 }
             }
-            assert!(changed > 0, "the admitted lower rim must actually be visible");
+            assert!(changed > 0, "the admitted focus cue must actually be visible");
         };
         let render = |renderer: &mut _, frame: crate::core::app::RetainedSceneTestFrame| {
             let mut scene = SceneGraph::new();
@@ -348,40 +374,47 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             let blurred = make_frame(&mut frames, &mut tree, &domains, &mut text);
             assert_eq!(render(&mut renderer, blurred), rgba, "selection persists without focus");
         }
-        let mut cases = vec![(ids[3], true), (range, true)];
+        let mut cases = vec![(ids[3], true), (range, true), (ids[4], false), (unchecked, false), (radio, false)];
         if scale == 1.25 {
-            cases.extend([ids[4], unchecked, radio, ids[5], ids[6]].map(|id| (id, false)));
+            cases.extend([ids[5], ids[6]].map(|id| (id, false)));
         }
         for (node, capture) in cases {
             let owner = tree.widget_id_for_node(node).unwrap();
             router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
             let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
             let mut marks = Vec::new();
-            rims(&focused.scene_root, None, &mut marks);
+            focus_outlines(&focused.scene_root, None, &mut marks);
             assert_eq!(marks.len(), 1);
-            let (indicator, color, focus_width, lower) = marks[0];
-            assert_eq!(color, Color::from_hex(0x505457));
-            let lower_physical = ((indicator.height * scale).round() / 3.0).floor();
-            assert!((lower.height * scale - lower_physical).abs() < 0.001);
-            assert!((lower.bottom() - indicator.bottom()).abs() * scale < 0.001);
+            let (indicator, color, focus_width, clip) = marks[0];
+            assert_eq!(color, Color::from_hex(0x77797b));
+            assert!((focus_width * scale - 1.0).abs() < 0.001);
+            assert_eq!(clip, indicator);
             let focus_pixels = render(&mut renderer, focused);
-            outside_clip_unchanged(&rgba, &focus_pixels, lower);
+            outside_clip_unchanged(&rgba, &focus_pixels, indicator);
+            let column = (indicator.center().x * scale).floor() as usize;
+            let top = (indicator.y * scale).round() as usize;
+            let bottom = (indicator.bottom() * scale).round() as usize - 1;
+            for row in [top, bottom] {
+                let i = (row * physical_width + column) * 4;
+                assert_ne!(rgba[i..i+4], focus_pixels[i..i+4], "{scale}x: cue must reach both edges, not form a lower stripe");
+            }
             if capture {
                 domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
                 let captured = make_frame(&mut frames, &mut tree, &domains, &mut text);
                 let mut marks = Vec::new();
-                rims(&captured.scene_root, None, &mut marks);
+                focus_outlines(&captured.scene_root, None, &mut marks);
                 assert_eq!(marks.len(), 1);
                 assert_eq!(marks[0].0, indicator);
-                assert_eq!(marks[0].1, Color::from_hex(0x303539));
-                assert!(marks[0].2 * scale >= focus_width * scale + 1.0 - 0.001);
-                outside_clip_unchanged(&focus_pixels, &render(&mut renderer, captured), lower);
+                assert_eq!(marks[0].1, Color::from_hex(0x55585b));
+                assert!((marks[0].2 * scale - 2.0).abs() < 0.001);
+                assert_eq!(marks[0].3, indicator);
+                outside_clip_unchanged(&focus_pixels, &render(&mut renderer, captured), indicator);
                 domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Navigation;
             }
             router.clear_focus(&mut tree, domains.primary_state_mut());
         }
         let blurred = make_frame(&mut frames, &mut tree, &domains, &mut text);
-        assert_eq!(render(&mut renderer, blurred), rgba, "ownership loss must retire the rim");
+        assert_eq!(render(&mut renderer, blurred), rgba, "ownership loss must retire the focus outline");
         assert!(!tooltip_tree.node(tip).unwrap().widget().hit_testable());
         tooltip_tree.node_mut(tip).unwrap().widget.as_any_mut()
             .downcast_mut::<TooltipSurface>().unwrap().set_visible(false);

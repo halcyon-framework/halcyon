@@ -1259,22 +1259,18 @@ labeled controls.
 ### SegmentedControl label projection
 
 For enabled segments of the ordinary Light control, use the normal
-primary text color for unselected captions, rather than secondary
-gray. The actually selected caption keeps the existing selected
-foreground and uses the existing real text engine's Medium weight
-(500), at the unchanged font size. All other captions retain Regular;
-disabled captions remain muted, including a disabled selected
-caption. This is a Theme-selected caption treatment of the existing
-segment owner, not a change to selection, focus, hover or navigation.
-Measure the maximum needed Regular and Medium shaped label extent
-for each eligible label through the existing Layout owner, so
-changing selection does not resize or shift segment boundaries or
-clip a newly selected caption. Preserve the existing padding,
-baseline, centered captions, connected shell, equal/intrinsic/fill
-sizing and actual overflow contract. Do not simulate weight by
-duplicating glyphs or drawing strokes. Retain the approved blue
-selected face, explicit product color precedence and existing Dark
-appearance. HAL-274's remaining Draft clauses are not adopted.
+primary text color for unselected captions. The actually selected
+caption keeps its existing selected foreground, but all captions
+use the same Regular shaping and unchanged font size regardless of
+selection. Disabled captions remain muted, including a disabled
+selected caption. Preserve the existing maximum Regular/Medium
+measurement reservation, baseline, centered captions, connected
+shell, equal/intrinsic/fill sizing and actual overflow contract.
+Changing selection shall not resize or shift boundaries or change
+the apparent caption size. Retain the approved blue selected face,
+explicit product color precedence and existing Dark appearance.
+No new selection, input, focus or layout policy is introduced;
+HAL-274's remaining Draft clauses are not adopted.
 
 ### Slider clarification
 
@@ -1292,9 +1288,9 @@ Verify the actual ordinary selectors in the current native Showcase,
 including true checked/unchecked and ON/OFF states, disabled,
 activation and cancellation, shared RadioGroup projection and
 clean retained settlement. Preserve explicit rounded Switch and
-integrated Checkbox results. Prove selected Medium glyph shaping
-and enabled primary captions, unchanged selection-driven geometry,
-disabled treatment and independent focus. Reuse existing focused
+integrated Checkbox results. Prove selection-independent Regular
+caption shaping and enabled primary captions, unchanged selection-driven
+geometry, disabled treatment and independent focus.
 widget/Metal/input tests and the current combined native/wire
 qualification; do not create a separate broad test campaign or
 repeat unaffected qualification.
@@ -1324,23 +1320,21 @@ and a one-physical-pixel inner band (#FFFFFF to #C9D1D6).
 Retain the existing chip material admission and actual chip radius,
 label, close rectangle, and overflow geometry. No detached shadow.
 
-The existing close region of an interactive non-flashing chip receives
-a small circular recessed well. At rest its rim is #A6B2B9, face
-#E4E9EC, and close ink #414D55. On actual close-region hover the rim
-is #858F97, face is the resolved controls.background_hover, and ink
-is the resolved typography.primary. Center the well in the actual
+The existing close region of an interactive non-flashing chip uses
+the built-in vector CLOSE icon. At rest its ink is #59646C with
+no independent backing, well or rim. Actual close-region hover
+adds the resolved controls.background_hover circular backing and
+uses typography.primary ink. Center the decoration in the actual
 close rectangle; its diameter is the smaller close extent minus
-two logical units, rounded down to physical pixels. Snap its position,
-use a one-physical-pixel rim, and paint the existing built-in vector
-CLOSE icon above the well in the same bounds. This is purely local
-decoration of the existing removal affordance, not a new Button,
-hit target, state, selection or commit mechanism. Where the well
-cannot contain a positive inner extent, the vector icon is unavailable,
-or the relevant close colors are explicitly customized, preserve
-the existing close-glyph path. Preserve validation flash,
+two logical units, rounded down to physical pixels. Snap its
+position and preserve the existing bounded icon extent. Where
+the actual extent cannot admit the mark, the vector icon is
+unavailable, or relevant close colors are explicitly customized,
+retain the existing close-glyph path. Preserve validation flash,
 unavailable/disabled, integrated, no-match creation, Dark and
 custom appearance paths and all actual input/commit semantics.
-The chip remains a value representation, not an ordinary action.
+No new Button, hit target, state or removal mechanism. The chip
+remains a value representation, not an ordinary action.
 
 In the actual TagInput popup, the existing owner-painted per-item check
 indicator uses the same refined Light Checkbox palette and bounded
@@ -1361,29 +1355,13 @@ appearance paths intact.
 
 Implement the existing HAL-404 section 12 and HAL-219 through the
 actual TabBar, not a Showcase-only decoration or replacement container.
-The initial ordinary Light presentation is a continuous neutral
-rail, with a gentle #F2F3F4 to #E4E6E7 face and a fine physical
-lower boundary. Individual inactive tabs remain perceptible as
-distinct selectable units at rest through their existing label
-allocations and single, restrained #C5C8CA internal separators,
-inset from the vertical ends. Do not cover the rail with full-height
-flat rectangular patches or render every tab as a separate action
-Button.
-
-The externally selected tab has a slightly raised coherent neutral
-face (#FAFAFA to #E8E9EA), fine #96989B perimeter, modest radius
-of 3 logical units bounded by its allocated face, and a narrow
-inward highlight. Keep that surface within the actual tab allocation,
-using a 1-logical-unit decorative inset where the extent permits.
-The selected tab carries a restrained #3299DE bottom indicator,
-two physical pixels high, inset from the ends, and a real Medium
-weight caption at the existing font size. Other enabled labels use
-the ordinary primary text color and Regular weight. A nonselected
-enabled hovered tab receives a subtle neutral raised face without
-the selected indicator. Disabled remains muted and cannot acquire
-an active-hover affordance. Preserve actual externally supplied active
-identity, independent roving keyboard target and required focus cue,
-current click/keyboard intent and active-tab no-op behavior.
+The current stock Light material is defined by the later "TabBar
+material refinement" clause in this SPEC. It preserves the connected
+rail, externally supplied active identity, independent roving keyboard
+target and required focus cue, current click/keyboard intent and
+active-tab no-op behavior. Do not treat the original blue indicator,
+selected Medium caption or individually raised inactive material
+as an alternative current recipe.
 
 Reserve the maximum measured Regular and Medium label width with
 the existing padding through Layout, independent of selected identity.
@@ -1442,54 +1420,53 @@ SpinBox, SDF Button and other previous control-family results.
 
 ### INV-012-NEUTRAL-KEY: Mechanical focus mark
 
-For ordinary stock Light scalar Slider Track, RangeSlider Track and its
-existing round-thumb Radial fallback, Checkbox, RadioButton/RadioGroup
-and Switch, replace the stock focus projection with one compact
-graphite lower-rim mark. This is not a full circular or rectangular
-outline, blue halo, enlarged indicator, selection tint, new label
-decoration or new input owner. The mark is the lower portion of the
-indicator's actual existing perimeter, like a small machined notch in
-its edge. Its stock Navigation Focus color is #505457 and its
-inward stroke is 1.25 logical units snapped to at least one physical
-pixel. Where actual keyboard Capture is already admitted, the same
-lower-rim mark uses #303539 and 2.0 logical units, snapped to at least
-one physical pixel wider than Focus. The stock mark must be visible
-and distinguishable at ordinary and fractional target scales.
+For ordinary stock Light scalar Slider Track, RangeSlider Track and
+its existing round-thumb Radial fallback, Checkbox, RadioButton/
+RadioGroup and Switch, use a fine neutral full indicator perimeter
+rather than the former heavy lower-rim mark. Navigation Focus is
+#77797B at one physical pixel. Where keyboard Capture is already
+admitted, use #55585B at two physical pixels when the actual extent
+and existing glyph clearance admit it, otherwise one physical pixel.
+Do not add an exterior halo or full-label enclosure. This is not
+a change to resting indicator/thumb dimensions, material or hit
+geometry.
 
-Use the actual current indicator rectangle and its actual silhouette
-radius, not the widget's full label bounds or an enlarged thumb.
-Emit the existing rounded border primitive clipped to the indicator
-silhouette and its lower third, with explicit order above its
-material. Bound widths by the actual extent and, for a glyph-bearing
-selector, its existing glyph inset so the mark does not obscure the
-checkmark or selected dot. It adds no exterior footprint, geometry,
-hit region or layout reserve. Reuse an existing bounded local paint
-helper or one shared private pure-paint lowering for this precise
-mark; no new renderer pipeline, state mirror, animation or generic
-effect subsystem. Preserve explicit configured focus/capture colors
-and widths through the existing nonstock projection where configured.
+Snap the actual indicator rectangle to the existing physical grid.
+Use its actual rounded silhouette, with the inward border width
+bounded by half the smaller actual extent and, for glyph-bearing
+selectors, the existing glyph clearance. If that limit cannot admit
+one physical pixel, omit the degenerate decoration. Clip to the
+actual indicator bounds. Paint above its material and below the
+checkmark or selected dot. Reuse the current shared pure-paint
+helper; no new renderer pipeline, state mirror, animation or
+geometry reserve. Preserve the existing explicit configured focus/
+capture appearance path.
 
-The mark follows current authoritative eligible Navigation focus or
-the actual owner-qualified keyboard Capture, never mouse drag, hover
-or selected value by itself. PointerDriven suppression remains
-unchanged. Draw the RangeSlider cue for its actual keyboard-focused
-endpoint after both thumb materials, while keeping existing pointer
-active-handle ordering and overlap rules. Do not select an internal
-target from an appearance state. In the stock Light Radio projection,
-the current group-member focus fact and current framework focus cue
-qualify the mark; remove the now redundant focus-only modulation
-of the entire circle border, but preserve independent hover/press
-feedback and the accepted selected dot. Checkbox/Switch mark their
-existing indicator/track only, independently of checked/on value.
-These selectors are not newly Capture-eligible. No second default
-framework enclosure is appended. The companion HAL-208 amendment
-supersedes the absence of a required cue for precisely this scope.
-Disabled and unavailable controls must not display a live cue.
-Remove the mark on the first admitted paint after authority loss.
-Preserve existing explicit SwitchAppearance full-control cue,
-CellIntegrated projection, Dark and nonstock control appearances.
-Existing scalar Track drag hiding/restoration, exact value mapping,
-material, dimensions and cue-independent geometry remain unchanged.
+The cue follows actual eligible Navigation focus or owner-qualified
+keyboard Capture, never mouse drag, hover or selected value alone.
+Preserve PointerDriven suppression and the actual framework cue
+authority. RangeSlider marks the actual keyboard-focused endpoint
+after both thumb materials, preserving pointer active-handle order
+and overlap rules. Stock Light Radio uses the actual group-member
+focus and current framework eligibility, independently of selected
+dot and ordinary hover/press feedback. Checkbox and Switch mark
+only their existing indicator/track. They gain no Capture eligibility
+or second framework enclosure. Disabled/unavailable controls have
+no live cue; remove it on the first admitted paint after authority
+loss. HAL-208 retains the scoped selector focus exception.
+Preserve explicit SwitchAppearance full-control cue, CellIntegrated
+focus ownership, Dark and nonstock control appearances, scalar
+Track drag cursor, exact value mapping and existing dimensions.
+
+For the ordinary mechanical Checkbox mark, retain its existing
+three points, core thickness, actual color and check_t alpha.
+Use the admitted HAL-358 analytic contour core with zero halo,
+zero front emphasis and no luminance lift, so the two legs form
+one smoothly joined checkmark rather than two visibly intersecting
+strokes. Preserve the existing bounded line fallback on refusal.
+This applies only to the current mechanical Light non-full-surface
+branch, including its admitted intrinsic cell variant; the special
+full-cell Bool path and its HAL-391 contrast law remain unchanged.
 
 ### INV-012-RANGE-MATERIAL: Round range continuity
 
@@ -1563,19 +1540,44 @@ perimeters and inner bands: no individual bottom lip, baseline gap
 or raised tab displacement. Do not change the rail's allocation,
 logical tab allocations or hit/scroll geometry. Adjacent edges meet
 without an additional independent separator or artificial clearance.
-The normal inactive exterior is #B7BABD, inner band #FFFFFF
-to #D1D3D5, face #F5F6F6 to #E1E3E4. The enabled inactive hover
-exterior is #A3A6A8 and face #FCFCFC to #E9EBEC with the same
-bounded inner band. The actual externally selected tab reads
-as optically raised toward the viewer, not displaced upward.
-Its exterior is #6D757B, inner band #FFFFFF to #C2C6C9, and
-face #FDFEFE to #E0E4E6. Ordinary rest outer and inner-band
-widths are one physical pixel each. No detached shadow.
-The higher-contrast selected top/side perimeter belongs solely
-to the actual selected TabId, independently of framework focus.
-It remains present while working inside the selected content.
-The selected material is the selection indication; the stock
-Light blue selection hint remains removed.
+The inactive tabs constitute a quiet, relatively recessed plane.
+The rail face runs vertically from #E6E8E9 to #E8EAEB, with its
+shared #B5B9BC lower boundary. Each inactive tab has a single
+one-physical-pixel #C6CACD exterior edge, no inner bevel, and a
+shallow face from #E3E5E6 to #E8EAEB. Enabled inactive hover uses
+#BBC1C5 exterior and #E8EBED to #EFF0F1 face, still without a bevel.
+
+The actual selected tab appears as a solid piece projecting toward
+the viewer, not a face displaced upward. Its one-physical-pixel
+exterior is #A2AAAF, and its face is #FAFBFC to #EBEEF0. Reserve
+a directional inner bevel of 1.5 logical units snapped to physical
+pixels, at least one physical pixel, where the actual extent
+permits a positive interior. The bevel runs from white at its
+left edge to #A6AFB5 at its right edge. Overlay white upper light
+through the first bevel width, fading to transparent by the second;
+the inset face covers its interior. All three material layers
+terminate at the same shared lower rail. In a narrow extent that
+cannot admit the complete bevel, retain a bounded exterior and
+face without inventing geometry. No independent lower lip.
+
+Reinforce the depth relation with short contact shades inside the
+immediately neighboring inactive faces. Use #424C53 at alpha .10
+on the selected tab's left and .18 on its right, fading away from
+the selected edge to transparency across two logical units snapped
+to physical pixels, at least one physical pixel and bounded by
+the actual neighboring face. Respect the actual upper-rounded,
+lower-square clip, label layering and shared rail. No detached
+shadow, overflow, expanded hit region or additional input owner.
+
+Only the actual selected TabId supplies this bevel and neighboring
+shade relationship, independently of hover, press or framework
+focus. Inactive surfaces remain quieter, including on hover.
+At ordinary native display size the selected tab should be readily
+distinguishable by this relative relief after the pointer leaves
+and focus moves into the content. The stock Light blue indicator
+remains removed. Preserve caption style and the separate keyboard
+focus mark below. Actual optical acceptance remains with the
+maintainer.
 
 All stock Light tab captions use the same Regular shaping,
 existing font size, primary enabled foreground and existing
@@ -1753,21 +1755,21 @@ resize affordance and all interactions. Do not add sort or
 click affordances to PropertyEditor or TreeView headers that
 do not possess those operations.
 
-Use ordinary primary foreground and genuine Medium (500)
-for stock Light ListView and TreeView column titles. The stock
-Light PropertyEditor column titles instead use the explicitly
-admitted genuine upright Inter 475 caption face under HAL-048's
-scoped caption extension. This lighter optical weight is local
-to PropertyEditor, not a change to ordinary Medium resolution.
+Use ordinary primary foreground and the admitted genuine upright
+Inter 475 caption face for stock Light ListView, TreeView and
+PropertyEditor column titles, under HAL-048's scoped caption extension.
+This is a local data-caption treatment, not a change to ordinary
+Medium resolution. Retain the existing styled and ordinary shaping
+fallbacks if the dedicated binding is unavailable or refused.
 Keep the existing font sizes, text insets, canonical baselines,
-fixed column widths, heights, density and clips. Where the
-current view has title-dependent autosize, measure the actual
-styled title in its existing measurement path, including
-existing indicator/clip reservation. Existing layout-published
-font metrics may carry the resolved measurement style; no
-second geometry or font owner and no scan outside the existing
-visible-row autosize contract. Explicit typography overrides
-and Dark retain their existing presentation.
+fixed column widths, heights, density and clips. Where the current
+view has title-dependent autosize, measure the same actual styled
+title in the existing measurement path, including indicator and
+clip reservation. Existing layout-published font metrics may carry
+the resolved measurement style; no second geometry/font owner or
+scan outside the existing visible-row autosize contract.
+Explicit typography overrides and Dark retain their existing
+presentation.
 
 Keep the data body calm and flat, without repeated rounded
 cards or gradients across rows. The ordinary ListView's

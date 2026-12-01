@@ -7505,8 +7505,10 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
     let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
     let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
-    let close_idle: Color = theme.light_tag_chip_close_colors(false).unwrap().0.into();
-    let close_hover: Color = theme.light_tag_chip_close_colors(true).unwrap().0.into();
+    let close_idle: Color = theme.light_tag_chip_close_colors(false).unwrap().1.into();
+    let (hover_fill, close_hover) = theme.light_tag_chip_close_colors(true).unwrap();
+    let hover_fill: Color = hover_fill.unwrap().into();
+    let close_hover: Color = close_hover.into();
     let mut paint = |tree: &mut WidgetTree,
                      renderer: &mut WgpuRenderer,
                      expected_rows: &[&str],
@@ -7521,12 +7523,20 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
         );
         let mut rows = Vec::new();
         let mut chip_close = None;
+        let mut close_backings = Vec::new();
         visit_scene_nodes(&frame.scene_root, &mut |node| {
             if let SceneNode::RoundedRect(mark) = node
+                && mark.z_index < LAYER_OVERLAY
+                && mark.rect.width == mark.rect.height
+            {
+                close_backings.push((mark.rect.center(), mark.color));
+            }
+            if let SceneNode::Path(mark) = node
+                && mark.z_index < LAYER_OVERLAY
                 && (mark.color == close_idle || mark.color == close_hover)
                 && chip_close.is_none()
             {
-                chip_close = Some((mark.rect.center(), mark.color == close_hover));
+                chip_close = Some((mark.path.bounds().center(), mark.color == close_hover));
             }
             if let SceneNode::Text(text) = node {
                 assert!(
@@ -7558,9 +7568,14 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
         scene.clear_color = theme.colors.surfaces.base0.into();
         let pixels = render_scene_at_scale(renderer, &compositor, surface_id, scene, SCALE);
         let physical_width = (TARGET_WIDTH as f32 * SCALE) as u32;
-        if let Some((close, _)) = chip_close {
+        if let Some((close, hovered)) = chip_close {
+            let backings: Vec<_> = close_backings.iter().filter(|(center, _)| center.distance(close) < 0.01).collect();
+            assert_eq!(backings.len(), usize::from(hovered));
+            if let Some((_, color)) = backings.first() {
+                assert_eq!(*color, hover_fill);
+            }
             let ink = pixel_at(&pixels, physical_width, (close.x * SCALE) as u32, (close.y * SCALE) as u32);
-            assert!(ink[..3].iter().all(|&channel| channel < 110), "visible close cross: {ink:?}");
+            assert!(ink[..3].iter().all(|&channel| channel < 130), "visible close cross: {ink:?}");
         }
         for (label, origin) in rows {
             let background = pixel_at(

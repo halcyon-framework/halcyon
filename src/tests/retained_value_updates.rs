@@ -6056,7 +6056,7 @@ fn selector_focus_projection(
                 }
                 SceneNode::BorderRect(border)
                     if border.z_index == crate::core::paint::LAYER_FOCUS
-                        || border.border_color == crate::core::scene::Color::from_hex(0x505457) =>
+                        || border.border_color == crate::core::scene::Color::from_hex(0x77797b) =>
                 {
                     borders.push((border.clone(), clips.clone()));
                 }
@@ -6539,9 +6539,8 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     assert_eq!(cues.len(), 1);
     let (cue, clips) = &cues[0];
     assert_eq!(cue.rect, resting_borders[0].0);
-    assert_eq!(cue.border_color, crate::core::scene::Color::from_hex(0x505457));
-    assert_eq!(clips.last().unwrap().bottom(), cue.rect.bottom());
-    assert!(clips.last().unwrap().height <= cue.rect.height / 3.0);
+    assert_eq!(cue.border_color, crate::core::scene::Color::from_hex(0x77797b));
+    assert_eq!(clips.last(), Some(&cue.rect));
     let focused_borders = indicator_borders(&local(&harness, 1));
     assert_eq!(focused_borders, resting_borders);
     assert!(!tree.node(group).unwrap().widget.needs_update());

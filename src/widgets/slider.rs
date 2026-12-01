@@ -924,8 +924,8 @@ impl Slider {
         {
             return;
         }
-        if track && cx.theme.slider_track_recipe().is_some() && cx.theme.ordinary_light_authority_rim() {
-            cx.paint_light_authority_rim(
+        if track && cx.theme.slider_track_recipe().is_some() && cx.theme.ordinary_light_control_focus() {
+            cx.paint_light_control_focus(
                 target, target.height * 0.5, f32::INFINITY, captured, LAYER_CONTENT + 6,
             );
             return;

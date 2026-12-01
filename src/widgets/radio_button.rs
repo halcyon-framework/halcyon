@@ -188,13 +188,13 @@ pub(crate) fn paint_radio_button(
     let border_thickness = geom.border_thickness;
 
     let mechanical = theme.ordinary_light_radio();
-    let rim_cue = mechanical && theme.ordinary_light_authority_rim();
+    let stock_focus = mechanical && theme.ordinary_light_control_focus();
     if mechanical {
         let hover = if state.disabled { 0.0 } else { hover_t };
         let pressed = if state.active { 1.0 } else { 0.0 };
         let mut recipe = theme.light_checkbox_recipe(0.0, hover, pressed, state.disabled);
         if !state.disabled {
-            recipe.edge = if state.active || (focused && !rim_cue) {
+            recipe.edge = if state.active || (focused && !stock_focus) {
                 theme.colors.borders.focus
             } else {
                 recipe.edge.lerp(theme.colors.borders.focus, hover)
@@ -203,8 +203,8 @@ pub(crate) fn paint_radio_button(
         let (offset, blur, color) = theme.light_control_shadow();
         cx.paint_drop_shadow_spread(circle_rect, outer_radius, offset, 0.0, blur, color, LAYER_CONTENT);
         paint_binary_indicator(cx, circle_rect, outer_radius, &recipe, LAYER_CONTENT + 1);
-        if rim_cue && focused && !cx.has_capture() {
-            cx.paint_light_authority_rim(
+        if stock_focus && focused && !cx.has_capture() {
+            cx.paint_light_control_focus(
                 circle_rect, outer_radius, geom.checkmark_inset, false, LAYER_CONTENT + 5,
             );
         }
