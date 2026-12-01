@@ -6,7 +6,7 @@ Halcyon is grounded in applied software engineering, with an emphasis on practic
 
 Halcyon is designed for native and browser applications, from ordinary interfaces to complex, data-intensive workspaces. No high-end GPU is required for everyday UI.
 
-[Website](https://halcyon-framework.org/) · [Live Showcase](https://halcyon-framework.org/showcase) · [Documentation](docs/guide/index.md) · [crates.io](https://crates.io/crates/halcyon-rs)
+[Website](https://halcyon-framework.org/) · [Live Showcase](https://halcyon-framework.org/showcase) · [Documentation](https://github.com/halcyon-framework/halcyon/blob/master/docs/guide/index.md) · [Philosophy](https://github.com/halcyon-framework/halcyon/blob/master/PHILOSOPHY.md) · [Design Rationale](https://github.com/halcyon-framework/halcyon/blob/master/docs/guide/design-rationale.md) · [crates.io](https://crates.io/crates/halcyon-rs)
 
 ## Rust beyond systems programming
 
