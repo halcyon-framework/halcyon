@@ -1241,10 +1241,11 @@ color, gradients, shadows, glow, texture, and motion are neither universally
 required nor universally prohibited here. A material's usefulness depends on
 the actual composition and its truthful state projection.
 
-The default family must be coherent and deliberately crafted before an
-application supplies a custom skin. Customization is not an excuse for an
-unfinished default. A refined default is also not a restriction on lawful
-application identity.
+The default family must itself be coherent and deliberately crafted. An
+application must not need a custom skin to repair a deficient default.
+Application skinning remains independently permitted through the existing
+appearance contract; it does not depend on unrelated default-family work.
+A refined default is not a restriction on lawful application identity.
 
 Existing exact component recipes remain scoped requirements. This permission
 does not silently change MenuBar title chrome, readout typography, editor
@@ -1378,10 +1379,17 @@ frame order or add another update/layout pass.
 and its required composition dependencies through HAL-354. It must not use a
 whole-screen rebuild or layout invalidation as a generic repaint signal.
 
-An actual color, selected treatment, enabled foreground, or same-size readout
-change can remain paint-only when its metrics and geometry are unchanged.
-A changed label, font metric, wrapping decision, member topology, or allocation
-requires the corresponding real layout and paint work.
+A color, selected treatment, enabled foreground, or label/readout replacement
+is paint-only when the existing owner establishes that size, child geometry,
+constraints, scroll extent, and tree structure remain valid. Changed text
+still requires the corresponding text shaping and paint-resource updates
+through their existing owners.
+
+If new content or metrics may change measurement, wrapping, allocation, or
+another layout dependency and the owner has not established continued
+validity, the update requires layout-and-paint. Actual changes to those
+layout dependencies follow the same path. The composition must not infer
+layout stability from string length or the previous paint output.
 
 An equal owner value or equal appearance request must not produce unnecessary
 scene replacement. A changed context must nevertheless invalidate every
@@ -1512,7 +1520,7 @@ surface family, or adding a new public test/diagnostic subsystem.
 | C07 | Compare disabled, secondary, passive, and read-only content | The states remain distinguishable and required values remain legible under the actual component recipes |
 | C08 | Inspect a selected tool while another is hovered or focused | Durable selection remains identifiable; hover and navigation do not fabricate a new selected tool |
 | C09 | Inspect normal and constrained allocation | Text, icons, editors, and command access obey real constraints without paint/input mismatch |
-| C10 | Inspect the declared light/dark or custom skins | Required distinctions survive actual backgrounds and simultaneous states; material choice does not change semantics |
+| C10 | Inspect the declared default family and light/dark or custom skins | Evaluate each claimed appearance independently; required distinctions survive actual backgrounds and simultaneous states, and material choice does not change semantics |
 | C11 | Inspect a floating command surface | Its anchor and context are clear; its controls are real, and it does not pretend to be a passive tooltip |
 | C12 | Inspect the chosen application compositions as a set | A claim of general compositional range is demonstrated by materially different task arrangements, not repeated shell geometry with changed content |
 
@@ -1550,7 +1558,7 @@ modal precedence, current focus, or qualified target delivery.
 | ID | Scenario | Required observable result |
 |---|---|---|
 | R01 | Hover, press, select, or disable with unchanged metrics | Canonical allocation remains valid; only required paint/composition changes occur |
-| R02 | Change typography, label length, scale, or actual wrapping | Measurement and layout run where needed; paint, hit, clipping, and required text agree |
+| R02 | Replace a label; change typography, label length, scale, or wrapping | Owner-qualified stable layout remains paint-only with refreshed text; changes that may affect layout trigger the existing measurement/layout path, with coherent paint, hit, clipping, and required text |
 | R03 | Publish an equal value or appearance state | No unnecessary rebuild or continuing render demand is introduced |
 | R04 | Change one local command or readout | The changed owner and dependent composition invalidate; unrelated local fragments remain reusable |
 | R05 | Settle or cancel an admitted animation | Current cues are truthful, old owner effects retire, and unused continuing demand ends |
