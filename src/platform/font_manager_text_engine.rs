@@ -236,23 +236,6 @@ pub struct FontManagerTextEngine {
 }
 
 impl FontManagerTextEngine {
-    fn catalog_for(data: Arc<Vec<u8>>, identity: &FontIdentity) -> FontFaceCatalog {
-        let id = compute_font_id(identity, &data);
-        let shaper =
-            Arc::new(TextShaper::from_data(data.clone()).expect("bootstrap face must shape"));
-        FontFaceCatalog::single(
-            FontFaceBinding::new(
-                id,
-                data,
-                identity.family_name.clone(),
-                identity.weight,
-                identity.italic,
-            ),
-            shaper,
-            identity.postscript_name.clone().unwrap_or_default(),
-        )
-    }
-
     /// Construct the existing Send adapter from manager-admitted immutable data.
     pub fn with_face_catalog(
         catalog: FontFaceCatalog,
@@ -288,6 +271,22 @@ impl FontManagerTextEngine {
     pub fn face_catalog(&self) -> FontFaceCatalog {
         self.catalog.clone()
     }
+
+    fn bootstrap_faces(identity: &FontIdentity, font_id: u64, data: Arc<Vec<u8>>) -> FontManager {
+        let mut manager = FontManager::new();
+        let registered = manager
+            .register_font_asset(FontAsset {
+                family_name: identity.family_name.clone(),
+                weight: identity.weight,
+                italic: identity.italic,
+                data,
+            })
+            .expect("primary default face must be admitted");
+        assert_eq!(registered, font_id, "primary default identity remains unchanged");
+        manager.register_default_ui_medium(system_font_provider::load_embedded_inter_medium())
+            .expect("embedded Inter Medium must be admitted");
+        manager
+    }
     /// Create a new FontManagerTextEngine with the legacy embedded Inter font.
     ///
     /// The font_id is computed using the same algorithm as FontManager
@@ -322,19 +321,7 @@ impl FontManagerTextEngine {
         // Compute font_id using generic compute_font_id (SPEC-HAL-103 Stage 2)
         let font_id = compute_font_id(&identity, &font_data);
 
-        let mut manager = FontManager::new();
-        let registered = manager
-            .register_font_asset(FontAsset {
-                family_name: identity.family_name.clone(),
-                weight: identity.weight,
-                italic: identity.italic,
-                data: font_data.clone(),
-            })
-            .expect("embedded Regular face must be admitted");
-        assert_eq!(
-            registered, font_id,
-            "embedded Regular identity remains unchanged"
-        );
+        let mut manager = Self::bootstrap_faces(&identity, font_id, font_data.clone());
         for descriptor in system_font_provider::load_legacy_embedded_inter_styles() {
             manager
                 .load_font_memory(descriptor.data, Some(descriptor.family_name))
@@ -385,7 +372,7 @@ impl FontManagerTextEngine {
             let font_id = compute_font_id(&identity, &font_data);
 
             return Self {
-                catalog: Self::catalog_for(font_data.clone(), &identity),
+                catalog: Self::bootstrap_faces(&identity, font_id, font_data.clone()).face_catalog(),
                 shaper,
                 font_data,
                 units_per_em,
@@ -406,12 +393,16 @@ impl FontManagerTextEngine {
     pub(crate) fn bootstrap_font_manager(&self) -> Result<FontManager, FontLoadError> {
         let mut manager = FontManager::new();
         for face in self.catalog.faces() {
-            let id = manager.register_font_asset(FontAsset {
-                family_name: face.binding.family_name().to_string(),
-                weight: face.binding.weight(),
-                italic: face.binding.italic(),
-                data: face.binding.data().clone(),
-            })?;
+            let id = if self.catalog.is_default_ui_medium(face.binding.font_id()) {
+                manager.register_default_ui_medium(face.binding.data().clone())?
+            } else {
+                manager.register_font_asset(FontAsset {
+                    family_name: face.binding.family_name().to_string(),
+                    weight: face.binding.weight(),
+                    italic: face.binding.italic(),
+                    data: face.binding.data().clone(),
+                })?
+            };
             assert_eq!(
                 id,
                 face.binding.font_id(),
@@ -864,7 +855,7 @@ mod tests {
         // This is the exact manager handoff used by WgpuRenderer bootstrap.
         let manager = bootstrap.bootstrap_font_manager().unwrap();
         let catalog = manager.face_catalog();
-        assert_eq!(catalog.faces().count(), 4);
+        assert_eq!(catalog.faces().count(), 5);
         let backend =
             BootstrapRasterizer::from_font_data(bootstrap.font_data().clone(), bootstrap.font_id())
                 .unwrap();
@@ -886,6 +877,7 @@ mod tests {
         let mut bitmaps = Vec::new();
         for (weight, italic) in [
             (FontWeight::Regular, false),
+            (FontWeight::Medium, false),
             (FontWeight::Bold, false),
             (FontWeight::Regular, true),
             (FontWeight::Bold, true),
@@ -903,6 +895,10 @@ mod tests {
             let parsed = ttf_parser::Face::parse(face.data(), 0).unwrap();
             assert_eq!(parsed.weight().to_number(), weight.to_value());
             assert_eq!(parsed.is_italic(), italic);
+            if weight == FontWeight::Medium {
+                assert!(!parsed.is_variable());
+                assert_eq!(face.family_name(), "Inter");
+            }
             assert!(
                 ids.insert(face.font_id()),
                 "real faces have distinct identities"
@@ -955,6 +951,18 @@ mod tests {
             )
             .unwrap();
         assert_eq!(zero.width, legacy.width);
+        let medium = TextStyle::default().with_size(24.0).with_weight(FontWeight::Medium);
+        let resolved = default.resolve_text_style(&medium).unwrap();
+        let face = resolved.binding.face();
+        assert_eq!(face.weight(), FontWeight::Medium);
+        assert!(!face.italic());
+        assert_eq!(face.family_name(), "Inter");
+        assert_eq!(face.data().as_slice(), system_font_provider::load_embedded_inter_medium().as_slice());
+        assert_ne!(face.font_id(), default.font_id());
+        let requested_family = medium.with_family(default.identity().family_name.clone());
+        let explicit = default.resolve_text_style(&requested_family).unwrap();
+        assert_eq!(explicit.binding.face().font_id(), default.font_id());
+        assert_eq!(explicit.binding.face().weight(), FontWeight::Regular);
         #[cfg(target_os = "macos")]
         {
             let mut manager = FontManager::new();

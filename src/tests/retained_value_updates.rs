@@ -6395,6 +6395,7 @@ fn selector_indicator_only_appearance_preserves_focus_and_values() {
 fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_frames() {
     use crate::core::event::{InteractionDomains, WindowId};
     use crate::core::event_router::EventRouter;
+    use crate::core::paint::LAYER_CONTENT;
     use crate::core::scene::SceneNode;
     use crate::widgets::radio_button::RadioButton;
     use crate::widgets::radio_group::RadioId;
@@ -6495,7 +6496,8 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
             .iter()
             .filter_map(|node| match node {
                 SceneNode::RoundedRect(circle)
-                    if circle.z_index == 2 && circle.rect.width == theme.geometry.checkbox.size =>
+                    if circle.z_index == LAYER_CONTENT + 1
+                        && circle.rect.width == theme.geometry.checkbox.size =>
                 {
                     Some((circle.rect, circle.color))
                 }
@@ -6508,7 +6510,7 @@ fn radio_presentation_update_replaces_only_the_owner_in_persistent_retained_fram
     assert!(
         resting_borders
             .iter()
-            .all(|(_, color)| *color == theme.colors.borders.default.into())
+            .all(|(_, color)| *color == crate::core::paint::Color::from_hex(0x96989b).into())
     );
     router.request_focus_for_widget(&mut tree, owners[1], domains.primary_state_mut());
     assert_eq!(
@@ -8213,8 +8215,13 @@ fn tag_input_default_chrome_preserves_input_material_and_validation_focus() {
                 ControlChromeState::Focused,
                 ControlChromeState::Captured,
             ] {
-                let baseline = theme.input_chrome(state);
-                let resolved = theme.tag_input_chrome(state, false);
+                let baseline = theme.ordinary_input_chrome(state);
+                let resolved = theme.tag_input_chrome(state, false, true);
+                let integrated = theme.tag_input_chrome(state, false, false);
+                assert_eq!(
+                    integrated.chrome.border_color,
+                    theme.input_chrome(state).chrome.border_color
+                );
                 let focused = matches!(
                     state,
                     ControlChromeState::Focused | ControlChromeState::Captured
@@ -8233,7 +8240,7 @@ fn tag_input_default_chrome_preserves_input_material_and_validation_focus() {
                 assert_eq!(resolved.caret, baseline.caret);
                 assert_eq!(resolved.selection, baseline.selection);
 
-                let invalid = theme.tag_input_chrome(state, true);
+                let invalid = theme.tag_input_chrome(state, true, true);
                 assert_eq!(invalid.chrome.border_color, theme.colors.semantic.error);
                 assert_eq!(invalid.chrome.focus_color, resolved.chrome.focus_color);
                 assert_eq!(
@@ -8307,7 +8314,7 @@ fn tag_input_chrome_preserves_public_overrides_and_capture_precedence() {
                 state,
                 ControlChromeState::Focused | ControlChromeState::Captured
             );
-            let resolved = theme.tag_input_chrome(state, false);
+            let resolved = theme.tag_input_chrome(state, false, true);
             let expected_edge = if focused {
                 theme.colors.borders.focus
             } else {
@@ -8327,7 +8334,7 @@ fn tag_input_chrome_preserves_public_overrides_and_capture_precedence() {
                 theme.colors.accents.muted.with_alpha(theme.typography.selection_alpha)
             );
 
-            let invalid = theme.tag_input_chrome(state, true);
+            let invalid = theme.tag_input_chrome(state, true, true);
             assert_eq!(invalid.chrome.border_color, theme.colors.semantic.error);
             assert_eq!(invalid.chrome.focus_color, expected_edge);
             assert_eq!(
@@ -8349,7 +8356,7 @@ fn tag_input_chrome_preserves_public_overrides_and_capture_precedence() {
         }
 
         theme.focus_ring.capture_color = opposite.focus_ring.capture_color;
-        let captured = theme.tag_input_chrome(ControlChromeState::Captured, false);
+        let captured = theme.tag_input_chrome(ControlChromeState::Captured, false, true);
         assert_eq!(captured.chrome.border_color, theme.focus_ring.capture_color);
         assert_eq!(captured.chrome.focus_color, theme.focus_ring.capture_color);
         assert_eq!(captured.chrome.border_width, theme.focus_ring.focused_width);
@@ -8357,7 +8364,7 @@ fn tag_input_chrome_preserves_public_overrides_and_capture_precedence() {
             captured.chrome.border_width,
             theme.focus_ring.captured_width
         );
-        let invalid_capture = theme.tag_input_chrome(ControlChromeState::Captured, true);
+        let invalid_capture = theme.tag_input_chrome(ControlChromeState::Captured, true, true);
         assert_eq!(
             invalid_capture.chrome.border_color,
             theme.colors.semantic.error
@@ -8367,7 +8374,7 @@ fn tag_input_chrome_preserves_public_overrides_and_capture_precedence() {
             invalid_capture.chrome.focus_color,
             theme.focus_ring.capture_color
         );
-        let focused = theme.tag_input_chrome(ControlChromeState::Focused, false);
+        let focused = theme.tag_input_chrome(ControlChromeState::Focused, false, true);
         assert_eq!(focused.chrome.border_color, theme.colors.borders.focus);
     }
 }
@@ -8396,13 +8403,28 @@ fn text_area_default_chrome_reuses_input_material_and_legacy_widths() {
                 ControlChromeState::Captured,
                 ControlChromeState::Disabled,
             ] {
-                let baseline = theme.input_chrome(state);
+                let baseline = theme.ordinary_input_chrome(state);
                 let legacy = theme.control_chrome(
                     ControlChromeCategory::RecessedEditable,
                     state,
                     ControlValidationState::Neutral,
                 );
-                let resolved = theme.text_area_chrome(state);
+                let resolved = theme.text_area_chrome(state, true);
+                let integrated = theme.text_area_chrome(state, false);
+                assert_eq!(
+                    integrated.chrome.border_color,
+                    theme.input_chrome(state).chrome.border_color
+                );
+                if !dark {
+                    let cue = match state {
+                        ControlChromeState::Focused => Some(0x77797b),
+                        ControlChromeState::Captured => Some(0x55585b),
+                        _ => None,
+                    };
+                    if let Some(rgb) = cue {
+                        assert_eq!(resolved.chrome.border_color, crate::core::paint::Color::from_hex(rgb));
+                    }
+                }
                 assert_eq!(resolved.chrome.fill, baseline.chrome.fill);
                 assert_eq!(resolved.chrome.border_color, baseline.chrome.border_color);
                 assert_eq!(resolved.chrome.focus_color, baseline.chrome.focus_color);
@@ -8444,7 +8466,7 @@ fn text_area_default_chrome_preserves_public_overrides_and_capture_owner() {
             opposite.focus_ring.capture_color
         );
         let capture_edge = theme
-            .input_chrome(ControlChromeState::Captured)
+            .ordinary_input_chrome(ControlChromeState::Captured)
             .chrome
             .border_color;
 
@@ -8476,7 +8498,7 @@ fn text_area_default_chrome_preserves_public_overrides_and_capture_owner() {
                 ControlChromeState::Disabled => theme.colors.borders.subtle,
                 _ => theme.colors.borders.default,
             };
-            let resolved = theme.text_area_chrome(state);
+            let resolved = theme.text_area_chrome(state, true);
             assert_eq!(resolved.chrome.fill, Some(theme.colors.surfaces.content));
             assert_eq!(resolved.chrome.border_color, expected_edge);
             assert_eq!(resolved.chrome.focus_color, expected_edge);
@@ -8492,7 +8514,7 @@ fn text_area_default_chrome_preserves_public_overrides_and_capture_owner() {
         }
 
         theme.focus_ring.capture_color = opposite.focus_ring.capture_color;
-        let captured = theme.text_area_chrome(ControlChromeState::Captured);
+        let captured = theme.text_area_chrome(ControlChromeState::Captured, true);
         assert_eq!(captured.chrome.border_color, theme.focus_ring.capture_color);
         assert_eq!(captured.chrome.focus_color, theme.focus_ring.capture_color);
         assert_eq!(
@@ -8500,9 +8522,9 @@ fn text_area_default_chrome_preserves_public_overrides_and_capture_owner() {
             theme.focus_ring.captured_width
         );
         assert_ne!(captured.chrome.border_width, theme.focus_ring.focused_width);
-        let focused = theme.text_area_chrome(ControlChromeState::Focused);
+        let focused = theme.text_area_chrome(ControlChromeState::Focused, true);
         assert_eq!(focused.chrome.border_color, theme.colors.borders.focus);
-        let disabled = theme.text_area_chrome(ControlChromeState::Disabled);
+        let disabled = theme.text_area_chrome(ControlChromeState::Disabled, true);
         assert_eq!(disabled.chrome.border_color, theme.colors.borders.subtle);
     }
 }

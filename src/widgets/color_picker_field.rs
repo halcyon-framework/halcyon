@@ -186,7 +186,6 @@ impl Widget for ColorPickerField {
         self.cached_popup_w = sv + 2.0 * pad;
         self.cached_popup_h = picker_inner_h + button_bar_h + 2.0 * pad;
         self.cached_popup_pad = pad;
-        self.cached_trigger_h = geom.swatch_height;
         self.cell_swatch_size = Size::new(
             geom.swatch_width.min(constraints.max_width).max(0.0),
             geom.swatch_height.min(constraints.max_height).max(0.0),
@@ -196,7 +195,9 @@ impl Widget for ColorPickerField {
             .swatch_width
             .max(constraints.min_width)
             .min(constraints.max_width);
-        LayoutResult::fit(Size::new(width, geom.swatch_height))
+        let height = geom.swatch_height.max(constraints.min_height).min(constraints.max_height);
+        self.cached_trigger_h = height;
+        LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {

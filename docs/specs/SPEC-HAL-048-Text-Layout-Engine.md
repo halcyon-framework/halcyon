@@ -660,3 +660,63 @@ HAL052/107/108/109 and HAL383 retain their original semantic/phase authority.
 ### Scoped Apple source-range outline realization (2026-11-26)
 
 **Accepted / Binding clarification under the existing HAL-048 source-range ink contract.** The observed macOS SystemUI text can have valid admitted shaping and native rasterization while `ttf_parser::Face::glyph_bounding_box` cannot supply the selected glyph outline. Such parser unavailability is not authority to substitute another font, use advance or line boxes as ink, or discard a valid native outline. Preserve the existing shared `QualifiedRun` qualification, full-run provenance, source/cluster checks, original layout, and existing ttf-parser results. On Apple targets only, when a selected non-whitespace monochrome glyph has no supported parser outline, qualify the actual vector outline via CoreText using a `CGFont` and `CTFont` constructed strictly from the same admitted immutable `FontFaceBinding` bytes at the run's logical font size, through the existing byte-bound native construction mechanism. Require a real nonempty vector path for that exact glyph ID and finite positive path bounds; no font lookup, fallback face, native shaping, raster/advance/line-box approximation or acceptance of color, SVG or bitmap glyphs. Use the existing run placement: for logical y-up outline bounds `(x_min,y_min,x_max,y_max)`, run-local rectangle is `(glyph.x+x_min, run.ascent+glyph.y-y_max, x_max-x_min, y_max-y_min)`. Keep the existing no-ink whitespace and all typed refusals, including unqualified/missing glyph, unsupported outline and invalid geometry. Construct the native outline reader lazily at most once per ephemeral qualified run, not per glyph; native handles remain local and never cross catalog, Scene or frame custody. Use that same private read path for Paint qualification/effect admission and the independent Compile reproduction through `SourceInkPaint::realize`; no new public API, scene payload, renderer-specific policy or change to non-Apple targets. Existing parser-supported paths remain byte/geometry equivalent. This is a HAL-048 defect correction, not adoption of unrelated Draft backend requirements. Qualification requires the real current macOS SystemUI heading, exact run and selected range, preservation of unselected glyph positions/coverage and ordinary text, actual native GPU readback through Compile/Execute, unchanged rejection cases and non-Apple compile. No claim of physical iOS or other-platform runtime proof without observation.
+
+## Scoped real Medium bootstrap face for default UI requests (2026-12-01)
+
+**Status: Adopted / Binding, narrow font-owner correction supporting the
+current HAL-404 control-family unit.** HAL-048's registered-face and
+actual-style contract remains binding. A correct request for Medium must
+not be represented as a successful Medium appearance merely because a
+closest-weight Regular face is available.
+
+Preserve the exact existing primary SystemUI/default fallback font bytes,
+identity, unstyled and Regular rendering, and the existing registered
+Bold/Italic/BoldItalic fallback faces. Admit one genuine upright
+weight-500 Inter static face through the existing bootstrap font owner.
+Use the already bundled InterVariable.ttf source and its existing
+SIL OFL license. Produce a reproducible static instance with wght=500
+and all other variation axes pinned to their source defaults, through
+existing available asset preparation tooling. Retain the source-derived
+outlines, metrics, coverage and truthful family/PostScript/style
+metadata; verify the actual parsed weight is 500, upright, and the
+font's rendered ink differs from Regular. Preserve required license and
+copyright metadata and document the asset provenance and exact
+reproduction procedure with the existing font assets. Do not copy
+or distribute OS font data, introduce runtime variation support, add a
+runtime dependency or download a new font family.
+
+Both ordinary SystemUI-success and embedded fallback bootstrap paths
+admit that face into the existing FontManager/immutable catalog.
+The primary default id and its exact backing remain unchanged.
+The existing renderer/bootstrap-manager handoff and every existing
+shaping/rasterization owner use the same admitted face bytes and stable
+identity. No separate widget registry, duplicated font engine, synthetic
+emboldening, font metadata masquerade, or draw-time font registration.
+
+For an unqualified default-family upright Medium TextStyle request,
+the existing catalog resolution owner first honors a genuine exact
+weight-500 face in the actual primary family. If none exists, it may
+resolve the admitted genuine Inter Medium face. This is a narrow
+explicitly governed default-UI weight fallback, before the existing
+nearest-weight fallback for this request only. The resolved binding
+reports the actual family, weight, identity and backing. If neither
+exact face is admitted, preserve the existing truthful closest-weight
+behavior; do not claim Medium conformance. All explicit family
+requests, italic requests, other weights, existing family-stack
+resolution and per-codepoint fallback policy remain unchanged.
+The default-family qualifier is the existing empty TextStyle family;
+do not infer the request from a widget type, selected state or text
+contents. This rule qualifies HAL-048/HAL-049 closest-weight behavior
+only in this stated case and adopts no remaining Draft/Design scope.
+
+The actual current SegmentedControl, TabBar and Breadcrumbs remain
+ordinary TextStyle Medium consumers. Layout and paint consume the
+same admitted actual style and the existing font metrics owner.
+Qualify genuine 500 bindings and ink through ordinary native bootstrap
+and the ordinary embedded fallback used by WASM; prove unchanged
+primary bytes/id and Regular measurement/ink, preserve explicit-family
+closest-weight and existing Bold/Italic checks, and qualify actual
+selected captions in the existing mounted Metal witness. Do not
+substitute custom app assets or a test-only catalog for ordinary
+bootstrap conformance. Keep this within the current coherent control
+unit and its existing build/verification cycle.

@@ -2864,15 +2864,21 @@ impl TextField {
         } else {
             ControlChromeState::Idle
         };
-        let style = t.input_chrome(chrome_state);
+        let standalone = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::Standalone;
+        let ordinary_shell = !self.embedded && self.input_surface_appearance.is_none() && standalone;
+        let style = if ordinary_shell {
+            t.ordinary_input_chrome(chrome_state)
+        } else {
+            t.input_chrome(chrome_state)
+        };
         let content_color = style.chrome.content_color;
-        let surface_recipe = (!self.embedded
-            && self.input_surface_appearance.is_none()
-            && cx.cell_editor_presentation()
-                == crate::core::appearance::CellEditorPresentation::Standalone)
+        let surface_recipe = ordinary_shell
             .then(|| t.input_surface_recipe(&style))
             .flatten();
-        let text_layer = TEXT_FIELD_TEXT_LAYER + u32::from(surface_recipe.is_some());
+        // The ordinary Light host can contribute a face at CONTENT+3.
+        let above_light_face = self.composite_role && standalone && !t.is_dark();
+        let text_layer = TEXT_FIELD_TEXT_LAYER + u32::from(surface_recipe.is_some() || above_light_face);
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
@@ -2890,7 +2896,7 @@ impl TextField {
                     self.hover,
                 );
             } else {
-                paint_input_surface_impl(cx, rect, &style, emphasized, false, surface_recipe.as_ref());
+                paint_input_surface_impl(cx, rect, &style, emphasized, None, false, surface_recipe.as_ref());
             }
         }
 
@@ -4359,7 +4365,7 @@ pub(crate) fn paint_input_surface(
     style: &crate::core::theme::InputChrome,
     emphasized: bool,
 ) {
-    paint_input_surface_impl(cx, rect, style, emphasized, false, None);
+    paint_input_surface_impl(cx, rect, style, emphasized, None, false, None);
 }
 
 pub(crate) fn paint_bounded_input_surface(
@@ -4367,18 +4373,20 @@ pub(crate) fn paint_bounded_input_surface(
     rect: RectF,
     style: &crate::core::theme::InputChrome,
     emphasized: bool,
-) {
-    paint_input_surface_impl(cx, rect, style, emphasized, true, None);
+    recipe: Option<&crate::core::theme::InputSurfaceRecipe>,
+) -> (RectF, f32) {
+    paint_input_surface_impl(cx, rect, style, emphasized, None, true, recipe)
 }
 
-fn paint_input_surface_impl(
+pub(super) fn paint_input_surface_impl(
     cx: &mut PaintContext,
     rect: RectF,
     style: &crate::core::theme::InputChrome,
     emphasized: bool,
+    radius: Option<f32>,
     bound_radius: bool,
     recipe: Option<&crate::core::theme::InputSurfaceRecipe>,
-) {
+) -> (RectF, f32) {
     let chrome = style.chrome;
     let scale = cx.scale_factor;
     let one_px = cx.one_px();
@@ -4395,18 +4403,16 @@ fn paint_input_surface_impl(
             LAYER_CONTENT + 2,
             None,
         );
-        return;
+        return (RectF::new(bx, by, bw, bh), 0.0);
     }
     let edge_thick = if emphasized {
         (chrome.border_width * scale).round().max(1.0) / scale
     } else {
         one_px
     };
-    let radius = cx.theme.chrome_radius(
-        ControlChromeCategory::RecessedEditable,
-        cx.theme.geometry.text_field.radius,
-        false,
-    );
+    let radius = radius.unwrap_or_else(|| cx.theme.chrome_radius(
+        ControlChromeCategory::RecessedEditable, cx.theme.geometry.text_field.radius, false,
+    ));
     let radius = if bound_radius {
         radius.clamp(0.0, bw.min(bh).max(0.0) * 0.5)
     } else {
@@ -4465,6 +4471,7 @@ fn paint_input_surface_impl(
             None,
         );
     }
+    (face, (radius - inset).max(0.0))
 }
 
 /// Selected standalone chrome only; shared numeric/composite chrome stays intact.

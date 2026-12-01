@@ -359,6 +359,50 @@ fn inspector_tag_input_availability_retires_popup_scrollbar_and_preserves_entrie
 }
 
 #[test]
+fn color_picker_field_swatch_tracks_density_and_constraints() {
+    use crate::core::icon::IconRegistry;
+    use crate::core::theme::{DensityMode, Theme};
+
+    for density in [DensityMode::Compact, DensityMode::Regular,
+        DensityMode::Intermediate30, DensityMode::Comfortable]
+    {
+        let theme = Theme::light_with_density(density);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::row()), None, 0);
+        let field = tree.add_child(root, Box::new(TextField::new().with_text("Color")), None, 0);
+        let color = Color::from_hex(0x527ba6);
+        let swatch = tree.add_child(root, Box::new(ColorPickerField::new().with_color(color)), None, 0);
+        let mut text = FontManagerTextEngine::new();
+        let domains = InteractionDomains::new();
+        let icons = IconRegistry::new(&[]);
+        let mut frame = RetainedSceneTestHarness::new();
+        frame.frame_with_appearance(&mut tree, root, Constraints::loose(Size::new(300.0, 100.0)),
+            &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+        let height = tree.get_absolute_paint_rect(field).unwrap().height;
+        assert_eq!(height, theme.geometry.button.height);
+        assert_eq!(tree.get_absolute_paint_rect(swatch).unwrap().height, height);
+
+        let mut custom = theme.clone();
+        custom.geometry.color_picker.swatch_height = 37.0;
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ColorPickerField::new().with_color(color)), None, 0);
+        let owner = tree.widget_id_for_node(root).unwrap();
+        let mut frame = RetainedSceneTestHarness::new();
+        for expected in [37.0, 19.0] {
+            frame.frame_with_appearance(&mut tree, root, Constraints::loose(Size::new(300.0, expected)),
+                &custom, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let rect = tree.get_absolute_paint_rect(root).unwrap();
+            assert_eq!(rect.height, expected);
+            let widget = tree.node(root).unwrap().widget().as_any().downcast_ref::<ColorPickerField>().unwrap();
+            assert!(widget.hex_string().eq_ignore_ascii_case("#527BA6"));
+            let local = frame.local_fragment(owner).unwrap();
+            assert!(local.iter().any(|node| matches!(node, SceneNode::RoundedRect(fill)
+                if fill.rect == rect && fill.color == widget.color().into())));
+        }
+    }
+}
+
+#[test]
 fn inspector_color_picker_field_availability_cancels_drag_to_latest_projection() {
     for policy in POLICIES {
         let mut f = Fixture::new(policy, false);
@@ -442,5 +486,27 @@ fn inspector_color_picker_field_availability_cancels_drag_to_latest_projection()
             projected_hex
         );
         assert_eq!(commits.get(), 0);
+
+        let swatch = Point::new(press.x + 47.0, press.y + 42.0);
+        pointer_at(&mut f, swatch, RawButtonState::Pressed);
+        pointer_at(&mut f, swatch, RawButtonState::Released);
+        let chosen = mounted::<ColorPickerField>(&f, node).hex_string();
+        assert_ne!(chosen, projected_hex);
+        f.frame();
+        let mut ok = None;
+        visit(&f.retained.overlay_fragment(owner).unwrap(), &mut |node| {
+            if let SceneNode::Text(text) = node && text.text == "OK" {
+                let bg = &text.backgrounds[0];
+                ok = Some(Point::new(text.position.x + bg.x_offset + bg.width * 0.5,
+                    text.position.y + bg.y_offset + bg.height * 0.5));
+            }
+        });
+        let ok = ok.expect("the mounted popup has a real OK button");
+        pointer_at(&mut f, ok, RawButtonState::Pressed);
+        pointer_at(&mut f, ok, RawButtonState::Released);
+        f.frame();
+        assert_eq!(commits.get(), 1);
+        assert!(f.retained.overlay_fragment(owner).unwrap().is_empty());
+        assert_eq!(mounted::<ColorPickerField>(&f, node).hex_string(), chosen);
     }
 }

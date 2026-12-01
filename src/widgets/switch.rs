@@ -9,12 +9,14 @@ use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_CONTENT, RoundedCorners};
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::SliderTrackRecipe;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::slider::paint_track_thumb_with_edge;
 
 // ============================================================================
 // State & Events (SPEC-HAL-209 INV-A1: Binary State Only)
@@ -365,34 +367,77 @@ impl Switch {
             cx.scene_key,
         );
 
+        if let Some(thumb) = self.rounded_thumb(cx, track) {
+            cx.scene.push_rounded_rect(
+                thumb,
+                thumb_color,
+                RoundedCorners::uniform(thumb.height * 0.5),
+                LAYER_CONTENT + 2,
+                cx.scene_key,
+            );
+        }
+    }
+
+    fn rounded_thumb(&self, cx: &PaintContext, track: RectF) -> Option<RectF> {
+        let extent = track.width.min(track.height);
         let geometry = &cx.theme.geometry.switch;
         let scale = cx.scale_factor;
         let inset = snap_to_physical(geometry.thumb_inset, scale);
         let diameter = snap_to_physical(geometry.thumb_diameter, scale);
         if !inset.is_finite() || !diameter.is_finite() {
-            return;
+            return None;
         }
         let inset = inset.clamp(0.0, extent * 0.5);
         let diameter = diameter.min(extent - 2.0 * inset);
         if diameter <= 0.0 {
-            return;
+            return None;
         }
 
         let left = track.x + inset;
         let travel = (track.width - 2.0 * inset - diameter).max(0.0);
         let x = snap_to_physical(left + travel * self.toggle_t.clamp(0.0, 1.0), scale)
             .clamp(left, left + travel);
-        if !x.is_finite() {
+        x.is_finite().then(|| {
+            RectF::new(x, track.y + (track.height - diameter) * 0.5, diameter, diameter)
+        })
+    }
+
+    fn paint_light_indicator(&self, cx: &mut PaintContext, track: RectF, recipe: SliderTrackRecipe) {
+        let extent = track.width.min(track.height);
+        if extent <= 0.0 || !extent.is_finite() {
             return;
         }
-        let thumb = RectF::new(x, track.y + (track.height - diameter) * 0.5, diameter, diameter);
-        cx.scene.push_rounded_rect(
-            thumb,
-            thumb_color,
-            RoundedCorners::uniform(diameter * 0.5),
-            LAYER_CONTENT + 2,
-            cx.scene_key,
+        let theme = cx.theme;
+        let radius = extent * 0.5;
+        let corners = RoundedCorners::uniform(radius);
+        let pixel = cx.one_px();
+        let (edge, face) = theme.light_switch_track(
+            self.state.on, self.hover_t.clamp(0.0, 1.0), self.state.disabled,
         );
+        cx.scene.push_rounded_rect(track, edge, corners, LAYER_CONTENT, cx.scene_key);
+        if extent > 2.0 * pixel {
+            cx.scene.push_gradient_rect(
+                RectF::new(track.x + pixel, track.y + pixel, track.width - 2.0 * pixel, track.height - 2.0 * pixel),
+                radius - pixel, &face, LAYER_CONTENT + 1, None,
+            );
+        }
+        if let Some(thumb) = self.rounded_thumb(cx, track) {
+            let (offset, blur, color) = theme.light_control_shadow();
+            let fill = if self.state.disabled {
+                recipe.thumb.lerp(theme.colors.typography.muted, 0.2)
+            } else {
+                recipe.thumb
+            };
+            cx.scene.begin_clip(track, Some(corners));
+            cx.paint_drop_shadow_spread(
+                thumb, thumb.height * 0.5, offset, 0.0, blur, color, LAYER_CONTENT + 2,
+            );
+            paint_track_thumb_with_edge(
+                cx, thumb, fill, recipe.thumb_edge, self.state.active && !self.state.disabled,
+                false, LAYER_CONTENT + 3,
+            );
+            cx.scene.end_clip();
+        }
     }
 }
 
@@ -475,6 +520,8 @@ impl Widget for Switch {
 
         if let Some(appearance) = self.appearance {
             self.paint_rounded_indicator(cx, snapped_track, appearance);
+        } else if let Some(recipe) = theme.slider_track_recipe().filter(|_| theme.ordinary_light_switch()) {
+            self.paint_light_indicator(cx, snapped_track, recipe);
         } else {
             let hover_t = if self.state.disabled {
                 0.0
@@ -1323,20 +1370,27 @@ mod tests {
             )
         };
         let primitive_geometry = |nodes: &[SceneNode]| {
-            // JC's 25 Oct restoration superseded the circle-only observations.
             let track = nodes
                 .iter()
                 .find_map(|node| match node {
-                    SceneNode::Rect(track) if track.z_index == LAYER_CONTENT => Some(track.rect),
+                    SceneNode::RoundedRect(track) if track.z_index == LAYER_CONTENT => {
+                        assert_eq!(track.radius, track.rect.height * 0.5);
+                        Some(track.rect)
+                    }
                     _ => None,
                 })
                 .unwrap();
             let thumb = nodes
                 .iter()
                 .find_map(|node| match node {
-                    SceneNode::Rect(thumb) if thumb.z_index == LAYER_CONTENT + 2 => {
-                        Some(thumb.rect)
-                    }
+                    SceneNode::Clip(clip) => clip.children.iter().find_map(|node| match node {
+                        SceneNode::GradientRect(thumb) if thumb.z_index == LAYER_CONTENT + 3 => {
+                            assert_eq!(thumb.rect.width, thumb.rect.height);
+                            assert_eq!(thumb.radius, thumb.rect.height * 0.5);
+                            Some(thumb.rect)
+                        }
+                        _ => None,
+                    }),
                     _ => None,
                 })
                 .unwrap();
@@ -1355,7 +1409,18 @@ mod tests {
         harness.advance_transition_time(0.0);
         assert!(frame(&mut tree, &mut harness, &mut text, &domains).scene_built);
         let bounds = geometry(&tree);
-        let initial = primitive_geometry(&harness.local_fragment(owner).unwrap());
+        let rest = harness.local_fragment(owner).unwrap();
+        let initial = primitive_geometry(&rest);
+        let track_colors = |nodes: &[SceneNode]| {
+            nodes.iter().find_map(|node| match node {
+                SceneNode::GradientRect(track) if track.z_index == LAYER_CONTENT + 1 => {
+                    Some((track.gradient.stops[0].color, track.gradient.stops[1].color))
+                }
+                _ => None,
+            }).unwrap()
+        };
+        use crate::core::paint::Color;
+        assert_eq!(track_colors(&rest), (Color::from_hex(0xc8cacc), Color::from_hex(0xdadcdd)));
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let hit = tree
@@ -1407,6 +1472,11 @@ mod tests {
             let actual = primitive_geometry(&nodes);
             assert_eq!((actual.0, actual.2), (initial.0, initial.2.clone()));
             assert!(actual.1.x > initial.1.x);
+            let lift = 0.08 * intermediate.0;
+            assert_eq!(track_colors(&nodes), (
+                Color::from_hex(0x4ca9e7).lighten(lift),
+                Color::from_hex(0x2787cd).lighten(lift),
+            ));
             assert_eq!(presentation(&tree), intermediate);
             assert_eq!(switch(&tree, node).state, semantic);
         }
@@ -1711,14 +1781,14 @@ mod tests {
     fn switch_thumb_geometry_follows_theme_and_preserves_label() {
         use crate::core::text_engine::TextEngine;
 
-        // JC's 25 Oct filled-half restoration superseded circle diameter/inset geometry.
-        let mut custom = Theme::default();
+        // Dark retains the existing rectangular, filled-half geometry.
+        let mut custom = Theme::dark();
         custom.geometry.switch.track_width = 46.0;
         custom.geometry.switch.track_height = 22.0;
         custom.geometry.switch.label_gap = 10.0;
 
         for (theme, side) in [
-            (Theme::default(), LabelSide::Trailing),
+            (Theme::dark(), LabelSide::Trailing),
             (custom, LabelSide::Leading),
         ] {
             let callbacks = Rc::new(Cell::new(0));

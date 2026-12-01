@@ -6191,7 +6191,7 @@ fn input_icon_offset_and_chevron_match_reference_at_2x() {
             KeyboardAuthorityMode::Navigation
         );
         let focus_color: Color = theme
-            .input_chrome(ControlChromeState::Focused)
+            .ordinary_input_chrome(ControlChromeState::Focused)
             .chrome
             .border_color
             .into();
@@ -6241,7 +6241,7 @@ fn input_icon_offset_and_chevron_match_reference_at_2x() {
         frame!(0.100);
         let open = harness.local_fragment(owner).unwrap();
         let capture_color: Color = theme
-            .input_chrome(ControlChromeState::Captured)
+            .ordinary_input_chrome(ControlChromeState::Captured)
             .chrome
             .border_color
             .into();

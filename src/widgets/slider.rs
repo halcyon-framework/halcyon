@@ -24,7 +24,7 @@ use crate::core::paint::{
 use crate::core::paragraph::TextAlign;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
-use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
+use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
@@ -149,7 +149,7 @@ pub(crate) fn paint_track_thumb(
     paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
 }
 
-fn paint_track_thumb_with_edge(
+pub(super) fn paint_track_thumb_with_edge(
     cx: &mut PaintContext,
     rect: RectF,
     color: Color,
@@ -415,6 +415,7 @@ pub struct Slider {
     drag_anim: Cell<Option<TransitionHandle>>,
     thumb_render_t: Cell<f32>,
     thumb_anim: Cell<Option<TransitionHandle>>,
+    retiring_thumb_animations: Vec<TransitionHandle>,
     display_style: TrackDisplayStyle,
     /// Tree-owned direct editor relation and source-qualified draft projection.
     value_field: CompositeEditorState,
@@ -550,6 +551,7 @@ impl Slider {
             drag_anim: Cell::new(None),
             thumb_render_t: Cell::new(0.0),
             thumb_anim: Cell::new(None),
+            retiring_thumb_animations: Vec::new(),
             display_style: TrackDisplayStyle::Track,
             value_field: CompositeEditorState::new(
                 TextAlign::Center,
@@ -620,6 +622,25 @@ impl Slider {
     /// Set disabled state.
     pub fn set_disabled(&mut self, disabled: bool) {
         self.state.disabled = disabled;
+    }
+
+    pub(crate) fn apply_availability_policy(&mut self, enabled: bool) {
+        debug_assert_eq!(self.display_style, TrackDisplayStyle::Track);
+        self.set_disabled(!enabled);
+        if !enabled {
+            if self.value_editing {
+                self.cancel_value_edit();
+            }
+            self.state.active = false;
+            self.state.focused = false;
+            self.value_entry_pending = false;
+            // Availability settles outside the animation capability. Keep custody
+            // of any keyboard thumb playback until the ordinary Update can cancel it.
+            if let Some(handle) = self.thumb_anim.take() {
+                self.retiring_thumb_animations.push(handle);
+            }
+            self.thumb_render_t.set(self.domain.normalize(self.state.value));
+        }
     }
 
     /// Get current value.
@@ -820,12 +841,17 @@ impl Slider {
             } else {
                 ControlChromeState::Idle
             };
-            crate::widgets::text_field::paint_input_surface(
-                cx,
-                value_rect,
-                &theme.input_chrome(field_state),
-                field_state == ControlChromeState::Captured,
-            );
+            let standalone = cx.cell_editor_presentation()
+                == crate::core::appearance::CellEditorPresentation::Standalone;
+            let style = if standalone { theme.ordinary_input_chrome(field_state) } else { theme.input_chrome(field_state) };
+            let recipe = standalone.then(|| theme.input_surface_recipe(&style)).flatten();
+            let emphasized = field_state == ControlChromeState::Captured;
+            if recipe.is_some() {
+                crate::widgets::text_field::paint_bounded_input_surface(cx, value_rect, &style,
+                    emphasized, recipe.as_ref());
+            } else {
+                crate::widgets::text_field::paint_input_surface(cx, value_rect, &style, emphasized);
+            }
 
             if !self.value_editing && !self.value_text.is_empty() {
                 let (text_w, _) = cx.text_engine.measure(&self.value_text, font_size);
@@ -849,7 +875,7 @@ impl Slider {
                     centered_x,
                     baseline_y - metrics.ascent,
                     text_color,
-                    LAYER_CONTENT + 3,
+                    LAYER_CONTENT + 3 + u32::from(recipe.is_some()),
                     cx.scene,
                 );
             }
@@ -878,21 +904,23 @@ impl Slider {
     }
 
     fn paint_focus_cue(&self, cx: &mut PaintContext, target: RectF, bounds: RectF) {
+        let track = self.display_style == TrackDisplayStyle::Track;
+        let captured = track && cx.has_capture();
         if self.state.disabled
             || self.value_editing
-            || self.track_is_active(cx)
-            || !cx.has_focus_cue()
+            || (!track && self.track_is_active(cx))
+            || (!captured && !cx.has_focus_cue())
         {
             return;
         }
         let chrome = cx.theme.control_chrome(
             ControlChromeCategory::TrackRange,
-            ControlChromeState::Focused,
+            if captured { ControlChromeState::Captured } else { ControlChromeState::Focused },
             ControlValidationState::Neutral,
         );
-        let width = chrome.focus_width;
+        let width = Self::focus_cue_width(cx, captured);
         // Keep the Track cue separate from the thumb fill.
-        let gap = if self.display_style == TrackDisplayStyle::Track {
+        let gap = if track {
             2.0 * cx.one_px()
         } else {
             0.0
@@ -919,7 +947,7 @@ impl Slider {
         let cue_radius = (radius + outset).min(cue_rect.width.min(cue_rect.height) * 0.5);
         cx.scene.push_border_rounded_rect(
             cue_rect,
-            chrome.focus_color,
+            if captured { cx.theme.focus_ring.capture_color } else { chrome.focus_color },
             width,
             RoundedCorners::uniform(cue_radius),
             crate::core::paint::LAYER_FOCUS + 1,
@@ -934,12 +962,8 @@ impl Slider {
         }
         let theme = cx.theme;
         let geom = &theme.geometry.slider;
-        let (accent, accent_hover) =
-            theme.track_accent_colors(cx.has_capture() && !self.value_editing);
-        let recipe = theme.slider_track_recipe(cx.has_capture() && !self.value_editing);
-        let (accent, accent_hover) = recipe.map_or((accent, accent_hover), |recipe| {
-            (recipe.fill, recipe.fill_hover)
-        });
+        let recipe = theme.slider_track_recipe();
+        let accent = recipe.map_or_else(|| theme.track_accent_colors(false).0, |recipe| recipe.fill);
 
         let _track_length = geom.track_length;
         let track_thickness = geom.track_thickness;
@@ -991,13 +1015,6 @@ impl Slider {
             self.cached_thumb_snapped.set(thumb_diameter_snapped);
         }
 
-        // Coordinate track emphasis with the complete control focus stroke.
-        let focus_emphasis = if !self.value_editing && cx.has_focus_cue() {
-            1.0
-        } else {
-            0.0
-        };
-
         paint_track_well(cx, snapped_track, bh * 0.5, 2);
 
         // Thumb (raised — circular, snapped position)
@@ -1014,8 +1031,7 @@ impl Slider {
             let fill_color = if self.state.disabled {
                 theme.colors.borders.default
             } else {
-                let blend = self.hover_t.get().max(focus_emphasis);
-                accent.lerp(accent_hover, blend)
+                accent
             };
             paint_track_fill(cx, fill_rect, bh * 0.5, fill_color, self.state.disabled, 4);
         }
@@ -1025,31 +1041,23 @@ impl Slider {
             thumb_diameter_snapped,
             thumb_diameter_snapped,
         );
-        // Decoration grows about the value center; cached mapping keeps the resting diameter.
-        let painted_thumb = if self.track_is_active(cx) {
-            thumb_rect.expand(thumb_diameter_snapped * 0.125)
-        } else {
-            thumb_rect
-        };
-
         let thumb_color = if self.state.disabled {
             theme.colors.typography.muted
         } else {
-            accent.lerp(accent_hover, self.hover_t.get())
+            accent
         };
 
         if let Some(recipe) = recipe.filter(|_| !self.state.disabled) {
             let (offset, blur, color) = theme.light_control_shadow();
             cx.paint_drop_shadow_spread(
-                painted_thumb, painted_thumb.height * 0.5, offset, 0.0, blur, color, 5,
+                thumb_rect, thumb_rect.height * 0.5, offset, 0.0, blur, color, 5,
             );
             paint_track_thumb_with_edge(
-                cx, painted_thumb, recipe.thumb.lerp(recipe.thumb_hover, self.hover_t.get()),
-                recipe.thumb_edge, self.state.active, false, 6,
+                cx, thumb_rect, recipe.thumb, recipe.thumb_edge, false, false, 6,
             );
         } else {
             paint_track_thumb(
-                cx, painted_thumb, thumb_color, self.state.active, self.state.disabled, 5,
+                cx, thumb_rect, thumb_color, false, self.state.disabled, 5,
             );
         }
 
@@ -1786,15 +1794,25 @@ impl Widget for Slider {
                             };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
                             cx.capture_pointer(PointerButton::Primary);
-                            // Keep frame loop alive during drag for smooth thumb movement
-                            let keep_alive = Animation {
-                                from: 0.0,
-                                to: 1.0,
-                                duration: 3600.0,
-                                easing: Easing::Linear,
-                            };
-                            if let Some(handle) = cx.start_animation(keep_alive) {
-                                self.drag_anim.set(Some(handle));
+                            if self.display_style == TrackDisplayStyle::Track {
+                                if let Some(handle) = self.thumb_anim.take() {
+                                    cx.cancel_animation(handle);
+                                }
+                                if pe.pointer_type == crate::core::event::PointerType::Mouse
+                                    && pe.id == crate::core::event::PointerId::MOUSE
+                                {
+                                    cx.request_cursor(crate::core::event::CursorIcon::Hidden);
+                                }
+                            } else {
+                                let keep_alive = Animation {
+                                    from: 0.0,
+                                    to: 1.0,
+                                    duration: 3600.0,
+                                    easing: Easing::Linear,
+                                };
+                                if let Some(handle) = cx.start_animation(keep_alive) {
+                                    self.drag_anim.set(Some(handle));
+                                }
                             }
                             true
                         } else {
@@ -1818,6 +1836,13 @@ impl Widget for Slider {
                                 }
                             };
                             self.on_semantic_event(SliderEvent::SetValue(raw));
+                            if self.display_style == TrackDisplayStyle::Track
+                                && pe.pointer_type == crate::core::event::PointerType::Mouse
+                                && pe.id == crate::core::event::PointerId::MOUSE
+                                && cx.has_pointer_capture()
+                            {
+                                cx.request_cursor(crate::core::event::CursorIcon::Hidden);
+                            }
                             true
                         } else {
                             false
@@ -2036,7 +2061,7 @@ impl Widget for Slider {
     }
 
     fn on_hover_enter(&mut self, cx: &mut EventContext) {
-        if self.state.disabled {
+        if self.state.disabled || self.display_style == TrackDisplayStyle::Track {
             return;
         }
         let anim = Animation {
@@ -2054,6 +2079,9 @@ impl Widget for Slider {
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {
+        if self.display_style == TrackDisplayStyle::Track {
+            return;
+        }
         let anim = Animation {
             from: self.hover_t.get(),
             to: 0.0,
@@ -2071,6 +2099,21 @@ impl Widget for Slider {
     fn on_mount(&mut self) {
         self.hover_t.set(0.0);
         self.hover_anim.set(None);
+        self.retiring_thumb_animations.clear();
+    }
+
+    fn needs_update(&self) -> bool {
+        !self.retiring_thumb_animations.is_empty()
+    }
+
+    fn update(&mut self, _dt: f32, cx: &mut UpdateContext) {
+        if self.retiring_thumb_animations.first()
+            .is_some_and(|handle| cx.sample_animation::<f32>(*handle).is_some())
+        {
+            for handle in self.retiring_thumb_animations.drain(..) {
+                cx.cancel_animation(handle);
+            }
+        }
     }
 
     fn touch_target(&self, hit: crate::core::event::TouchHit) -> Option<crate::core::event::TouchTarget> {
@@ -2125,6 +2168,20 @@ impl Widget for Slider {
         self.set_touch_track_value(cx, motion.local_position);
     }
 
+    fn on_pointer_capture_cancel(
+        &mut self,
+        cx: &mut EventContext,
+        pointer: crate::core::event::PointerId,
+        _: crate::core::event::CancellationReason,
+    ) {
+        if self.display_style == TrackDisplayStyle::Track && pointer == crate::core::event::PointerId::MOUSE {
+            self.state.active = false;
+            if let Some(handle) = self.drag_anim.take() {
+                cx.cancel_animation(handle);
+            }
+        }
+    }
+
     fn capture_eligible(&self) -> bool {
         !self.state.disabled
     }
@@ -2157,5 +2214,35 @@ impl Widget for Slider {
 
     fn debug_type_name(&self) -> &'static str {
         "Slider"
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn track_availability_retires_owned_thumb_playback() {
+    use crate::core::animation::{AnimationContext, AnimationSample, Timeline};
+    use crate::core::widget_tree::{WidgetAvailabilityError, WidgetTree};
+
+    let mut timeline = Timeline::new();
+    timeline.update(0.0).unwrap();
+    let handle = timeline.start(Animation::new(0.0_f32, 1.0, 0.08, Easing::EaseOut)).unwrap();
+    let mut slider = Slider::new(0.0, 100.0).with_value(42.0);
+    slider.thumb_anim.set(Some(handle));
+    slider.value_editing = true;
+    slider.value_edit_start = slider.value();
+    slider.apply_availability_policy(false);
+    assert!(!slider.value_editing);
+    assert_eq!(slider.value(), 42.0);
+    assert!(slider.needs_update());
+    slider.update(0.0, &mut UpdateContext::new(None));
+    assert!(slider.needs_update());
+    slider.apply_availability_policy(true);
+    slider.update(0.0, &mut UpdateContext::new(Some(AnimationContext::new(&mut timeline))));
+    assert_eq!(timeline.sample::<f32>(handle), AnimationSample::Cancelled);
+    assert!(!slider.needs_update());
+    for style in [TrackDisplayStyle::Bar, TrackDisplayStyle::Pill, TrackDisplayStyle::Radial] {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Slider::default().with_display_style(style)), None, 0);
+        assert_eq!(tree.request_widget_enabled(root, false), Err(WidgetAvailabilityError::UnsupportedWidget));
     }
 }

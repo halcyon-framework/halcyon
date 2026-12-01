@@ -10,19 +10,27 @@ use crate::core::theme::ControlChromeState;
 use crate::core::widget::Widget;
 use crate::model::date_value::DateValue;
 use crate::widgets::{
+    date_picker_field::DatePickerField,
     date_time_picker::{DateTimePicker, DateTimeSelection},
     spin_box::SpinBox,
     tag_input::TagCreationMode,
     text_area::TextArea,
     text_field::TextField,
+    time_picker::{TimePicker, TimeValue},
 };
 use std::io::Write;
 
 #[test]
 fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
     use crate::core::scene::GradientRectNode;
+    use crate::model::{breadcrumbs::breadcrumbs_sink, tab_bar::tab_bar_sink};
+    use crate::platform::font_manager::FontWeight;
+    use crate::widgets::breadcrumbs::{Breadcrumbs, CrumbId};
+    use crate::widgets::checkbox::Checkbox;
     use crate::widgets::segmented_control::{Segment, SegmentedControl};
     use crate::widgets::slider::Slider;
+    use crate::widgets::switch::Switch;
+    use crate::widgets::tab_bar::{TabBar, TabId};
 
     fn gradients(nodes: &[SceneNode], out: &mut Vec<GradientRectNode>) {
         for node in nodes {
@@ -37,11 +45,23 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         }
     }
 
+    fn captions(nodes: &[SceneNode], out: &mut Vec<(String, FontWeight, Color)>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(label) => out.push((
+                    label.text.clone(), label.binding.as_ref().unwrap().face().weight(), label.color,
+                )),
+                SceneNode::Clip(clip) => captions(&clip.children, out),
+                _ => {}
+            }
+        }
+    }
+
     let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("target/evidence/mechanical-controls/{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     let theme = Theme::light();
-    let (width, height) = (440, 168);
+    let (width, height) = (440, 272);
     for scale in [1.0_f32, 1.25, 2.0] {
         let (mut renderer, compositor, surface) =
             setup_with_size_and_scale(width, height, scale).expect("native Metal");
@@ -61,6 +81,19 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 Box::new(SegmentedControl::new(segments, selected).with_fill_width(true)), None, 0));
         }
         ids.push(tree.add_child(root, Box::new(Slider::new(0.0, 100.0).with_value(42.0)), None, 0));
+        let row = tree.add_child(root, Box::new(Flex::row().with_spacing(14.0)), None, 0);
+        ids.push(tree.add_child(row, Box::new(Checkbox::checked(true).with_label("Checked")), None, 0));
+        ids.push(tree.add_child(row, Box::new(Switch::on(true).with_label("On")), None, 1));
+        ids.push(tree.add_child(row, Box::new(Switch::on(false).with_label("Off")), None, 2));
+        let mut tabs = TabBar::new(tab_bar_sink());
+        tabs.set_tabs(&[(TabId(1), "Active tab", true), (TabId(2), "Other tab", true),
+            (TabId(3), "Disabled tab", false)]);
+        tabs.set_active_tab(Some(TabId(1)));
+        ids.push(tree.add_child(root, Box::new(tabs), None, 0));
+        let mut crumbs = Breadcrumbs::new(breadcrumbs_sink());
+        crumbs.set_crumbs(&[(CrumbId(1), "Project", true), (CrumbId(2), "Current location", true)]);
+        crumbs.set_current_crumb(Some(CrumbId(2)));
+        ids.push(tree.add_child(root, Box::new(crumbs), None, 0));
         let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let icons = builtin_registry();
@@ -71,6 +104,22 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         assert!(frame.scene_built && !frame.needs_next_frame);
         let geometry = ids.iter().map(|id| tree.get_absolute_paint_rect(*id).unwrap()).collect::<Vec<_>>();
         let locals = ids.iter().map(|id| frames.local_fragment(tree.widget_id_for_node(*id).unwrap()).unwrap()).collect::<Vec<_>>();
+        let mut labels = Vec::new();
+        captions(&locals[0], &mut labels);
+        captions(&locals[7], &mut labels);
+        captions(&locals[8], &mut labels);
+        for (caption, weight, color) in [
+            ("First", FontWeight::Medium, theme.colors.controls.text),
+            ("Last", FontWeight::Regular, theme.colors.typography.primary),
+            ("Disabled", FontWeight::Regular, theme.colors.typography.muted),
+            ("Active tab", FontWeight::Medium, theme.colors.typography.primary),
+            ("Other tab", FontWeight::Regular, theme.colors.typography.primary),
+            ("Disabled tab", FontWeight::Regular, theme.colors.typography.muted),
+            ("Current location", FontWeight::Medium, theme.colors.typography.primary),
+            ("Project", FontWeight::Regular, theme.colors.typography.primary),
+        ] {
+            assert!(labels.contains(&(caption.into(), weight, color.into())), "{caption}: {labels:?}");
+        }
         let mut painted = Vec::new();
         gradients(&frame.scene_root, &mut painted);
         let mut scene = SceneGraph::new();
@@ -108,6 +157,15 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let background = pixel(thumb.rect.center().x + thumb.rect.width * 2.0, thumb.rect.bottom() + 0.75);
         assert!(shadow[..3].iter().zip(&background[..3]).all(|(a, b)| a < b),
             "real drop-shadow coverage beyond the resting thumb");
+        let tabs = geometry[7];
+        let divider = tabs.bottom() - 0.5 / scale;
+        assert_eq!(pixel(tabs.right() - 3.0, divider), [0xb5, 0xb9, 0xbc, 0xff]);
+        let blue = [0x32, 0x99, 0xde, 0xff];
+        let tab_x = tabs.x + 8.0;
+        let bottom = (tabs.bottom() * scale).round();
+        let column = (1..=8).map(|row| pixel(tab_x, (bottom - row as f32 + 0.5) / scale))
+            .collect::<Vec<_>>();
+        assert_eq!(column.iter().filter(|pixel| **pixel == blue).count(), 2, "{scale}x: {column:?}");
         let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
         for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
         std::fs::write(output.join(format!("light-{scale}x.ppm")), ppm).unwrap();
@@ -157,7 +215,7 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         let tags = tree.add_child(content, Box::new(TagInput::new().with_items(vec![
             TagItem { id: 1, label: "Work".into(), group: None, enabled: true },
             TagItem { id: 2, label: "Alpha".into(), group: None, enabled: true },
-            TagItem { id: 3, label: "Review".into(), group: None, enabled: true },
+            TagItem { id: 3, label: "Review".into(), group: None, enabled: false },
         ]).with_selection(&[1]).with_tag_creation(TagCreationMode::Hybrid)), None, 0);
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let mut domains = InteractionDomains::new();
@@ -196,6 +254,13 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             assert_eq!(edge(&idle, tags_rect), edge(&idle, name_rect));
         }
         assert_ne!(edge(&idle, tags_rect)[0], edge(&idle, tags_rect)[1]);
+        if !dark {
+            let chip_x = tags_rect.x + theme.geometry.text_field.padding_x;
+            let x = (chip_x * scale).round() as usize;
+            let y = (tags_rect.center().y * scale).floor() as usize;
+            let offset = (y * physical_width + x) * 4;
+            assert_eq!(&idle[offset..offset + 4], &[0xb5, 0xb9, 0xbc, 0xff]);
+        }
         let key = |key_code, physical_key, shift, state| RawInputEvent::Key { window_id: WindowId::PRIMARY, time: Instant::now(),
             key_code, physical_key, reservation: None, state, repeat: false,
             modifiers: Modifiers { shift, ..Default::default() } };
@@ -217,6 +282,21 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             }
         };
         click(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, tags_rect.x + 150.0);
+        if !dark {
+            render(&mut tree, &mut text, &domains, "popup");
+            dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains,
+                RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                    position: Point::new(tags_rect.x + 38.0, tags_rect.bottom() + 36.0),
+                    delta: (0.0, 0.0),
+                });
+            let (_, labels) = render(&mut tree, &mut text, &domains, "checked-and-highlighted");
+            let row = |name| labels.iter().find(|label| label.text == name && !label.backgrounds.is_empty()).unwrap();
+            assert_eq!(row("Work").backgrounds[0].color, Color::from_hex(0xeef6fc));
+            let popup_chrome = theme.tag_input_chrome(ControlChromeState::Captured, false, true);
+            assert_eq!(row("Alpha").backgrounds[0].color, popup_chrome.affordance.into());
+            assert_eq!(row("Review").color, theme.colors.typography.muted.into());
+        }
         dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, RawInputEvent::TextInput {
             window_id: WindowId::PRIMARY, time: Instant::now(), text: "Al".into(), modifiers: Modifiers::default(),
         });
@@ -285,7 +365,7 @@ fn default_input_perimeters_real_metal() {
                 None,
                 0,
             );
-            let controls: [Box<dyn Widget>; 6] = [
+            let controls: [Box<dyn Widget>; 8] = [
                 Box::new(TextField::new().with_text("Name")),
                 Box::new(ComboBox::simple(vec!["Normal".into(), "High".into()])),
                 Box::new(DateTimePicker::new(DateTimeSelection::Date(
@@ -296,9 +376,11 @@ fn default_input_perimeters_real_metal() {
                     .with_tag_validator(|_| false)),
                 Box::new(SpinBox::new().with_value(7)),
                 Box::new(TextArea::new().with_fixed_height(64.0).with_text("Notes")),
+                Box::new(DatePickerField::new()),
+                Box::new(TimePicker::new(TimeValue::new(14, 30, None))),
             ];
             let ids = controls.map(|control| tree.add_child(root, control, None, 0));
-            let [_, _, date, tags, _, notes] = ids;
+            let [_, _, date, tags, _, notes, _, _] = ids;
             let mut text = FontManagerTextEngine::new_with_system_ui();
             let mut domains = InteractionDomains::new();
             let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
@@ -334,7 +416,7 @@ fn default_input_perimeters_real_metal() {
                 let y = px(rect.y + rect.height * 0.5);
                 [pixel(rgba, x, y), pixel(rgba, x + 1, y), pixel(rgba, x + 2, y)]
             };
-            let [name_rect, choice_rect, date_rect, tags_rect, spin_rect, notes_rect] = rects;
+            let [name_rect, choice_rect, date_rect, tags_rect, spin_rect, notes_rect, calendar_rect, time_rect] = rects;
             let expected = edge(&idle, name_rect);
             assert_ne!(expected[0], expected[1]);
             assert_ne!(expected[1], expected[2]);
@@ -344,13 +426,35 @@ fn default_input_perimeters_real_metal() {
                 // R-012's bounded display-space dither depends on physical position.
                 assert!(name.iter().zip(choice).all(|(a, b)| a.abs_diff(*b) <= 1));
             }
-            let reference = edge(&idle, date_rect);
-            assert_eq!(reference[0], expected[0], "one physical outer frame");
-            if dark {
-                assert_eq!(reference, expected);
+            let mut matching = vec![("date", date_rect), ("tags", tags_rect), ("notes", notes_rect)];
+            if !dark {
+                matching.extend([("calendar", calendar_rect), ("time", time_rect)]);
             }
-            for (name, rect) in [("date", date_rect), ("tags", tags_rect), ("notes", notes_rect)] {
-                assert_eq!(edge(&idle, rect), reference, "{name}, dark={dark}, scale={scale}");
+            for (name, rect) in matching {
+                let pixels = edge(&idle, rect);
+                assert_eq!(pixels[0], expected[0], "{name} outer edge at {scale}x");
+                if dark {
+                    assert_eq!(pixels, expected, "{name} Dark material");
+                } else {
+                    // Compare the actual AA-composited ramp at the equivalent
+                    // physical-row phase of the TextField, allowing its dither.
+                    let y = px(rect.y + rect.height * 0.5) as f32 + 0.5;
+                    for inset in 1..=2 {
+                        let source_top = (px(rect.y) + inset) as f32;
+                        let source_height = (px(rect.bottom()) - px(rect.y) - 2 * inset) as f32;
+                        let phase = (y - source_top) / source_height;
+                        let name_top = px(name_rect.y) + inset;
+                        let name_height = px(name_rect.bottom()) - px(name_rect.y) - 2 * inset;
+                        let row = name_top as f32 + phase * name_height as f32 - 0.5;
+                        let x = px(name_rect.x) + inset;
+                        let low = pixel(&idle, x, row.floor() as usize);
+                        let high = pixel(&idle, x, row.ceil() as usize);
+                        let actual = pixels[inset];
+                        assert!(actual.iter().zip(low.into_iter().zip(high)).all(|(a, (lo, hi))|
+                            *a >= lo.min(hi).saturating_sub(1) && *a <= lo.max(hi).saturating_add(1)),
+                            "{name} at {scale}x inset {inset}: {actual:?} vs {low:?}..{high:?}");
+                    }
+                }
                 assert_ne!(pixel(&idle, px(rect.x), px(rect.y)), expected[0], "{name} corner");
             }
             let spin_face = edge(&idle, spin_rect);
@@ -365,14 +469,25 @@ fn default_input_perimeters_real_metal() {
                     assert_ne!(pixel(&idle, x, y), expected[0], "rounded SpinBox exterior");
                 }
             }
-            // The numeric field alone contributes the vertical edges at its two seams.
             let button_width = theme.geometry.spin_box.button_width;
             let leading_seam = px(spin_rect.x + button_width);
             let trailing_seam = px(spin_rect.right() - button_width);
-            assert_eq!(pixel(&idle, leading_seam, y), expected[0]);
-            assert_ne!(pixel(&idle, leading_seam - 1, y), expected[0]);
-            assert_eq!(pixel(&idle, trailing_seam - 1, y), expected[0]);
-            assert_ne!(pixel(&idle, trailing_seam, y), expected[0]);
+            if dark {
+                assert_eq!(pixel(&idle, leading_seam, y), expected[0]);
+                assert_ne!(pixel(&idle, leading_seam - 1, y), expected[0]);
+                assert_eq!(pixel(&idle, trailing_seam - 1, y), expected[0]);
+                assert_ne!(pixel(&idle, trailing_seam, y), expected[0]);
+            } else {
+                for seam in [leading_seam - 1, trailing_seam] {
+                    assert_eq!(pixel(&idle, seam, y), [0xe7, 0xe8, 0xe9, 255]);
+                    assert_ne!(pixel(&idle, seam - 1, y), expected[0]);
+                    assert_ne!(pixel(&idle, seam + 1, y), expected[0]);
+                    for x in seam - 1..=seam + 1 {
+                        assert_eq!(pixel(&idle, x, px(spin_rect.y)), expected[0]);
+                        assert_eq!(pixel(&idle, x, px(spin_rect.bottom()) - 1), expected[0]);
+                    }
+                }
+            }
             measurements.push(serde_json::json!({
                 "dark": dark, "scale": scale, "reference": expected,
                 "bounds": rects.map(|r| [r.x, r.y, r.width, r.height]),
@@ -428,9 +543,9 @@ fn default_input_perimeters_real_metal() {
                         .downcast_ref::<DateTimePicker>().unwrap().window_popup_open());
                 } else {
                     let style = if id == tags {
-                        theme.tag_input_chrome(ControlChromeState::Captured, true)
+                        theme.tag_input_chrome(ControlChromeState::Captured, true, true)
                     } else {
-                        theme.text_area_chrome(ControlChromeState::Captured)
+                        theme.text_area_chrome(ControlChromeState::Captured, true)
                     };
                     let border = style.chrome.border_color;
                     let expected = [border.r, border.g, border.b].map(|linear| {
@@ -454,8 +569,8 @@ fn default_input_perimeters_real_metal() {
                         .downcast_ref::<DateTimePicker>().unwrap().window_popup_open());
                 }
             }
-            for id in ids {
-                tree.request_widget_enabled(id, false).unwrap();
+            for id in &ids[..6] {
+                tree.request_widget_enabled(*id, false).unwrap();
             }
             let report = settle_test_widget_availability(
                 &mut tree, &mut router, &mut fusion, domains.primary_state_mut(),

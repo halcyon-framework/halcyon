@@ -326,6 +326,10 @@ pub fn load_legacy_embedded_inter() -> SystemFontDescriptor {
     }
 }
 
+pub(crate) fn load_embedded_inter_medium() -> Arc<Vec<u8>> {
+    Arc::new(include_bytes!("../../assets/fonts/Inter/Inter-Medium.ttf").to_vec())
+}
+
 /// Real style companions for the embedded fallback, admitted only at bootstrap.
 /// Static faces carry their actual outlines/metrics; no synthetic weight or slant.
 pub(crate) fn load_legacy_embedded_inter_styles() -> [SystemFontDescriptor; 3] {

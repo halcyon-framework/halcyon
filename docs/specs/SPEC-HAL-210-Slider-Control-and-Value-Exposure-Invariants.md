@@ -314,3 +314,37 @@ Those are layered concerns.
 This SPEC makes Slider a **safe, composable, high-precision primitive**.
 
 Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+
+## Scoped Track drag cursor and material amendment (2026-12-01)
+
+**Status: Adopted / Binding.** The maintainer requires ordinary scalar
+Slider Track dragging to leave the resting material unchanged and hide
+the mouse cursor while the actual drag owns pointer Capture. HAL-012's
+coordinated ordinary input material amendment governs the visual values.
+This changes no value, hit-test, touch gesture, keyboard adjustment or
+numeric-entry semantics.
+
+Only a real admitted primary mouse Track drag may request the existing
+CursorIcon::Hidden through its EventContext and EventRouter's actual
+mouse-capture owner boundary. Use the existing hidden-cursor ownership
+and restoration mechanism; do not lock or warp the pointer, introduce a
+relative lease, hide it for touch or mere hover/keyboard Capture, or
+create a parallel cursor state. Keep the cursor hidden only for that
+live captured drag. The real pointer release, capture cancellation,
+availability withdrawal, owner/domain retirement and unmount terminate
+its custody through the existing router. Settle the Slider's actual
+drag state and any existing owned drag animation on the corresponding
+terminal path. Do not retain the old artificial long-duration drag
+keepalive for Track when ordinary routed input provides the needed
+invalidation. Use no new timer, hidden state or continuous-frame request
+to maintain a cursor. Ordinary subsequent cursor routing resumes,
+including text cursor over a real numeric value editor. Preserve the
+current scalar and already emitted intents on cancellation; do not
+invent another commit or rollback. Existing RangeSlider and other
+display styles are outside this amendment.
+
+Verify actual routed primary mouse acquisition, movement, release and
+cancellation/disable, exact value mapping, no stuck hidden cursor or
+post-release drag, ordinary subsequent cursor projection, and separate
+keyboard focus/capture truth. Do not infer cursor custody from a local
+active flag or a rendering result.

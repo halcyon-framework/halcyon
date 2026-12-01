@@ -225,13 +225,25 @@ impl TimePicker {
         } else {
             ControlChromeState::Idle
         };
-        let style = t.time_picker_chrome(state);
+        let standalone = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::Standalone;
+        let style = t.time_picker_chrome(state, standalone);
         let chrome = style.chrome;
         let radius = geom
             .radius
             .min(rect.width * 0.5)
             .min(rect.height * 0.5)
             .max(0.0);
+        if standalone && let Some(recipe) = t.input_surface_recipe(&style) {
+            let (face, _) = crate::widgets::text_field::paint_input_surface_impl(
+                cx, rect, &style, captured || cx.has_focus_cue(), Some(radius), true, Some(&recipe),
+            );
+            if captured && let Some(highlight) = self.highlight_rect(rect, geom).intersection(&face) {
+                cx.scene.push_rect(highlight, style.affordance, LAYER_CONTENT + 4, None);
+            }
+            self.paint_text_content(cx, rect, LAYER_CONTENT + 5);
+            return;
+        }
         let edge = chrome.border_width;
         let inner = RectF::new(
             rect.x + edge,
@@ -287,7 +299,7 @@ impl TimePicker {
         if cx.has_capture() {
             let hr = self.highlight_rect(rect, geom);
             let dummy_run = cx.text_engine.shape(" ", font_size);
-            let style = t.time_picker_chrome(ControlChromeState::Captured);
+            let style = t.time_picker_chrome(ControlChromeState::Captured, false);
             cx.scene.push_text_with_backgrounds(
                 &dummy_run,
                 hr.x,
@@ -1149,11 +1161,11 @@ mod tests {
                 };
                 assert_eq!(
                     theme
-                        .time_picker_chrome(ControlChromeState::Captured)
+                        .time_picker_chrome(ControlChromeState::Captured, true)
                         .chrome
                         .focus_color,
                     theme
-                        .input_chrome(ControlChromeState::Captured)
+                        .ordinary_input_chrome(ControlChromeState::Captured)
                         .chrome
                         .focus_color,
                 );
@@ -1165,7 +1177,7 @@ mod tests {
                 theme.focus_ring.capture_color = other_default.focus_ring.capture_color;
                 assert_eq!(
                     theme
-                        .time_picker_chrome(ControlChromeState::Captured)
+                        .time_picker_chrome(ControlChromeState::Captured, true)
                         .chrome
                         .focus_color,
                     theme.focus_ring.capture_color,
@@ -1182,7 +1194,7 @@ mod tests {
                     ControlChromeState::Focused,
                     ControlChromeState::Captured,
                 ] {
-                    let style = theme.time_picker_chrome(state);
+                    let style = theme.time_picker_chrome(state, true);
                     assert_eq!(style.chrome.fill, Some(theme.colors.surfaces.content));
                     assert_eq!(style.affordance, theme.colors.surfaces.level2);
                     let expected_border = if state == ControlChromeState::Idle {

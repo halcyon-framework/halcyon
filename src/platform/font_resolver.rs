@@ -38,10 +38,14 @@ impl<'a> FontResolver<'a> {
         let mut faces: Vec<ResolvedFontFace> = match self.view {
             RegistryView::Manager(manager) => manager
                 .faces()
+                .filter(|face| !manager.is_default_ui_medium(face.font_id))
                 .map(|face| ResolvedFontFace::from_loaded(face))
                 .collect(),
             RegistryView::Catalog(catalog) => {
-                catalog.faces().map(|face| face.resolved.clone()).collect()
+                catalog.faces()
+                    .filter(|face| !catalog.is_default_ui_medium(face.binding.font_id()))
+                    .map(|face| face.resolved.clone())
+                    .collect()
             }
         };
         faces.sort_by_key(|face: &ResolvedFontFace| face.font_id);

@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Control material and feedback** — Lighten LightV3 buttons, give ordinary Light inputs and Slider value fields a shared surface and neutral Focus/Capture cues, unify the SpinBox body, and match color swatch height to the active density. Scalar Track sliders keep their resting material and hide the mouse cursor during a captured drag. Refine Light Checkbox, RadioButton, Switch and TagInput values, and clarify selection in SegmentedControl, TabBar and Breadcrumbs.
 - **Light SDF Button material** — Calibrate the LightV3 gray face, directional perimeter and contact shadow to the selected reference, including the shared DropdownMenu trigger material.
 - **Light control surfaces** — Add directional input edges, shallow faces and analytic shadows to standalone TextField and closed ComboBox controls, a blue connected SegmentedControl selection, and a blue Slider track with a neutral raised thumb. Preserve explicit appearances and product colors.
 

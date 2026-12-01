@@ -1042,3 +1042,375 @@ the real existing Showcase Button and TODO Button for maintainer visual
 review. A successful numeric comparison is technical evidence, not the
 maintainer's subjective acceptance. No other control family redesign or
 unrelated implementation follows from this correction.
+
+## Unified ordinary input materials and refined control feedback (2026-12-01)
+
+**Status: Adopted / Binding, scoped HAL-404 correction.** Following review of
+the implemented Light control family, the maintainer accepts the current
+TextField and ComboBox resting material and the blue scalar Slider Track.
+The LightV3 Button is too dark, the blue input Capture outline is too
+prominent, the ordinary ColorPickerField swatch is too short, and the
+SpinBox reads as three separately framed controls. The following defaults
+supersede only the identified earlier visual decisions. Existing user-authored
+appearances, configured product colors, semantic policies and owning runtime
+contracts remain authoritative.
+
+### Ordinary enclosed input family
+
+The actual ordinary standalone Light TextField and neutral closed ComboBox
+are the visual material reference. Preserve their accepted resting face,
+directional inner band, one-physical-pixel outer frame, existing rounded
+geometry and finite analytic shadow. Use that same admitted material at the
+actual closed DateTimePicker, DatePickerField, standalone TimePicker,
+TagInput, TextArea, and the numeric value regions of standalone Slider and
+SpinBox. This is the shared resting input material, not a rule that every
+widget has identical geometry or semantics. Reuse the existing
+Theme::input_surface_recipe and canonical snapped shell construction.
+Adapt only the necessary owner-local paint lowering and ordering; do not
+introduce a new appearance hierarchy, generic painter, material producer or
+layout authority.
+
+The stock light face is the current near-white to #E8E9EA vertical field;
+the existing directional inner edge, neutral #96989B exterior and bounded
+drop shadow (offset 0,0.75 logical, blur 1.5 logical, spread 0, black .13)
+remain the actual reference. Derive geometry from the existing allocation.
+The physical perimeter consistency rule of 2026-11-30 remains binding:
+ordinary nonemphasized shells have one physical frame pixel and one physical
+inner-band pixel. Preserve each control's content, height, metrics, real
+affordance, validation, disabled/unavailable foreground and interaction.
+TextArea retains its multiline extent and scroll ownership. Tag chips,
+numeric child editors, calendar/time content, and disclosure affordances
+remain their existing owners. Preserve real joined popup geometry, semantic
+fills and seams; do not paint another closed shadowed shell across a joined
+popup edge. No changes to cell-integrated grid ownership, explicit
+InputSurfaceAppearance, FrostedGlass, custom prepared surfaces, or the Dark
+resting material. Existing explicitly configured theme values remain
+controlling. All new paint order must be explicit, including embedded text,
+selection, caret, icons, scrollbar and focused content.
+
+### Neutral Light input authority cues
+
+For the ordinary default Light input family above, replace only the stock
+blue active input perimeter with a restrained neutral projection. Navigation
+Focus uses #77797B; keyboard Capture uses #55585B. Keep the existing
+authoritative fact qualification and resolved emphasis widths, with the
+existing snapped physical-width convention. Where the accepted current
+projection is an internal segment, underline or value region, retain that
+target and use the same corresponding neutral cue. A required Capture cue
+must remain distinguishable from focus-only and rest under HAL-328 section
+12.4. Validation error retains its actual semantic error cue and a distinct
+current-owner indication. Preserve explicitly configured cue colors and
+widths, actual theme precedence, cell-integrated cues, selection tint, caret
+semantics, focus policy, and Dark. Do not recolor the global Capture token,
+selection palette, primary accent or other widgets merely to change these
+ordinary input borders. Do not remove actual Focus/Capture authority or
+hide its mandatory indication.
+
+### SpinBox unified body
+
+The new standalone Light SpinBox material supersedes the separate central
+input frame and exterior button-zone construction in the 2026-11-30
+perimeter correction, as qualified by HAL-212's companion seam amendment.
+One complete numeric assembly, excluding its optional label, has one
+outer frame, one inner band, one continuous input face and one shadow.
+The decrement and increment regions retain their precise existing
+allocations and symbols. Use the existing subtle input affordance material
+for their visual compartments, clipped to the shared inner face with only
+the two exterior corners on each end rounded. Emit at most one restrained
+one-physical-pixel divider per internal seam, using the current inner-edge
+tone rather than another dark closed outline. The numeric value region is
+not separately framed at rest. The actual value editor's required
+Focus/Capture projection remains inside the value region as an inset
+neutral underline, one snapped current emphasis width high, with distinct
+Focus/Capture colors as above; it must not claim either step affordance.
+Keep all pressed/hover/disabled feedback local to its actual operation,
+the existing child text geometry, value/step/commit/cancel/label semantics,
+and integrated and Dark paths unchanged. Do not add a Button child or an
+invisible TextField shell.
+
+### ColorPickerField swatch height
+
+Every stock density recipe supplies the same ordinary single-line
+control_height to ColorPickerGeometry::swatch_height as it supplies to the
+TextField/Button family, replacing the mismatched fixed density literals.
+The existing public geometry field remains the explicit authoring input;
+honor explicit custom dimensions and actual constraints. The normal
+standalone allocation, painted swatch and hit/popup anchor agree. Existing
+cell constraints and grid ownership remain authoritative, with no row-height
+expansion or second hidden size authority. Preserve the actual selected
+color without a decorative gradient or tint across the value itself,
+width, popup, commit/revert and availability behavior.
+
+### Slider Track material
+
+An enabled ordinary scalar Slider in Track display style uses the same
+resting track/fill/thumb material through hover, pointer press, drag,
+release and keyboard adjustment. In the approved stock Light recipe
+the fill remains #3299DE with the current ridge/lowlight recipe, and the
+thumb remains #F1F2F2 with the current fine rim and analytic shadow.
+Preserve existing resting Dark and explicit product palettes. Pointer
+drag changes only the value-dependent fill extent and thumb position,
+not fill color, thumb size, lighting, edge, shadow or relief. No drag-driven
+visual transition or new hover animation is required. Actual keyboard
+Focus/Capture still receives its separate required visible cue under
+HAL-328; distinguish the two authority facts without changing the track
+material or value geometry. Preserve existing focus geometry reservation,
+numeric editor, label, endpoint mapping and disabled presentation.
+HAL-210 governs cursor custody and drag termination. RangeSlider and
+Slider Bar/Pill/Radial presentation and behavior are not changed.
+
+### Lighter existing LightV3 Button
+
+The maintainer's latest visual review supersedes the previous absolute
+LightV3 color target. For the next actual review candidate, lift every
+encoded RGB channel of the preceding eleven interior anchors by 24 levels
+(clamped to 255); retain their positions, interpolation and existing
+bounded grain. This selects center #D3D5D4, upper #DEDEDE and lower
+#CDCDCD. Lift the preceding composed neutral edge/highlight targets by
+the same 24 levels, preserving directional order; retain the established
+finite SDF contact shape and reduce the existing Light shadow opacity
+from 0.62 to 0.40, preserving its bounded directional falloff. The
+previous absolute reference shadow sample sequence is superseded, not
+a mandatory exact raster target for the lighter material. Preserve the
+seven-level relative Pressed interior depression, concave relief,
+reduced pressed shadow, genuine interaction cues, radius, mapping,
+admission and source/lifetime contracts. Existing LightV3 consumers
+including DropdownMenu receive the same material. Preserve DarkV3,
+historical V1/V2, ChampagneV4, Standard and explicit prepared appearances.
+No public profile, shader pipeline or resource mechanism is added.
+
+### Qualification
+
+The observable goal is the complete actual ordinary Light Showcase and
+TODO input family, not a mockup or a collection of separate test images.
+Use the nearest existing actual Metal and routed input proof paths and
+one ordinary native build of each real application, plus the existing
+locked WASM checks for changed shared code. Compare the new resting
+material against current TextField/ComboBox at intended scales including
+a representative fractional ratio. Verify one genuine SpinBox shell,
+exact existing hit/value/child regions, numeric editing and step actions;
+date/time and TagInput popup/validation, TextArea editing/scroll,
+actual focus/capture distinction, ColorPickerField equal default height
+at every density and preserved selection/commit, and ordinary Slider
+drag visual invariance and cursor restoration. Verify real content
+visibility across all changed paint layers. Update the existing LightV3
+optical expectations to the translated anchors; retain all applicable
+non-optical and Dark checks. Preserve unaffected output and explicit
+custom/integrated paths. Reuse source-valid evidence rather than replaying
+unrelated matrices. Actual screenshots and numerical checks support
+technical acceptance; the maintainer owns subjective visual acceptance.
+
+## Light binary selectors and SegmentedControl typography (2026-12-01)
+
+**Status: Adopted / Binding, extension of the current HAL-404 control-family
+correction.** The maintainer requests a coherent material treatment for
+the ordinary Checkbox, RadioButton/RadioGroup indicator and Switch, and
+two small typography corrections to the SegmentedControl. The preceding
+ordinary input/Slider/LightV3 correction remains in force. This section
+adds only these appearance requirements.
+
+### Binary selector material
+
+For the ordinary standalone Light selector, use the accepted Light input
+family's restrained directional relief and neutral fine perimeter, with
+the accepted Slider's blue as the active-value accent. The initial
+stock palette uses #FAFAFA to #E8E9EA neutral face, #96989B exterior,
+#FFFFFF to #E7E8E9 inner band, and the already admitted small Light
+analytic shadow where appropriate. A checked Checkbox uses a restrained
+blue face from #4CA9E7 to #2787CD with #347FB1 edge and its existing
+clear light checkmark. The ordinary RadioButton keeps a circular body
+with the same neutral perimeter and recessed face, and the existing
+selected dot uses the blue material. Do not depict an unselected
+RadioButton as a selected option. Use the actual existing checked,
+pressed, hover and disabled facts and presentation samples, with
+finite existing interaction feedback. Disabled states remain readable
+and distinguish their actual value without bright active-color emphasis.
+
+The Checkbox uses a modest rounded visual perimeter, radius 2 logical
+units bounded by the actual indicator extent, with its existing size,
+checkmark geometry and label placement. RadioButton retains its actual
+circular indicator extent and dot geometry. Share the existing
+RadioButton/RadioGroup paint owner, not a second selection mechanism.
+The ordinary Light Switch uses a capsule track with an inset moving
+neutral circular thumb (#F1F2F2, fine gray rim, restrained highlight
+and contact shadow). OFF is a neutral recessed track (#C8CACC to
+#DADCDD); ON uses the same blue family as the checked Checkbox.
+Use the admitted existing SwitchGeometry.thumb_diameter/thumb_inset,
+snapped and bounded endpoints and the existing toggle_t position.
+Keep the actual ON/OFF fact authoritative throughout travel. Preserve
+the current layout, hit region, indicator and label order, both label
+sides, existing animation lifetime, press/release/cancellation,
+keyboard and binding semantics. This supersedes INV-012-SWITCH-STOCK's
+rectangular stock rendering only for ordinary Light; explicit
+SwitchAppearance continues its exact authored flat rounded recipe,
+including its own geometry/color and focus qualification.
+
+Preserve explicitly authored relevant theme colors, the existing
+CellIntegrated/full-cell Checkbox projection and grid ownership, the
+default-selector focus exception under HAL-208/HAL-328, and the
+existing Dark presentation. No new Button/Checkbox children, generic
+skin service, SDF material producer, global accent replacement,
+input ownership, new animation or layout metric. Use existing
+Theme-owned values and admitted local paint primitives with explicit
+Z, bounded coverage and existing clip/surface scope. Preserve the
+ordinary text weight and enabled/disabled label colors of these
+labeled controls.
+
+### SegmentedControl label projection
+
+For enabled segments of the ordinary Light control, use the normal
+primary text color for unselected captions, rather than secondary
+gray. The actually selected caption keeps the existing selected
+foreground and uses the existing real text engine's Medium weight
+(500), at the unchanged font size. All other captions retain Regular;
+disabled captions remain muted, including a disabled selected
+caption. This is a Theme-selected caption treatment of the existing
+segment owner, not a change to selection, focus, hover or navigation.
+Measure the maximum needed Regular and Medium shaped label extent
+for each eligible label through the existing Layout owner, so
+changing selection does not resize or shift segment boundaries or
+clip a newly selected caption. Preserve the existing padding,
+baseline, centered captions, connected shell, equal/intrinsic/fill
+sizing and actual overflow contract. Do not simulate weight by
+duplicating glyphs or drawing strokes. Retain the approved blue
+selected face, explicit product color precedence and existing Dark
+appearance. HAL-274's remaining Draft clauses are not adopted.
+
+### Slider clarification
+
+The maintainer explicitly reiterates that the preceding Track
+amendment preserves the exact resting thumb size, color, rim,
+highlight, shadow and relief through drag; only its position and
+the corresponding value-dependent filled extent change. Neither
+pointer drag nor the accompanying keyboard Capture may enlarge
+the thumb, change the blue fill or replace its neutral thumb.
+Use the existing separate authority cue and capture-qualified
+hidden mouse cursor rule; do not reinterpret this as a hover/
+pressed material redesign.
+
+Verify the actual ordinary selectors in the current native Showcase,
+including true checked/unchecked and ON/OFF states, disabled,
+activation and cancellation, shared RadioGroup projection and
+clean retained settlement. Preserve explicit rounded Switch and
+integrated Checkbox results. Prove selected Medium glyph shaping
+and enabled primary captions, unchanged selection-driven geometry,
+disabled treatment and independent focus. Reuse existing focused
+widget/Metal/input tests and the current combined native/wire
+qualification; do not create a separate broad test campaign or
+repeat unaffected qualification.
+
+## Tag values and navigation strip refinement (2026-12-01)
+
+**Status: Adopted / Binding, additional scoped HAL-404 appearance correction.**
+The maintainer requests that the refined input material also reach Slider
+numeric value fields and both TagInput value presentations, and rejects
+the existing flat TabBar and Breadcrumbs appearance. The previously
+adopted ordinary input, scalar Slider and binary selector corrections
+remain in force. This section adds no new navigation or editing capability.
+
+### Numeric fields and TagInput values
+
+Every existing standalone Slider numeric value field, on either side and
+in every existing display style, uses the accepted ordinary Light input
+shell, with the same resolved frame, inner band, face, shadow and neutral
+authority cue. Preserve its layout, actual text/child editor geometry and
+value semantics. The Track-specific drag appearance and cursor rule is
+unchanged; other track/dial/body materials are outside this correction.
+
+For the ordinary default Light TagInput, committed or currently working
+chips use a subtle raised neutral face (#F2F4F5 to #DFE3E6), a continuous
+one-physical-pixel #B5B9BC perimeter and a restrained inward highlight.
+Keep the existing chip bounds, radius, label, close affordance and
+overflow geometry. No detached shadow extending over a neighboring chip,
+no additional hit target, and no new selection or close state. Keep
+the existing real validation flash, unavailable/disabled presentation,
+hovered-close feedback and explicit custom colors. The chip is a value
+representation, not an ordinary action Button.
+
+In the actual TagInput popup, the existing owner-painted per-item check
+indicator uses the same refined Light Checkbox palette and bounded
+rounded indicator treatment, at its existing row-local size and
+position. Reuse the Theme recipe and existing paint primitives; do not
+mount a Checkbox or transfer selection authority. The actual working
+selection determines checked state; current row highlight remains
+independent. Enabled checked rows may carry the restrained #EEF6FC
+background, with the existing highlighted-row color taking precedence.
+Unchecked rows retain the ordinary popup background. Preserve muted
+disabled/limit-denied labels, group headers, actual check glyph contrast,
+the joined popup perimeter, scrolling, filtering, close/commit policy,
+all existing hit geometry and the tree-owned inline text editor.
+Keep the other existing TagDisplayMode behaviors and Dark/custom
+appearance paths intact.
+
+### Complete Light TabBar
+
+Implement the existing HAL-404 section 12 and HAL-219 through the
+actual TabBar, not a Showcase-only decoration or replacement container.
+The initial ordinary Light presentation is a continuous neutral
+rail, with a gentle #F2F3F4 to #E4E6E7 face and a fine physical
+lower boundary. Individual inactive tabs remain perceptible as
+distinct selectable units at rest through their existing label
+allocations and single, restrained #C5C8CA internal separators,
+inset from the vertical ends. Do not cover the rail with full-height
+flat rectangular patches or render every tab as a separate action
+Button.
+
+The externally selected tab has a slightly raised coherent neutral
+face (#FAFAFA to #E8E9EA), fine #96989B perimeter, modest radius
+of 3 logical units bounded by its allocated face, and a narrow
+inward highlight. Keep that surface within the actual tab allocation,
+using a 1-logical-unit decorative inset where the extent permits.
+The selected tab carries a restrained #3299DE bottom indicator,
+two physical pixels high, inset from the ends, and a real Medium
+weight caption at the existing font size. Other enabled labels use
+the ordinary primary text color and Regular weight. A nonselected
+enabled hovered tab receives a subtle neutral raised face without
+the selected indicator. Disabled remains muted and cannot acquire
+an active-hover affordance. Preserve actual externally supplied active
+identity, independent roving keyboard target and required focus cue,
+current click/keyboard intent and active-tab no-op behavior.
+
+Reserve the maximum measured Regular and Medium label width with
+the existing padding through Layout, independent of selected identity.
+Preserve existing height, logical ordering, actual horizontal scroll,
+viewport clip, scroll restoration, keyboard reveal and content ownership.
+Do not add close, pin, drag, scroll-arrow, routing, tab-content or
+container functionality. All decorations remain within the actual
+strip and use explicit local order, without escaping the existing
+viewport or changing input geometry.
+
+### Light Breadcrumbs
+
+The ordinary Light Breadcrumbs remain a compact resolved navigation
+path, not another TabBar, action toolbar or hierarchy widget. Earlier
+enabled navigable crumbs use ordinary primary text, at the existing
+font size. The current crumb is distinguished by real Medium weight
+and a modest inset neutral capsule-like rounded face (#F6F7F7 to
+#E6E8E9), radius at most 4 logical units, a fine #C5C8CA boundary
+and restrained inward highlight. It is not a raised action Button;
+do not add a blue selection accent, fabricated disclosure or click
+affordance to an ordinary non-navigational current crumb. Retain the
+existing light muted separator glyphs and their actual separator
+gaps. Disabled remains muted. Preserve the existing optional explicit
+current-crumb dropdown and its real MenuSurfaceOverlay ownership,
+anchor and navigation intents. Actual eligible roving focus must
+remain distinguishable without creating new focus authority. Measure
+both weights through the existing Layout owner so that a change
+of current identity does not shift neighboring crumb allocations.
+Preserve existing density, baseline, clip, path order, empty-path
+contract and every current activation rule.
+
+The Light recipes belong to the existing Theme value owner and the
+individual existing widget paint/layout owners. Preserve explicitly
+configured product color authority and existing Dark presentation.
+Use no new public API, widget family, renderer pipeline, generic
+decoration system, global palette mutation, hidden state or animation.
+The observable result is the actual complete existing Showcase header
+and working TagInput/Slider controls, not mockups. Verify both numeric
+field sides and editing, actual chip removal/overflow and popup
+selection, separate selected/highlighted/disabled states, real tab
+scroll and activation/focus, breadcrumb navigation and optional
+dropdown, stable selection-independent geometry and retained settlement.
+Use nearest existing focused tests and the current combined native
+Showcase/TODO and WASM qualification. Preserve all prior authorized
+work and unrelated behavior.

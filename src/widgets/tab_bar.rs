@@ -23,12 +23,69 @@
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
+use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners};
+use crate::core::paragraph::TextStyle;
+use crate::core::theme::TabBarRecipe;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::tab_bar::TabBarSink;
+use crate::platform::font_manager::FontWeight;
 use crate::utils::id::WidgetInternalId;
+
+fn paint_tab_face(
+    cx: &mut PaintContext,
+    rect: RectF,
+    recipe: &TabBarRecipe,
+    active: bool,
+    hovered: bool,
+    enabled: bool,
+) {
+    if !active && !hovered {
+        return;
+    }
+
+    let scale = cx.scale_factor;
+    let inset = if rect.width.min(rect.height) > 2.0 { 1.0 } else { 0.0 };
+    let left = snap_to_physical(rect.x + inset, scale);
+    let top = snap_to_physical(rect.y + inset, scale);
+    let right = snap_to_physical(rect.right() - inset, scale);
+    let bottom = snap_to_physical(rect.bottom() - inset, scale);
+    let face = RectF::new(left, top, right - left, bottom - top);
+    let extent = face.width.min(face.height);
+    if extent <= 0.0 {
+        return;
+    }
+    let radius = 3.0_f32.min(extent * 0.5);
+    let layer = LAYER_CONTENT + 2;
+    if !active {
+        cx.scene.push_gradient_rect(face, radius, &recipe.hovered, layer, None);
+        return;
+    }
+
+    let pixel = cx.one_px();
+    cx.scene.push_rounded_rect(face, recipe.selected.edge, RoundedCorners::uniform(radius), layer, None);
+    for (i, gradient) in [&recipe.selected.inner_edge, &recipe.selected.face].into_iter().enumerate() {
+        let inset = pixel * (i as f32 + 1.0);
+        if extent > 2.0 * inset {
+            cx.scene.push_gradient_rect(
+                RectF::new(left + inset, top + inset, face.width - 2.0 * inset, face.height - 2.0 * inset),
+                (radius - inset).max(0.0), gradient, layer + i as u32 + 1, None,
+            );
+        }
+    }
+
+    let accent_left = snap_to_physical(left + 4.0, scale);
+    let accent_right = snap_to_physical(right - 4.0, scale);
+    if accent_right > accent_left && face.height > pixel * 4.0 {
+        cx.scene.push_rect(
+            RectF::new(accent_left, bottom - pixel * 3.0, accent_right - accent_left, pixel * 2.0),
+            if enabled { recipe.active_indicator } else { recipe.separator },
+            layer + 3,
+            None,
+        );
+    }
+}
 
 /// Opaque tab identity for external coordination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -193,13 +250,21 @@ impl Widget for TabBar {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
         let height = cx.theme.geometry.button.height;
+        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let mechanical = cx.theme.ordinary_light_tab_bar();
 
         self.tab_rects.clear();
         let mut cursor_x = 0.0f32;
 
         for (_, label, _) in &self.tabs {
             let run = cx.text_engine.shape(label, font_size);
-            let tab_width = run.width + padding_x * 2.0;
+            let width = if mechanical {
+                cx.text_engine.shape_styled(label, Some(&medium), font_size)
+                    .map_or(run.width, |medium_run| run.width.max(medium_run.width))
+            } else {
+                run.width
+            };
+            let tab_width = width + padding_x * 2.0;
             self.tab_rects
                 .push(RectF::new(cursor_x, 0.0, tab_width, height));
             cursor_x += tab_width;
@@ -230,10 +295,25 @@ impl Widget for TabBar {
 
         let font_size = cx.theme.typography.font_size;
         let controls = &cx.theme.colors.controls;
+        let recipe = cx.theme.tab_bar_recipe();
+        let mechanical = recipe.is_some();
+        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
 
         // Clip to widget bounds; tabs are translated left by scroll_x (scroll
         // overflow policy). Content outside the viewport is clipped.
         cx.scene.begin_clip(rect, None);
+
+        if let Some(recipe) = &recipe {
+            cx.scene.push_gradient_rect(rect, 0.0, &recipe.rail, LAYER_CONTENT, None);
+            let pixel = cx.one_px();
+            let bottom = snap_to_physical(rect.bottom(), cx.scale_factor);
+            cx.scene.push_rect(
+                RectF::new(rect.x, bottom - pixel, rect.width, pixel),
+                recipe.boundary,
+                LAYER_CONTENT + 1,
+                None,
+            );
+        }
 
         for (i, ((id, label, enabled), tab_rect)) in
             self.tabs.iter().zip(self.tab_rects.iter()).enumerate()
@@ -247,49 +327,67 @@ impl Widget for TabBar {
 
             // Background
             let is_active = self.active_tab == Some(*id);
-            let is_hovered = self.hovered_index == Some(i) && *enabled;
-            let bg = if is_active {
-                controls.background_pressed
-            } else if is_hovered {
-                controls.background_hover
+            let is_hovered = self.hovered_index == Some(i) && *enabled && (!mechanical || !self.disabled);
+            if let Some(recipe) = &recipe {
+                if i > 0 && !is_active && self.active_tab != Some(self.tabs[i - 1].0) {
+                    let scale = cx.scale_factor;
+                    let inset = abs_rect.height * 0.21;
+                    let x = snap_to_physical(abs_rect.x, scale);
+                    let top = snap_to_physical(abs_rect.y + inset, scale);
+                    let bottom = snap_to_physical(abs_rect.bottom() - inset, scale);
+                    cx.scene.push_rect(
+                        RectF::new(x, top, cx.one_px(), bottom - top), recipe.separator,
+                        LAYER_CONTENT + 1, None,
+                    );
+                }
+                paint_tab_face(cx, abs_rect, recipe, is_active, is_hovered, *enabled && !self.disabled);
             } else {
-                controls.background
-            };
-            cx.scene.push_rect(abs_rect, bg, LAYER_CONTENT, None);
-
-            // Active indicator: 2px bar at bottom
-            if is_active {
-                let indicator_height = 2.0;
-                let indicator_rect = RectF::new(
-                    abs_rect.x,
-                    abs_rect.y + abs_rect.height - indicator_height,
-                    abs_rect.width,
-                    indicator_height,
-                );
-                cx.scene.push_rect(
-                    indicator_rect,
-                    cx.theme.colors.borders.focus,
-                    LAYER_CONTENT + 1,
-                    None,
-                );
+                let bg = if is_active {
+                    controls.background_pressed
+                } else if is_hovered {
+                    controls.background_hover
+                } else {
+                    controls.background
+                };
+                cx.scene.push_rect(abs_rect, bg, LAYER_CONTENT, None);
+                if is_active {
+                    let indicator_height = 2.0;
+                    let indicator_rect = RectF::new(
+                        abs_rect.x,
+                        abs_rect.bottom() - indicator_height,
+                        abs_rect.width,
+                        indicator_height,
+                    );
+                    cx.scene.push_rect(
+                        indicator_rect, cx.theme.colors.borders.focus, LAYER_CONTENT + 1, None,
+                    );
+                }
             }
 
             // Text label
-            let text_color = if !*enabled {
+            let text_color = if !*enabled || (mechanical && self.disabled) {
                 cx.theme.colors.typography.muted
+            } else if mechanical {
+                cx.theme.colors.typography.primary
             } else {
                 controls.text
             };
-            let run = cx.text_engine.shape(label, font_size);
+            let mut run = cx.text_engine.shape(label, font_size);
+            let mut text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
+            if mechanical && is_active {
+                if let Ok(styled) = cx.text_engine.shape_styled(label, Some(&medium), font_size) {
+                    text_y += run.ascent - styled.ascent;
+                    run = styled;
+                }
+            }
             let text_x = abs_rect.x + (abs_rect.width - run.width) * 0.5;
-            let text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
             cx.scene.push_text_with_backgrounds(
                 &run,
                 text_x,
                 text_y,
                 text_color,
                 vec![],
-                LAYER_CONTENT + 1,
+                LAYER_CONTENT + if mechanical { 6 } else { 1 },
                 None,
             );
 
@@ -312,7 +410,7 @@ impl Widget for TabBar {
                     abs_rect,
                     cx.theme.colors.borders.focus,
                     stroke,
-                    LAYER_FOCUS,
+                    LAYER_FOCUS + u32::from(mechanical) * 4,
                     None,
                 );
             }

@@ -785,6 +785,12 @@ impl Widget for SpinBox {
 
         let cell_integrated = cx.cell_editor_presentation()
             == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let defaults = crate::core::theme::ColorSpec::light();
+        let shell_style = theme.input_chrome(button_state);
+        let recipe = (!cell_integrated
+            && theme.colors.controls.background == defaults.controls.background
+            && theme.colors.surfaces.content == defaults.surfaces.content)
+            .then(|| theme.input_surface_recipe(&shell_style)).flatten();
         if cell_integrated {
             cx.scene.begin_clip(rect, None);
             cx.scene.push_rect(
@@ -805,6 +811,43 @@ impl Widget for SpinBox {
                 LAYER_CONTENT,
                 None,
             );
+        } else if let Some(recipe) = &recipe {
+            let (face, radius) = crate::widgets::text_field::paint_bounded_input_surface(
+                cx, RectF::new(rect.x, rect.y, control_width, rect.height), &shell_style, false, Some(recipe),
+            );
+            if face.width > 0.0 && face.height > 0.0 {
+                cx.scene.begin_clip(face, Some(RoundedCorners::uniform(radius)));
+                for (left, right, seam, region) in [
+                    (face.x, val_x, val_x - one_px, HitRegion::Decrement),
+                    (inc_x, face.right(), inc_x, HitRegion::Increment),
+                ] {
+                    let compartment = RectF::new(left, face.y, (right - left).max(0.0), face.height);
+                    if let Some(compartment) = compartment.intersection(&face) {
+                        if self.pressed_region == Some(region) && let Some(color) = pressed_bg {
+                            cx.scene.push_rect(compartment, color, LAYER_CONTENT + 4, None);
+                        } else {
+                            cx.scene.push_gradient_rect(compartment, 0.0, &recipe.affordance,
+                                LAYER_CONTENT + 4, None);
+                        }
+                        let divider = RectF::new(seam, face.y, one_px, face.height);
+                        if let Some(divider) = divider.intersection(&compartment) {
+                            cx.scene.push_rect(divider, shell_style.inner_edge, LAYER_CONTENT + 5, None);
+                        }
+                    }
+                }
+                cx.scene.end_clip();
+            }
+            if matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured) {
+                let cue = theme.ordinary_input_chrome(field_state).chrome;
+                let padding = theme.geometry.text_field.padding_x;
+                let left = snap_to_physical(val_x + padding, scale).max(face.x);
+                let right = snap_to_physical(inc_x - padding, scale).min(face.right());
+                let height = snap_to_physical(cue.focus_width, scale).max(one_px).min(face.height);
+                if right > left && height > 0.0 {
+                    cx.scene.push_rect(RectF::new(left, face.bottom() - height, right - left, height),
+                        cue.focus_color, crate::core::paint::LAYER_FOCUS + 1, None);
+                }
+            }
         } else {
             let border = theme.input_chrome(button_state).chrome.border_color;
             for (x, width, leading, pressed) in [
@@ -847,19 +890,14 @@ impl Widget for SpinBox {
             }
         }
 
-        crate::widgets::text_field::paint_input_surface(
-            cx,
-            RectF::new(rect.x + button_width, rect.y, value_width, rect.height),
-            &field_style,
-            matches!(
-                field_state,
-                ControlChromeState::Focused | ControlChromeState::Captured
-            ),
-        );
-
-        // SPEC-HAL-328: Focus ring is painted on the embedded value field only
-        // (see cx.paint_focus_ring(field_rect, ...) below), not on the full
-        // widget — the +/- buttons are not part of the focus target.
+        if recipe.is_none() {
+            crate::widgets::text_field::paint_input_surface(
+                cx,
+                RectF::new(rect.x + button_width, rect.y, value_width, rect.height),
+                &field_style,
+                matches!(field_state, ControlChromeState::Focused | ControlChromeState::Captured),
+            );
+        }
 
         // The integrated path keeps its flat pressed feedback.
         if cell_integrated
@@ -886,6 +924,7 @@ impl Widget for SpinBox {
         };
         let sym_width = button_width * 0.4;
         let sym_thickness = 2.0_f32;
+        let symbol_layer = if recipe.is_some() { LAYER_CONTENT + 6 } else { 6 };
 
         // Minus symbol in decrement button (centered)
         let dec_center_x = rect.x + button_width * 0.5;
@@ -898,7 +937,7 @@ impl Widget for SpinBox {
                 sym_thickness,
             ),
             sym_color,
-            6,
+            symbol_layer,
             None,
         );
 
@@ -914,7 +953,7 @@ impl Widget for SpinBox {
                 sym_thickness,
             ),
             sym_color,
-            6,
+            symbol_layer,
             None,
         );
         // Vertical bar
@@ -926,7 +965,7 @@ impl Widget for SpinBox {
                 sym_width,
             ),
             sym_color,
-            6,
+            symbol_layer,
             None,
         );
 
@@ -994,7 +1033,7 @@ impl Widget for SpinBox {
         }
 
         // Focus ring on the value field area only, not full widget
-        if !cell_integrated
+        if recipe.is_none() && !cell_integrated
             && !matches!(
                 field_state,
                 ControlChromeState::Focused | ControlChromeState::Captured

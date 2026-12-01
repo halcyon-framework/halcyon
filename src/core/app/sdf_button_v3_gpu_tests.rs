@@ -834,20 +834,20 @@ fn verify_narrow_stage(dark: bool, scale: f32, directory: &std::path::Path) {
 }
 
 fn assert_light_v3_face_reference(pixels: &[[u8; 4]], width: usize, face: RectF, scale: f32) {
-    // HAL-012 measured sRGB anchors. Compare against the actual fragment
+    // HAL-012's lighter sRGB anchors. Compare against the actual fragment
     // centers and take row medians on the straight, opaque, caption-free face.
     let reference = [
-        (0.000, [198, 198, 198]),
-        (0.100, [198, 198, 198]),
-        (0.150, [197, 198, 198]),
-        (0.250, [195, 196, 195]),
-        (0.375, [191, 192, 191]),
-        (0.500, [187, 189, 188]),
-        (0.625, [185, 186, 186]),
-        (0.750, [183, 184, 184]),
-        (0.875, [183, 183, 183]),
-        (0.900, [182, 182, 182]),
-        (1.000, [181, 181, 181]),
+        (0.000, [222, 222, 222]),
+        (0.100, [222, 222, 222]),
+        (0.150, [221, 222, 222]),
+        (0.250, [219, 220, 219]),
+        (0.375, [215, 216, 215]),
+        (0.500, [211, 213, 212]),
+        (0.625, [209, 210, 210]),
+        (0.750, [207, 208, 208]),
+        (0.875, [207, 207, 207]),
+        (0.900, [206, 206, 206]),
+        (1.000, [205, 205, 205]),
     ];
     let mut max_residual = [0.0_f32; 3];
     for y in 0..pixels.len() / width {

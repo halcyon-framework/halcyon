@@ -181,13 +181,14 @@ fn time_picker_default_gpu_evidence() {
                             allocation = Some(allocated);
                         }
                         let fragment = harness.local_fragment(owner).unwrap();
+                        let frame_layer = if dark { LAYER_CONTENT } else { LAYER_CONTENT + 1 };
                         let mut face: Option<RectF> = None;
                         visit_scene_nodes(&fragment, &mut |entry| {
                             let candidate = match entry {
                                 SceneNode::Rect(rect) if rect.z_index == LAYER_CONTENT => {
                                     Some(rect.rect)
                                 }
-                                SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT => {
+                                SceneNode::RoundedRect(rect) if rect.z_index == frame_layer => {
                                     Some(rect.rect)
                                 }
                                 _ => None,
@@ -205,9 +206,18 @@ fn time_picker_default_gpu_evidence() {
                         } else {
                             geom.column_width * 2.0 + geom.separator_width
                         };
-                        assert_eq!(face.width, expected_width);
-                        assert_eq!(face.height, geom.column_height);
-                        assert_eq!((face.x, face.y), (allocated.x, allocated.y));
+                        // The standalone control paints its intrinsic columns inside
+                        // the potentially wider Flex allocation.
+                        let logical_face = RectF::new(allocated.x, allocated.y, expected_width, geom.column_height);
+                        let snap = |value| crate::core::math::snap_to_physical(value, scale);
+                        let expected_face = if dark {
+                            logical_face
+                        } else {
+                            RectF::new(snap(logical_face.x), snap(logical_face.y),
+                                snap(logical_face.right()) - snap(logical_face.x),
+                                snap(logical_face.bottom()) - snap(logical_face.y))
+                        };
+                        assert_eq!(face, expected_face);
                         let value = tree
                             .node(node)
                             .unwrap()
@@ -256,16 +266,16 @@ fn time_picker_default_gpu_evidence() {
                         for (_, y, font_size) in &captions {
                             assert_eq!(*font_size, theme.typography.font_size);
                             let metrics = renderer.text_engine_mut().font_metrics(*font_size);
-                            let expected_baseline = face.y
+                            let expected_baseline = logical_face.y
                                 + compute_control_text_baseline_y(
-                                    face.height,
+                                    logical_face.height,
                                     metrics.ascent,
                                     metrics.descent,
                                     theme.typography.baseline_offset,
                                 );
                             assert!((*y + metrics.ascent - expected_baseline).abs() < 0.001);
-                            assert!(*y >= face.y);
-                            assert!(*y + metrics.ascent + metrics.descent <= face.bottom());
+                            assert!(*y >= logical_face.y);
+                            assert!(*y + metrics.ascent + metrics.descent <= logical_face.bottom());
                         }
                         let mut scene = control_order_scene(&frame);
                         scene.clear_color = theme.colors.surfaces.base0.into();

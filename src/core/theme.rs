@@ -595,7 +595,7 @@ impl GeometrySpec {
                         hue_strip_height: 14.0,
                         strip_gap: 8.0,
                         hex_field_width: 88.0,
-                        swatch_height: 24.0,
+                        swatch_height: control_height,
                         swatch_width: 36.0,
                         radius: 2.0,
                         swatch_radius: 2.0,
@@ -725,7 +725,7 @@ impl GeometrySpec {
                         hue_strip_height: 16.0,
                         strip_gap: 10.0,
                         hex_field_width: 96.0,
-                        swatch_height: 28.0,
+                        swatch_height: control_height,
                         swatch_width: 40.0,
                         radius: 3.0,
                         swatch_radius: 3.0,
@@ -855,7 +855,7 @@ impl GeometrySpec {
                         hue_strip_height: 15.0,
                         strip_gap: 9.0,
                         hex_field_width: 92.0,
-                        swatch_height: 26.0,
+                        swatch_height: control_height,
                         swatch_width: 38.0,
                         radius: 2.5,
                         swatch_radius: 2.5,
@@ -2176,12 +2176,25 @@ pub(crate) struct SegmentedControlRecipe {
     pub edge: Color,
 }
 
+pub(crate) struct InsetSurfaceRecipe {
+    pub edge: Color,
+    pub face: GradientDef,
+    pub inner_edge: GradientDef,
+}
+
+pub(crate) struct TabBarRecipe {
+    pub rail: GradientDef,
+    pub boundary: Color,
+    pub separator: Color,
+    pub selected: InsetSurfaceRecipe,
+    pub hovered: GradientDef,
+    pub active_indicator: Color,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct SliderTrackRecipe {
     pub fill: Color,
-    pub fill_hover: Color,
     pub thumb: Color,
-    pub thumb_hover: Color,
     pub thumb_edge: Color,
 }
 
@@ -2243,18 +2256,27 @@ impl Theme {
 
     /// Paint-only values for the ordinary standalone Light input shell.
     pub(crate) fn input_surface_recipe(&self, style: &InputChrome) -> Option<InputSurfaceRecipe> {
-        if self.is_dark {
+        if !self.has_input_surface_recipe(style) {
             return None;
         }
         let face = style.chrome.fill?;
         Some(InputSurfaceRecipe {
             face: Self::vertical_control_gradient(face, Color::from_hex(0xe8e9ea)),
-            inner_edge: Self::vertical_control_gradient(Color::WHITE, style.inner_edge),
+            inner_edge: Self::vertical_control_gradient(
+                if style.inner_edge == Color::from_hex(0xe7e8e9) { Color::WHITE } else { style.inner_edge },
+                style.inner_edge,
+            ),
             affordance: Self::vertical_control_gradient(
                 face.lerp(style.affordance, 0.22),
                 style.affordance,
             ),
         })
+    }
+
+    fn has_input_surface_recipe(&self, style: &InputChrome) -> bool {
+        !self.is_dark
+            && style.chrome.fill == Some(Color::from_hex(0xfafafa))
+            && style.affordance == Color::from_hex(0xe9eaeb)
     }
 
     /// Shared depth values; callers retain the casting geometry and local order.
@@ -2273,10 +2295,13 @@ impl Theme {
             && self.colors.accents.hover == defaults.accents.hover
     }
 
+    pub(crate) fn ordinary_light_segmented_control(&self) -> bool {
+        self.stock_light_selector_colors()
+            && self.colors.surfaces.content == ColorSpec::light().surfaces.content
+    }
+
     pub(crate) fn segmented_control_recipe(&self, enabled: bool) -> Option<SegmentedControlRecipe> {
-        if !self.stock_light_selector_colors()
-            || self.colors.surfaces.content != ColorSpec::light().surfaces.content
-        {
+        if !self.ordinary_light_segmented_control() {
             return None;
         }
         let face_top = Color::from_hex(0xfafafa);
@@ -2297,17 +2322,163 @@ impl Theme {
         })
     }
 
-    pub(crate) fn slider_track_recipe(&self, captured: bool) -> Option<SliderTrackRecipe> {
-        if captured || !self.stock_light_selector_colors() {
+    pub(crate) fn ordinary_light_checkbox(&self) -> bool {
+        let defaults = ColorSpec::light();
+        self.stock_light_selector_colors()
+            && self.colors.surfaces.content == defaults.surfaces.content
+            && self.colors.surfaces.level2 == defaults.surfaces.level2
+            && self.colors.controls.border_hover == defaults.controls.border_hover
+    }
+
+    pub(crate) fn ordinary_light_radio(&self) -> bool {
+        self.ordinary_light_checkbox() && self.colors.borders.focus == ColorSpec::light().borders.focus
+    }
+
+    pub(crate) fn ordinary_light_switch(&self) -> bool {
+        let defaults = ColorSpec::light();
+        self.ordinary_light_checkbox()
+            && self.colors.borders.strong == defaults.borders.strong
+            && self.colors.borders.shadow == defaults.borders.shadow
+            && self.colors.borders.highlight == defaults.borders.highlight
+    }
+
+    fn inset_surface_recipe(edge: Color, top: Color, bottom: Color) -> InsetSurfaceRecipe {
+        InsetSurfaceRecipe {
+            edge,
+            face: Self::vertical_control_gradient(top, bottom),
+            inner_edge: Self::vertical_control_gradient(Color::WHITE, bottom),
+        }
+    }
+
+    pub(crate) fn light_checkbox_recipe(
+        &self,
+        check: f32,
+        hover: f32,
+        press: f32,
+        disabled: bool,
+    ) -> InsetSurfaceRecipe {
+        let neutral = Color::from_hex(0x96989b);
+        let mut edge = neutral.lerp(Color::from_hex(0x347fb1), check);
+        let mut top = Color::from_hex(0xfafafa).lerp(Color::from_hex(0x4ca9e7), check);
+        let mut bottom = Color::from_hex(0xe8e9ea).lerp(Color::from_hex(0x2787cd), check);
+        let mut inner_bottom = Color::from_hex(0xe7e8e9).lerp(Color::from_hex(0x60a9dc), check);
+        if disabled {
+            let value = neutral.lerp(self.colors.typography.muted, 0.3);
+            edge = neutral;
+            top = Color::from_hex(0xfafafa).lerp(value, 0.72 * check);
+            bottom = Color::from_hex(0xe8e9ea).lerp(value, check);
+            inner_bottom = Color::from_hex(0xe7e8e9).lerp(neutral, check);
+        } else {
+            edge = edge.lerp(self.colors.controls.border_hover, 0.28 * hover);
+            let feedback = |color: Color| {
+                let raised = color.lighten(0.10 * hover);
+                if press > 0.0 {
+                    raised.lerp(Color::BLACK, 0.15 * press * press)
+                } else {
+                    raised.lerp(Color::WHITE, 0.50 * press.abs())
+                }
+            };
+            top = feedback(top);
+            bottom = feedback(bottom);
+        }
+        InsetSurfaceRecipe {
+            edge,
+            face: Self::vertical_control_gradient(top, bottom),
+            inner_edge: Self::vertical_control_gradient(Color::WHITE, inner_bottom),
+        }
+    }
+
+    pub(crate) fn light_radio_dot(&self, disabled: bool) -> GradientDef {
+        if disabled {
+            let muted = self.colors.typography.muted;
+            Self::vertical_control_gradient(muted.lighten(0.1), muted)
+        } else {
+            Self::vertical_control_gradient(Color::from_hex(0x4ca9e7), Color::from_hex(0x2787cd))
+        }
+    }
+
+    pub(crate) fn light_switch_track(&self, on: bool, hover: f32, disabled: bool) -> (Color, GradientDef) {
+        let off_top = Color::from_hex(0xc8cacc);
+        let off_bottom = Color::from_hex(0xdadcdd);
+        let neutral_edge = Color::from_hex(0x96989b);
+        let (edge, top, bottom) = if on && disabled {
+            (neutral_edge, Color::from_hex(0xa6a9ac), Color::from_hex(0xc2c5c7))
+        } else if on {
+            (Color::from_hex(0x347fb1), Color::from_hex(0x4ca9e7), Color::from_hex(0x2787cd))
+        } else {
+            (neutral_edge, off_top, off_bottom)
+        };
+        let lift = if disabled { 0.0 } else { 0.08 * hover };
+        (edge, Self::vertical_control_gradient(top.lighten(lift), bottom.lighten(lift)))
+    }
+
+    pub(crate) fn light_tag_chip_recipe(&self, style: &InputChrome) -> Option<InsetSurfaceRecipe> {
+        if !self.has_input_surface_recipe(style) || self.colors.borders.subtle != ColorSpec::light().borders.subtle {
             return None;
         }
-        let fill = Color::from_hex(0x3299de);
-        let thumb = Color::from_hex(0xf1f2f2);
+        Some(Self::inset_surface_recipe(
+            Color::from_hex(0xb5b9bc), Color::from_hex(0xf2f4f5), Color::from_hex(0xdfe3e6),
+        ))
+    }
+
+    pub(crate) fn light_tag_popup_checked_fill(&self, style: &InputChrome) -> Option<Color> {
+        let defaults = ColorSpec::light();
+        if !self.ordinary_light_checkbox()
+            || !self.has_input_surface_recipe(style)
+            || self.colors.list.text != defaults.list.text
+        {
+            return None;
+        }
+        Some(Color::from_hex(0xeef6fc))
+    }
+
+    pub(crate) fn ordinary_light_tab_bar(&self) -> bool {
+        let defaults = ColorSpec::light();
+        !self.is_dark
+            && self.colors.controls.background == defaults.controls.background
+            && self.colors.controls.background_hover == defaults.controls.background_hover
+            && self.colors.controls.background_pressed == defaults.controls.background_pressed
+            && self.colors.controls.text == defaults.controls.text
+            && self.colors.borders.default == defaults.borders.default
+            && self.colors.borders.subtle == defaults.borders.subtle
+            && self.colors.borders.focus == defaults.borders.focus
+            && self.colors.accents.primary == defaults.accents.primary
+    }
+
+    pub(crate) fn tab_bar_recipe(&self) -> Option<TabBarRecipe> {
+        self.ordinary_light_tab_bar().then(|| TabBarRecipe {
+            rail: Self::vertical_control_gradient(Color::from_hex(0xf2f3f4), Color::from_hex(0xe4e6e7)),
+            boundary: Color::from_hex(0xb5b9bc),
+            separator: Color::from_hex(0xc5c8ca),
+            selected: Self::inset_surface_recipe(
+                Color::from_hex(0x96989b), Color::from_hex(0xfafafa), Color::from_hex(0xe8e9ea),
+            ),
+            hovered: Self::vertical_control_gradient(Color::from_hex(0xf8f8f8), Color::from_hex(0xe9ebec)),
+            active_indicator: Color::from_hex(0x3299de),
+        })
+    }
+
+    pub(crate) fn ordinary_light_breadcrumbs(&self) -> bool {
+        let defaults = ColorSpec::light();
+        !self.is_dark
+            && self.colors.controls.background_pressed == defaults.controls.background_pressed
+            && self.colors.controls.text == defaults.controls.text
+            && self.colors.borders.subtle == defaults.borders.subtle
+    }
+
+    pub(crate) fn breadcrumb_current_recipe(&self) -> Option<InsetSurfaceRecipe> {
+        self.ordinary_light_breadcrumbs().then(|| Self::inset_surface_recipe(
+            Color::from_hex(0xc5c8ca), Color::from_hex(0xf6f7f7), Color::from_hex(0xe6e8e9),
+        ))
+    }
+
+    pub(crate) fn slider_track_recipe(&self) -> Option<SliderTrackRecipe> {
+        if !self.stock_light_selector_colors() {
+            return None;
+        }
         Some(SliderTrackRecipe {
-            fill,
-            fill_hover: fill.lighten(0.06),
-            thumb,
-            thumb_hover: thumb.lighten(0.04),
+            fill: Color::from_hex(0x3299de),
+            thumb: Color::from_hex(0xf1f2f2),
             thumb_edge: self.input_chrome(ControlChromeState::Idle).chrome.border_color,
         })
     }
@@ -2381,8 +2552,36 @@ impl Theme {
         }
     }
 
-    pub(crate) fn time_picker_chrome(&self, state: ControlChromeState) -> InputChrome {
+    pub(crate) fn ordinary_input_chrome(&self, state: ControlChromeState) -> InputChrome {
         let mut style = self.input_chrome(state);
+        if !self.is_dark {
+            let color = match state {
+                ControlChromeState::Focused => {
+                    let configured = self.colors.borders.focus;
+                    if configured == ColorSpec::light().borders.focus {
+                        Color::from_hex(0x77797b)
+                    } else {
+                        configured
+                    }
+                }
+                ControlChromeState::Captured => {
+                    let configured = self.focus_ring.capture_color;
+                    if configured == FocusRingSpec::for_theme(false).capture_color {
+                        Color::from_hex(0x55585b)
+                    } else {
+                        configured
+                    }
+                }
+                _ => style.chrome.border_color,
+            };
+            style.chrome.border_color = color;
+            style.chrome.focus_color = color;
+        }
+        style
+    }
+
+    pub(crate) fn time_picker_chrome(&self, state: ControlChromeState, standalone: bool) -> InputChrome {
+        let mut style = if standalone { self.ordinary_input_chrome(state) } else { self.input_chrome(state) };
         let defaults = if self.is_dark {
             ColorSpec::dark()
         } else {
@@ -2418,8 +2617,13 @@ impl Theme {
         &self,
         state: ControlChromeState,
         validation_error: bool,
+        standalone: bool,
     ) -> InputChrome {
-        let mut style = self.input_chrome(state);
+        let mut style = if standalone {
+            self.ordinary_input_chrome(state)
+        } else {
+            self.input_chrome(state)
+        };
         let defaults = if self.is_dark {
             ColorSpec::dark()
         } else {
@@ -2464,8 +2668,12 @@ impl Theme {
         style
     }
 
-    pub(crate) fn text_area_chrome(&self, state: ControlChromeState) -> InputChrome {
-        let mut style = self.input_chrome(state);
+    pub(crate) fn text_area_chrome(&self, state: ControlChromeState, standalone: bool) -> InputChrome {
+        let mut style = if standalone {
+            self.ordinary_input_chrome(state)
+        } else {
+            self.input_chrome(state)
+        };
         let defaults = if self.is_dark {
             ColorSpec::dark()
         } else {

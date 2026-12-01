@@ -187,29 +187,38 @@ impl Widget for DatePickerField {
         self.cached_trigger_rect.set(rect);
         let t = cx.theme;
         let radius = t.geometry.combo_box.radius;
-
-        // Border color: focus/capture/default via control_border
-        let (border_color, border_width) =
-            t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
-
-        // Background fill
-        cx.scene.push_rounded_rect(
-            rect,
-            t.colors.surfaces.content,
-            RoundedCorners::uniform(radius),
-            2,
-            cx.scene_key,
-        );
-
-        // Border stroke
-        cx.scene.push_border_rounded_rect(
-            rect,
-            border_color,
-            border_width,
-            RoundedCorners::uniform(radius),
-            3,
-            None,
-        );
+        use crate::core::paint::LAYER_CONTENT;
+        use crate::core::theme::{ColorSpec, ControlChromeState};
+        let state = if cx.has_capture() {
+            ControlChromeState::Captured
+        } else if cx.has_focus_cue() {
+            ControlChromeState::Focused
+        } else {
+            ControlChromeState::Idle
+        };
+        let style = t.ordinary_input_chrome(state);
+        let emphasized = cx.has_focus_cue() || cx.has_capture();
+        let standalone = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::Standalone;
+        let defaults = ColorSpec::light();
+        let recipe = (standalone && !self.popup_open
+            && t.colors.surfaces.content == defaults.surfaces.content
+            && t.colors.borders.default == defaults.borders.default)
+            .then(|| t.input_surface_recipe(&style)).flatten();
+        if let Some(recipe) = &recipe {
+            crate::widgets::text_field::paint_input_surface_impl(
+                cx, rect, &style, emphasized, Some(radius), true, Some(recipe),
+            );
+        } else {
+            let (border, width) = t.control_border(cx.has_focus_cue(), cx.has_capture(), false);
+            let border = if standalone && !t.is_dark() && emphasized { style.chrome.focus_color } else { border };
+            cx.scene.push_rounded_rect(rect, t.colors.surfaces.content, RoundedCorners::uniform(radius),
+                LAYER_CONTENT, cx.scene_key);
+            cx.scene.push_border_rounded_rect(rect, border, width, RoundedCorners::uniform(radius),
+                LAYER_CONTENT + 1, None);
+        }
+        let content_layer = LAYER_CONTENT + if recipe.is_some() { 4 } else { 1 };
+        let indicator_layer = LAYER_CONTENT + 4 * u32::from(recipe.is_some());
 
         // Label
         let label = if self.popup_open {
@@ -237,7 +246,7 @@ impl Widget for DatePickerField {
             label_y,
             label_color,
             vec![],
-            crate::core::paint::LAYER_CONTENT + 1,
+            content_layer,
             None,
         );
 
@@ -257,7 +266,7 @@ impl Widget for DatePickerField {
                 RectF::new(bar_x, bar_y, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
-                crate::core::paint::LAYER_CONTENT,
+                indicator_layer,
                 None,
             );
         } else {
@@ -269,14 +278,14 @@ impl Widget for DatePickerField {
                 RectF::new(bar_x, top_y, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
-                crate::core::paint::LAYER_CONTENT,
+                indicator_layer,
                 None,
             );
             cx.scene.push_rounded_rect(
                 RectF::new(bar_x, top_y + bar_height + gap, bar_width, bar_height),
                 indicator_color,
                 bar_radius,
-                crate::core::paint::LAYER_CONTENT,
+                indicator_layer,
                 None,
             );
         }
@@ -293,7 +302,7 @@ impl Widget for DatePickerField {
                 icon_y,
                 icon_size,
                 t.colors.typography.secondary,
-                crate::core::paint::LAYER_CONTENT + 1,
+                content_layer,
             );
         }
     }

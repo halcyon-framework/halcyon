@@ -38,6 +38,7 @@ struct Presentation {
     value_fields: Vec<RectF>,
     dial: Option<RectF>,
     track: Option<RectF>,
+    track_fill: Option<Vec<(f32, Color)>>,
     indicator: Option<(RectF, f32)>,
     indicator_color: Option<Color>,
     dial_thickness: Option<f32>,
@@ -100,11 +101,15 @@ fn collect_presentation(
                 presentation.indicator_z = Some(thumb.z_index);
                 presentation.indicator_color = Some(thumb.color);
             }
-            SceneNode::RoundedRect(field) if field.z_index == 2 => {
+            SceneNode::RoundedRect(field) if field.z_index == 2 || field.z_index == 3 => {
                 presentation.value_fields.push(field.rect);
             }
             SceneNode::GradientRect(gradient) if gradient.z_index == 2 => {
                 presentation.track = Some(gradient.rect);
+            }
+            SceneNode::GradientRect(fill) if fill.z_index == 4 && fill.gradient.stops.len() == 4 => {
+                presentation.track_fill = Some(fill.gradient.stops.iter()
+                    .map(|stop| (stop.offset, stop.color.into())).collect());
             }
             SceneNode::GradientRect(thumb)
                 if thumb.radius > 0.0 && thumb.rect.width == thumb.rect.height
@@ -267,8 +272,8 @@ fn slider_scene_case_scaled(
     (presentation, rect)
 }
 
-// JC VISUAL08A / HAL328: Capture must remain visible without a separate halo,
-// while the value center, allocation and owned text regions stay stable.
+// HAL-210: Track indicates keyboard authority independently of its material.
+// The other styles retain their shape-based Capture treatment.
 #[test]
 fn slider_focus_appearance_capture_modulates_the_existing_shape() {
     let theme = Theme::light();
@@ -300,20 +305,26 @@ fn slider_focus_appearance_capture_modulates_the_existing_shape() {
                 .iter()
                 .all(|cue| cue.color != Color::from(theme.focus_ring.capture_color))
         );
-        assert!(
-            captured.cues.is_empty(),
-            "Capture is the existing shape, not a halo: {style:?}"
-        );
         assert!(resting.cues.is_empty());
         assert_eq!(captured.track, resting.track);
         assert_eq!(captured.value_fields, resting.value_fields);
         let idle = resting.indicator.unwrap().0;
         let active = captured.indicator.unwrap().0;
         assert_eq!(idle.center(), active.center());
-        if style == TrackDisplayStyle::Radial {
+        if style == TrackDisplayStyle::Track {
+            assert_eq!(captured.indicator, resting.indicator);
+            assert_eq!(focused.indicator_color, resting.indicator_color);
+            assert_eq!(captured.indicator_color, resting.indicator_color);
+            assert_eq!(captured.track_fill, resting.track_fill);
+            assert_eq!(captured.cues.len(), 1);
+            assert_eq!(captured.cues[0].color, theme.focus_ring.capture_color.into());
+            assert_ne!(focused.cues, captured.cues);
+        } else if style == TrackDisplayStyle::Radial {
+            assert!(captured.cues.is_empty());
             assert_eq!(idle, active);
             assert!(captured.dial_thickness.unwrap() > resting.dial_thickness.unwrap());
         } else {
+            assert!(captured.cues.is_empty());
             assert!(active.width > idle.width && active.height > idle.height);
             assert_eq!(
                 captured.indicator_color,
@@ -346,7 +357,7 @@ fn slider_focus_appearance_radial_left_value_field_keeps_dial_available() {
     );
 }
 
-// Endpoint decoration may grow, but cannot recenter the value or move the track.
+// At fractional scale the authority cue fits the reserved track endpoints.
 #[test]
 fn slider_focus_appearance_endpoint_growth_preserves_center_and_track() {
     let theme = Theme::dark();
@@ -366,10 +377,13 @@ fn slider_focus_appearance_endpoint_growth_preserves_center_and_track() {
         assert_eq!(bounds, captured_bounds);
         assert_eq!(resting.track, captured.track);
         assert_eq!(idle.center(), active.center());
-        assert!(active.width > idle.width);
+        assert_eq!(active, idle);
         assert!(active.left() >= bounds.left() && active.right() <= bounds.right());
         assert!(active.top() >= bounds.top() && active.bottom() <= bounds.bottom());
-        assert!(captured.cues.is_empty());
+        assert_eq!(captured.cues.len(), 1);
+        let cue = captured.cues[0].rect;
+        assert!(cue.left() >= bounds.left() && cue.right() <= bounds.right());
+        assert!(cue.contains(active.center()));
     }
 }
 
@@ -475,7 +489,9 @@ fn slider_focus_appearance_drag_release_and_editor_keep_authority_truthful() {
         domains.primary_state().keyboard_mode,
         KeyboardAuthorityMode::Navigation
     );
-    assert!(dragging.indicator.unwrap().0.width > resting.indicator.unwrap().0.width);
+    assert_eq!(dragging.indicator, resting.indicator);
+    assert_eq!(dragging.indicator_color, resting.indicator_color);
+    assert_eq!(dragging.track_fill, resting.track_fill);
     pointer(
         &mut tree,
         &mut text_engine,
@@ -503,7 +519,8 @@ fn slider_focus_appearance_drag_release_and_editor_keep_authority_truthful() {
         .set_focus(Some(owner));
     domains.primary_state_mut().keyboard_mode = KeyboardAuthorityMode::Capture;
     let (captured, _) = frame(&mut tree, &domains, &mut text_engine);
-    assert!(captured.indicator.unwrap().0.width > resting.indicator.unwrap().0.width);
+    assert_eq!(captured.indicator, resting.indicator);
+    assert_eq!(captured.cues.len(), 1);
     assert!(
         pointer(
             &mut tree,

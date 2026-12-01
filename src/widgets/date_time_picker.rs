@@ -1489,7 +1489,6 @@ impl Widget for DateTimePicker {
         } else {
             ControlChromeState::Idle
         };
-        let style = theme.input_chrome(state);
         let radius = theme.chrome_radius(
             ControlChromeCategory::RecessedEditable,
             theme.geometry.text_field.radius,
@@ -1497,6 +1496,10 @@ impl Widget for DateTimePicker {
         );
         let integrated = cx.cell_editor_presentation()
             == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let style = if integrated { theme.input_chrome(state) } else { theme.ordinary_input_chrome(state) };
+        let recipe = (!integrated && !self.popup_open)
+            .then(|| theme.input_surface_recipe(&style)).flatten();
+        let content_layer = LAYER_CONTENT + 2 + 2 * u32::from(recipe.is_some());
         let unavailable = self.availability.selection(self.value()).is_err();
         if integrated {
             let fill = if self.enabled && cx.cell_editor_row_hovered() && !self.popup_open && !unavailable {
@@ -1560,9 +1563,15 @@ impl Widget for DateTimePicker {
                     .into_iter()
                     .all(f32::is_finite)
                 {
+                    let accent = theme.colors.accents.primary;
+                    let cue = if !theme.is_dark() && accent == crate::core::theme::ColorSpec::light().accents.primary {
+                        style.chrome.focus_color
+                    } else {
+                        accent
+                    };
                     cx.scene.push_rect(
                         underline,
-                        theme.colors.accents.primary,
+                        cue,
                         LAYER_CONTENT + 3,
                         None,
                     );
@@ -1574,6 +1583,7 @@ impl Widget for DateTimePicker {
                 rect,
                 &style,
                 matches!(state, ControlChromeState::Focused | ControlChromeState::Captured),
+                recipe.as_ref(),
             );
         }
         let affordance_width = theme.geometry.combo_box.affordance_width;
@@ -1609,7 +1619,7 @@ impl Widget for DateTimePicker {
                 theme.colors.typography.primary
             },
             false,
-            LAYER_CONTENT + 2,
+            content_layer,
         );
         cx.scene.end_clip();
         if let Some(icon) = cx.icon_registry.get(if self.mode().has_date() {
@@ -1628,7 +1638,7 @@ impl Widget for DateTimePicker {
                 rect.y + (rect.height - size) * 0.5,
                 size,
                 if self.enabled { theme.colors.typography.secondary } else { theme.colors.typography.muted },
-                LAYER_CONTENT + 2,
+                content_layer,
             );
         }
     }

@@ -2563,7 +2563,11 @@ impl ComboBox {
         } else {
             ControlChromeState::Idle
         };
-        let style = t.input_chrome(chrome_state);
+        let style = if !cell_integrated && selected.is_none() && self.frosted_glass.is_none() {
+            t.ordinary_input_chrome(chrome_state)
+        } else {
+            t.input_chrome(chrome_state)
+        };
         let chrome = style.chrome;
 
         // One shell owns the input face and its existing disclosure compartment.
@@ -3320,7 +3324,13 @@ impl Widget for ComboBox {
         } else {
             ControlChromeState::Idle
         };
-        let style = cx.theme.input_chrome(chrome_state);
+        let style = if selected.is_none() && self.frosted_glass.is_none()
+            && cx.cell_editor_presentation() == crate::core::appearance::CellEditorPresentation::Standalone
+        {
+            cx.theme.ordinary_input_chrome(chrome_state)
+        } else {
+            cx.theme.input_chrome(chrome_state)
+        };
         let chrome = style.chrome;
         let popup_surface = selected.map_or(
             cx.theme.colors.surfaces.content,
@@ -4658,7 +4668,12 @@ mod text_z_order_tests {
                     }
                 }
             }
-            assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == theme.input_chrome(ControlChromeState::Captured).chrome.border_color.into())));
+            let captured = if selected {
+                theme.input_chrome(ControlChromeState::Captured)
+            } else {
+                theme.ordinary_input_chrome(ControlChromeState::Captured)
+            };
+            assert!(popup_nodes.iter().any(|n| matches!(n, SceneNode::Path(p) if p.is_stroke && p.z_index == POPUP_BORDER_LAYER && p.color == captured.chrome.border_color.into())));
             let joined_local = harness.local_fragment(owner).unwrap();
             if selected {
                 assert!(surface_nodes(&joined_local).iter().any(|n| matches!(n, SceneNode::GradientRect(g) if g.gradient == *value.surface().definition())));
@@ -8850,7 +8865,7 @@ mod text_z_order_tests {
             "both clip scopes must partition the very same perimeter"
         );
         let captured = theme
-            .input_chrome(ControlChromeState::Captured)
+            .ordinary_input_chrome(ControlChromeState::Captured)
             .chrome
             .border_color;
         assert!(paths.iter().all(|path| path.color == captured.into()));

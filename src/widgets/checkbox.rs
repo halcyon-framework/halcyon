@@ -9,17 +9,58 @@ use crate::core::event::{
     Event, EventPhase, KeyCode, KeyEvent, PointerButton, PointerEvent, PointerEventKind,
 };
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::LAYER_CONTENT;
+use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners, ZIndex};
 #[cfg(test)]
 use crate::core::paint::LAYER_FOCUS;
 use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::theme::InsetSurfaceRecipe;
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
 use crate::core::widget_tree::NodeId;
 use crate::model::form_binder::{BindingKey, ChangeWriter};
 use crate::utils::id::WidgetInternalId;
+
+/// Paint the ordinary Light indicator at the caller's existing indicator geometry.
+pub(super) fn paint_binary_indicator(
+    cx: &mut PaintContext,
+    rect: RectF,
+    radius: f32,
+    recipe: &InsetSurfaceRecipe,
+    layer: ZIndex,
+) {
+    let scale = cx.scale_factor;
+    let left = snap_to_physical(rect.x, scale);
+    let top = snap_to_physical(rect.y, scale);
+    let width = snap_to_physical(rect.right(), scale) - left;
+    let height = snap_to_physical(rect.bottom(), scale) - top;
+    let extent = width.min(height);
+    if extent <= 0.0 {
+        return;
+    }
+    let radius = radius.min(extent * 0.5);
+    let pixel = cx.one_px();
+    cx.scene.push_rounded_rect(
+        RectF::new(left, top, width, height),
+        recipe.edge,
+        RoundedCorners::uniform(radius),
+        layer,
+        cx.scene_key,
+    );
+    for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
+        let inset = pixel * (index as f32 + 1.0);
+        if extent > 2.0 * inset {
+            cx.scene.push_gradient_rect(
+                RectF::new(left + inset, top + inset, width - 2.0 * inset, height - 2.0 * inset),
+                (radius - inset).max(0.0),
+                gradient,
+                layer + index as ZIndex + 1,
+                None,
+            );
+        }
+    }
+}
 
 // ============================================================================
 // Core Reducer (SPEC-HAL-111 Stage 7 + Stage 8)
@@ -638,10 +679,10 @@ impl Widget for Checkbox {
         // 1-physical-pixel border thickness regardless of DPI.
         let scale = cx.scale_factor;
         let one_px = cx.one_px();
-        let bx = crate::core::math::snap_to_physical(box_rect.x, scale);
-        let by = crate::core::math::snap_to_physical(box_rect.y, scale);
-        let br = crate::core::math::snap_to_physical(box_rect.x + box_rect.width, scale);
-        let bb = crate::core::math::snap_to_physical(box_rect.y + box_rect.height, scale);
+        let bx = snap_to_physical(box_rect.x, scale);
+        let by = snap_to_physical(box_rect.y, scale);
+        let br = snap_to_physical(box_rect.right(), scale);
+        let bb = snap_to_physical(box_rect.bottom(), scale);
         let bw = br - bx;
         let bh = bb - by;
         let snapped_box = RectF::new(bx, by, bw, bh);
@@ -653,45 +694,39 @@ impl Widget for Checkbox {
                 (crate::core::math::snap_to_physical(rect.right(), scale) - x).max(0.0),
                 (crate::core::math::snap_to_physical(rect.bottom(), scale) - y).max(0.0))
         } else { snapped_box };
-        cx.scene.push_rect(surface, bg_color, 2, cx.scene_key);
-
-        // Flat 1px border (borders.default) on all four edges.
-        if !full_surface {
-        cx.scene
-            .push_rect(RectF::new(bx, by, bw, one_px), border_color, 3, None);
-        cx.scene.push_rect(
-            RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
-            border_color,
-            3,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(bx, bb - one_px, bw, one_px),
-            border_color,
-            3,
-            None,
-        );
-        cx.scene.push_rect(
-            RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
-            border_color,
-            3,
-            None,
-        );
-        }
-
-        // Press overlay: positive = darken (press-in), negative = brighten (release flash)
         let press_val = self.press_t.get();
         let mut composed_fill = bg_color;
-        if press_val > 0.001 {
-            let alpha = press_val * press_val * 0.15;
-            let overlay_color = crate::core::paint::Color::from_srgb(0.0, 0.0, 0.0, alpha);
-            composed_fill = bg_color.lerp(crate::core::paint::Color::BLACK, overlay_color.a);
-            cx.scene.push_rect(surface, overlay_color, 3, None);
-        } else if press_val < -0.001 {
-            let alpha = press_val.abs() * 0.5;
-            let overlay_color = crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, alpha);
-            composed_fill = bg_color.lerp(crate::core::paint::Color::WHITE, overlay_color.a);
-            cx.scene.push_rect(surface, overlay_color, 3, None);
+        let mechanical = !integrated && theme.ordinary_light_checkbox();
+        let glyph_layer = if mechanical { LAYER_CONTENT + 4 } else { LAYER_CONTENT + 2 };
+        if mechanical {
+            let radius = 2.0_f32.min(bw.min(bh).max(0.0) * 0.5);
+            let recipe = theme.light_checkbox_recipe(check_t, hover_t, press_val, self.state.disabled);
+            let (offset, blur, color) = theme.light_control_shadow();
+            cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
+            paint_binary_indicator(cx, surface, radius, &recipe, LAYER_CONTENT + 1);
+        } else {
+            cx.scene.push_rect(surface, bg_color, 2, cx.scene_key);
+            if !full_surface {
+                for edge in [
+                    RectF::new(bx, by, bw, one_px),
+                    RectF::new(bx, by + one_px, one_px, bh - 2.0 * one_px),
+                    RectF::new(bx, bb - one_px, bw, one_px),
+                    RectF::new(br - one_px, by + one_px, one_px, bh - 2.0 * one_px),
+                ] {
+                    cx.scene.push_rect(edge, border_color, 3, None);
+                }
+            }
+            if press_val > 0.001 {
+                let alpha = press_val * press_val * 0.15;
+                let overlay_color = Color::from_srgb(0.0, 0.0, 0.0, alpha);
+                composed_fill = bg_color.lerp(Color::BLACK, alpha);
+                cx.scene.push_rect(surface, overlay_color, 3, None);
+            } else if press_val < -0.001 {
+                let alpha = press_val.abs() * 0.5;
+                let overlay_color = Color::from_srgb(1.0, 1.0, 1.0, alpha);
+                composed_fill = bg_color.lerp(Color::WHITE, alpha);
+                cx.scene.push_rect(surface, overlay_color, 3, None);
+            }
         }
 
         // V-shaped checkmark, alpha driven by check_t.
@@ -726,7 +761,7 @@ impl Widget for Checkbox {
                 Point::new(mid_x, mid_y),
                 thickness,
                 mark_color,
-                4,
+                glyph_layer,
                 None,
             );
             cx.scene.push_line(
@@ -734,7 +769,7 @@ impl Widget for Checkbox {
                 Point::new(right_x, top_y),
                 thickness,
                 mark_color,
-                4,
+                glyph_layer,
                 None,
             );
         }
@@ -1315,10 +1350,12 @@ mod tests {
             let edges = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Rect(rect) => Some((rect.rect, rect.z_index)),
+                    SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT + 1 => {
+                        Some((rect.rect, rect.z_index))
+                    }
+                    SceneNode::GradientRect(rect) => Some((rect.rect, rect.z_index)),
                     _ => None,
                 })
-                .take(5)
                 .collect::<Vec<_>>();
             let text = nodes
                 .iter()
@@ -1351,7 +1388,8 @@ mod tests {
         };
         let initial = harness.local_fragment(owner).unwrap();
         let geometry = ordinary(&initial);
-        assert_eq!(geometry.2.len(), 1);
+        assert_eq!(geometry.0.len(), 3);
+        assert!(geometry.2.is_empty(), "ordinary Checkbox retains its focus cue exception");
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let stable = |tree: &WidgetTree, harness: &RetainedSceneTestHarness| {
@@ -1684,10 +1722,12 @@ mod tests {
             let edges = nodes
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::Rect(rect) => Some((rect.rect, rect.z_index)),
+                    SceneNode::RoundedRect(rect) if rect.z_index == LAYER_CONTENT + 1 => {
+                        Some((rect.rect, rect.z_index))
+                    }
+                    SceneNode::GradientRect(rect) => Some((rect.rect, rect.z_index)),
                     _ => None,
                 })
-                .take(5)
                 .collect::<Vec<_>>();
             let labels = nodes
                 .iter()
@@ -1720,31 +1760,17 @@ mod tests {
         };
         let original = harness.local_fragment(owner).unwrap();
         let geometry = ordinary(&original);
-        assert_eq!(geometry.2.len(), 1);
+        assert_eq!(geometry.0.len(), 3);
+        assert!(geometry.2.is_empty(), "ordinary Checkbox retains its focus cue exception");
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let check_scene = |nodes: &[SceneNode], progress: f32, hover: f32| {
-            let fill = theme
-                .colors
-                .surfaces
-                .content
-                .lerp(theme.colors.surfaces.level2, hover)
-                .lerp(
-                    theme
-                        .colors
-                        .accents
-                        .primary
-                        .lerp(theme.colors.accents.hover, hover),
-                    progress,
-                );
-            let fills = nodes
-                .iter()
-                .filter_map(|node| match node {
-                    SceneNode::Rect(rect) if rect.z_index == 2 => Some(rect.color),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(fills, vec![fill.into()]);
+            let recipe = theme.light_checkbox_recipe(progress, hover, 0.0, false);
+            assert!(nodes.iter().any(|node| matches!(node, SceneNode::RoundedRect(edge)
+                if edge.z_index == LAYER_CONTENT + 1
+                    && edge.color == recipe.edge.into() && edge.radius == 2.0)));
+            assert!(nodes.iter().any(|node| matches!(node, SceneNode::GradientRect(body)
+                if body.z_index == LAYER_CONTENT + 3 && body.gradient.stops.len() == 2)));
             let lines = nodes
                 .iter()
                 .filter_map(|node| match node {
@@ -1771,7 +1797,7 @@ mod tests {
                         line.color,
                         crate::core::paint::Color::from_srgb(1.0, 1.0, 1.0, progress).into()
                     );
-                    assert_eq!(line.z_index, 4);
+                    assert_eq!(line.z_index, LAYER_CONTENT + 4);
                 }
             }
         };
@@ -2122,7 +2148,9 @@ mod tests {
                 })
                 .collect()
         }
-        let theme = Theme::default();
+        // Keep checking the unchanged flat palette. The Light material and
+        // its retained layout are covered by the check-presentation test.
+        let theme = Theme::dark();
         let mut binder = FormBinder::new();
         let calls = Rc::new(Cell::new(0));
         let observed = calls.clone();

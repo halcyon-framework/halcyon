@@ -29,15 +29,47 @@ use std::rc::Rc;
 
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{RectF, Size};
-use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS};
+use crate::core::math::{RectF, Size, snap_to_physical};
+use crate::core::paint::{LAYER_CONTENT, LAYER_FOCUS, RoundedCorners};
+use crate::core::paragraph::TextStyle;
+use crate::core::theme::InsetSurfaceRecipe;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::NodeId;
 use crate::model::breadcrumbs::BreadcrumbsSink;
 use crate::model::dropdown_menu::DropdownMenuHandle;
 use crate::model::menu_item::{MenuItem, MenuItemId};
+use crate::platform::font_manager::FontWeight;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 use crate::widgets::menu_surface::MenuSurfaceOverlay;
+
+fn paint_current_crumb(cx: &mut PaintContext, rect: RectF, recipe: &InsetSurfaceRecipe) {
+    let scale = cx.scale_factor;
+    let x_inset = if rect.width > 2.0 { 1.0 } else { 0.0 };
+    let y_inset = if rect.height > 4.0 { 2.0 } else { 0.0 };
+    let left = snap_to_physical(rect.x + x_inset, scale);
+    let top = snap_to_physical(rect.y + y_inset, scale);
+    let width = snap_to_physical(rect.right() - x_inset, scale) - left;
+    let height = snap_to_physical(rect.bottom() - y_inset, scale) - top;
+    let extent = width.min(height);
+    if extent <= 0.0 {
+        return;
+    }
+
+    let radius = 4.0_f32.min(extent * 0.5);
+    cx.scene.push_rounded_rect(
+        RectF::new(left, top, width, height), recipe.edge,
+        RoundedCorners::uniform(radius), LAYER_CONTENT, None,
+    );
+    for (i, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
+        let inset = cx.one_px() * (i as f32 + 1.0);
+        if extent > 2.0 * inset {
+            cx.scene.push_gradient_rect(
+                RectF::new(left + inset, top + inset, width - 2.0 * inset, height - 2.0 * inset),
+                (radius - inset).max(0.0), gradient, LAYER_CONTENT + i as u32 + 1, None,
+            );
+        }
+    }
+}
 
 /// Opaque crumb identity for external coordination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,6 +285,8 @@ impl Widget for Breadcrumbs {
         let font_size = cx.theme.typography.font_size;
         let padding_x = cx.theme.geometry.button.padding_x;
         let height = cx.theme.geometry.button.height;
+        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let mechanical = cx.theme.ordinary_light_breadcrumbs();
 
         self.crumb_rects.clear();
         let mut cursor_x = 0.0f32;
@@ -267,7 +301,13 @@ impl Widget for Breadcrumbs {
             }
 
             let run = cx.text_engine.shape(label, font_size);
-            let crumb_width = run.width + padding_x * 2.0;
+            let width = if mechanical {
+                cx.text_engine.shape_styled(label, Some(&medium), font_size)
+                    .map_or(run.width, |medium_run| run.width.max(medium_run.width))
+            } else {
+                run.width
+            };
+            let crumb_width = width + padding_x * 2.0;
             self.crumb_rects
                 .push(RectF::new(cursor_x, 0.0, crumb_width, height));
             cursor_x += crumb_width;
@@ -290,6 +330,9 @@ impl Widget for Breadcrumbs {
 
         let font_size = cx.theme.typography.font_size;
         let controls = &cx.theme.colors.controls;
+        let recipe = cx.theme.breadcrumb_current_recipe();
+        let mechanical = recipe.is_some();
+        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
 
         // INV-E3: Clip to widget bounds (overflow = clip).
         cx.scene.begin_clip(rect, None);
@@ -328,42 +371,53 @@ impl Widget for Breadcrumbs {
 
             // Background for current crumb (INV-E2: visually distinct)
             if is_current {
-                cx.scene
-                    .push_rect(abs_rect, controls.background_pressed, LAYER_CONTENT, None);
-            }
-
-            // Cache current crumb rect for dropdown anchoring
-            if is_current {
+                if let Some(recipe) = &recipe {
+                    paint_current_crumb(cx, abs_rect, recipe);
+                } else {
+                    cx.scene.push_rect(abs_rect, controls.background_pressed, LAYER_CONTENT, None);
+                }
+                // The actual allocation remains the dropdown anchor.
                 self.cached_current_rect.set(abs_rect);
             }
 
             // Text label
-            let text_color = if !*enabled {
+            let text_color = if !*enabled || (mechanical && self.disabled) {
                 cx.theme.colors.typography.muted // INV-F2: disabled = muted
+            } else if mechanical {
+                cx.theme.colors.typography.primary
             } else {
                 controls.text
             };
-            let run = cx.text_engine.shape(label, font_size);
+            let mut run = cx.text_engine.shape(label, font_size);
+            let mut text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
+            if mechanical && is_current {
+                if let Ok(styled) = cx.text_engine.shape_styled(label, Some(&medium), font_size) {
+                    text_y += run.ascent - styled.ascent;
+                    run = styled;
+                }
+            }
             let text_x = abs_rect.x + (abs_rect.width - run.width) * 0.5;
-            let text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
             cx.scene.push_text_with_backgrounds(
                 &run,
                 text_x,
                 text_y,
                 text_color,
                 vec![],
-                LAYER_CONTENT + 1,
+                LAYER_CONTENT + if mechanical { 3 } else { 1 },
                 None,
             );
 
-            // Roving keyboard focus: the current crumb already has selected
-            // background, so only non-current focused crumbs get an outline.
-            if self.focused && i == self.focus_index && !is_current {
+            let focus_target = if mechanical {
+                !self.disabled && *enabled && (!is_current || self.has_dropdown())
+            } else {
+                !is_current
+            };
+            if self.focused && i == self.focus_index && focus_target {
                 cx.scene.push_border_rect(
                     abs_rect,
                     cx.theme.colors.borders.strong.with_alpha(0.35),
                     cx.one_px(),
-                    LAYER_FOCUS,
+                    LAYER_FOCUS + u32::from(mechanical),
                     None,
                 );
             }

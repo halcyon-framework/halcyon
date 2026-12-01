@@ -65,7 +65,7 @@
                 &mut self.tree,
                 self.root,
                 Constraints::loose(Size::new(300.0, 120.0)),
-                &Theme::dark(),
+                &self.app.context.theme,
                 &mut self.text,
                 &crate::core::icon::IconRegistry::new(&[]),
                 &self.domains,
@@ -88,6 +88,9 @@
             });
         }
         fn batch(&mut self, raw: Vec<RawInputEvent>) -> usize {
+            self.route_batch(raw, false)
+        }
+        fn route_batch(&mut self, raw: Vec<RawInputEvent>, with_animation: bool) -> usize {
             let mut inputs = Vec::new();
             for raw in raw {
                 self.fusion.process_raw_with_gesture_sessions(
@@ -149,7 +152,7 @@
                     input,
                     Some(self.root),
                     &mut self.text,
-                    None,
+                    with_animation.then(|| self.retained.animation_context()),
                     state,
                     &mut self.app.context.registry.binding_registry,
                 );
@@ -176,6 +179,96 @@
             );
             assert!(!state.pointer_capture_manager.is_captured(PointerId::MOUSE));
         }
+    }
+
+    #[test]
+    fn slider_track_cursor_follows_actual_mouse_capture_and_terminates() {
+        use crate::core::event::{CancellationReason, TouchPhase};
+        use crate::core::scene::SceneNode;
+
+        let mut f = Fixture::new(Box::new(Slider::new(0.0, 100.0)
+            .with_value(50.0).with_value_display()), UiInteractionPolicy::NavigationAndCapture);
+        let owner = f.tree.widget_id_for_node(f.root).unwrap();
+        let editor = f.tree.composite_editor_id(owner).unwrap();
+        let editor_node = f.tree.find_by_id(editor.child()).unwrap();
+        let field = f.tree.get_absolute_paint_rect(editor_node).unwrap().center();
+        let frame = f.retained.local_fragment(owner).unwrap();
+        let track = frame.iter().find_map(|node| match node {
+            SceneNode::GradientRect(track) if track.z_index == 2 => Some(track.rect),
+            _ => None,
+        }).unwrap();
+        let mid = track.center();
+        let point = |x| Point::new(x, mid.y);
+        let drag_end = point(track.right());
+        let state = |f: &Fixture| f.tree.node(f.root).unwrap().widget().as_any()
+            .downcast_ref::<Slider>().unwrap().state().clone();
+        let pressed = |p| button(p, PointerButton::Primary, RawButtonState::Pressed);
+        let released = |p| button(p, PointerButton::Primary, RawButtonState::Released);
+        let capture = |f: &Fixture| f.domains.primary_state().pointer_capture_manager.current_capture(PointerId::MOUSE);
+
+        f.hover(field, CursorIcon::Text);
+        f.route_batch(vec![moved(mid)], true);
+        assert!(f.visible && f.icon == CursorIcon::Default);
+        f.route_batch(vec![pressed(mid), moved(drag_end)], true);
+        assert!(!f.visible && state(&f).active);
+        assert_eq!(capture(&f), Some(owner));
+        assert_eq!(state(&f).value, 100.0);
+        // The framework's one focus-transition frame is independent of drag.
+        f.router.reset_continuous_frames_request();
+        f.route_batch(vec![moved(drag_end)], true);
+        assert!(!f.router.continuous_frames_requested());
+        assert_eq!(f.retained.transition_layer.timeline().active_count(), 0);
+        f.route_batch(vec![released(drag_end)], true);
+        assert!(f.visible && !state(&f).active);
+        assert_eq!(capture(&f), None);
+        f.hover(field, CursorIcon::Text);
+
+        f.route_batch(vec![pressed(mid)], true);
+        assert!(!f.visible && state(&f).active);
+        f.router.cancel_pointer_session_with_tree(&mut f.tree, PointerId::MOUSE,
+            CancellationReason::SystemCancel, f.domains.primary_state_mut());
+        f.settle(false, false);
+        assert!(f.visible && !state(&f).active);
+        let cancelled = state(&f).value;
+        f.route_batch(vec![moved(drag_end), released(drag_end)], true);
+        assert_eq!(state(&f).value, cancelled);
+        assert_eq!(capture(&f), None);
+
+        f.route_batch(vec![pressed(mid)], true);
+        assert!(!f.visible && state(&f).active);
+        f.tree.request_widget_enabled(f.root, false).unwrap();
+        let changed = crate::core::app::settle_test_widget_availability(&mut f.tree, &mut f.router,
+            &mut f.fusion, f.domains.primary_state_mut(),
+            &mut f.app.context.registry.binding_registry, &mut f.text);
+        f.settle(false, false);
+        assert_eq!(changed.changed, [owner]);
+        assert!(f.visible && state(&f).disabled && !state(&f).active);
+        assert_eq!(capture(&f), None);
+        f.batch(vec![released(drag_end)]);
+        f.hover(field, CursorIcon::Default);
+
+        let mut f = Fixture::new(Box::new(Slider::new(0.0, 100.0)), UiInteractionPolicy::PointerDriven);
+        let y = f.rect().center().y;
+        let touch = |phase, x| RawInputEvent::Touch {
+            window_id: WindowId::PRIMARY, time: Instant::now(), contact_id: 7, phase,
+            pos: Point::new(x, y),
+        };
+        let before = state(&f).value;
+        f.route_batch(vec![touch(TouchPhase::Started, 25.0), touch(TouchPhase::Moved, 90.0),
+            touch(TouchPhase::Ended, 90.0)], true);
+        assert_ne!(state(&f).value, before);
+        assert!(f.visible);
+        let owner = f.tree.widget_id_for_node(f.root).unwrap();
+        f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+        f.router.enter_capture_for_widget(&mut f.tree, owner, f.root, f.domains.primary_state_mut());
+        let before = state(&f).value;
+        f.batch([KeyState::Down, KeyState::Up].into_iter().map(|state| RawInputEvent::Key {
+            window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Right,
+            physical_key: PhysicalKeyCode::ArrowRight, reservation: None, state,
+            repeat: false, modifiers: Modifiers::default(),
+        }).collect());
+        assert!(state(&f).value > before);
+        assert!(!f.output.iter().any(|(visibility, _)| *visibility == Some(false)));
     }
     fn moved(position: Point) -> RawInputEvent {
         RawInputEvent::PointerMoved {
@@ -356,6 +449,7 @@
         use crate::core::composite_text_edit::CompositeEditorId;
         use crate::core::event::KeyboardAuthorityMode;
         use crate::core::math::snap_to_physical;
+        use crate::core::paint::Color;
         use crate::core::scene::{SceneNode, TextNode};
         use std::cell::Cell;
         use std::rc::Rc;
@@ -375,7 +469,9 @@
                     SceneNode::Scroll(scroll) => collect(&scroll.children, field, fields, texts),
                     SceneNode::Layer(layer) => collect(&layer.children, field, fields, texts),
                     SceneNode::RoundedRect(rect)
-                        if rect.z_index == crate::core::scene::LAYER_CONTENT && rect.rect == field =>
+                        if rect.z_index == crate::core::scene::LAYER_CONTENT + 1
+                            && rect.rect == field
+                            && rect.color == Color::from_hex(0x96989b).into() =>
                     {
                         fields.push(rect.rect)
                     }
@@ -456,6 +552,9 @@
                             .with_display_style(style)
                             .on_value_changed(move |_| changed.set(changed.get() + 1));
                         let mut f = Fixture::new(Box::new(slider), policy);
+                        f.app.context.theme = Theme::light();
+                        f.tree.mark_layout_dirty(f.root);
+                        f.frame();
                         let owner = f.tree.widget_id_for_node(f.root).unwrap();
                         let composite = f
                             .tree
@@ -961,17 +1060,19 @@
             RectF::new(rect.x.round(), rect.y.round(),
                 rect.right().round() - rect.x.round(), rect.bottom().round() - rect.y.round())
         }
-        fn surface(f: &Fixture, node: NodeId, rect: RectF) -> Vec<(RectF, Color, f32, ZIndex)> {
+        fn surface(f: &Fixture, node: NodeId, rect: RectF) -> Vec<(RectF, Vec<(f32, Color)>, f32, ZIndex)> {
             let rect = snapped(rect);
             let owner = f.tree.widget_id_for_node(node).unwrap();
             let local = f.retained.local_fragment(owner).unwrap();
             let result: Vec<_> = local.iter().filter_map(|node| {
                 let (bounds, color, radius, z) = match node {
-                    SceneNode::RoundedRect(node) => (node.rect, node.color, node.radius, node.z_index),
-                    SceneNode::Rect(node) => (node.rect, node.color, 0.0, node.z_index),
+                    SceneNode::RoundedRect(node) => (node.rect, vec![(0.0, node.color)], node.radius, node.z_index),
+                    SceneNode::Rect(node) => (node.rect, vec![(0.0, node.color)], 0.0, node.z_index),
+                    SceneNode::GradientRect(node) => (node.rect, node.gradient.stops.iter()
+                        .map(|stop| (stop.offset, stop.color.into())).collect(), node.radius, node.z_index),
                     _ => return None,
                 };
-                (z >= 2 && z <= 4 && bounds.left() >= rect.left() && bounds.right() <= rect.right()
+                ((2..=5).contains(&z) && bounds.left() >= rect.left() && bounds.right() <= rect.right()
                     && bounds.top() >= rect.top() && bounds.bottom() <= rect.bottom())
                     .then_some((RectF::new(bounds.x - rect.x, bounds.y - rect.y,
                         bounds.width, bounds.height), color, radius, z))
@@ -1029,6 +1130,8 @@
                 render(&mut f, &theme, constraints);
                 let mut field = f.tree.get_absolute_paint_rect(child).unwrap();
                 let mut bounds = f.tree.get_absolute_paint_rect(control).unwrap();
+                let unified_spin = !dark && f.tree.node(control).unwrap().widget().as_any().is::<SpinBox>();
+                let surface_rect = |field, bounds| if unified_spin { bounds } else { field };
                 if !grouped {
                     assert_eq!(bounds.width, 300.0 - 2.0 * bounds.x,
                         "GroupBox must pass its final stretched width through child Layout");
@@ -1036,21 +1139,21 @@
                 let mut plain = Fixture::new(
                     Box::new(TextField::new().with_text("5")), UiInteractionPolicy::PointerDriven,
                 );
-                let physical_field = snapped(field);
+                let physical_field = snapped(surface_rect(field, bounds));
                 let field_constraints = Constraints::tight(Size::new(physical_field.width, physical_field.height));
                 render(&mut plain, &theme, field_constraints);
                 let reference = plain.rect();
                 let baseline = surface(&plain, plain.root, reference);
                 assert_eq!(baseline.len(), 3);
                 assert!(baseline.first().unwrap().3 > 1, "input stays above GroupBox panel fill");
-                assert_eq!(surface(&f, control, field), baseline,
+                assert_eq!(surface(&f, control, surface_rect(field, bounds)), baseline,
                     "idle numeric region must use the actual ordinary TextField recipe");
                 f.retained.frame_with_appearance(
                     &mut f.tree, f.root, constraints, &theme, &mut f.text,
                     &crate::core::icon::IconRegistry::new(&[]), &f.domains, WindowId::PRIMARY,
                 );
                 assert_eq!(f.tree.get_absolute_paint_rect(child), Some(field));
-                assert_eq!(surface(&f, control, field), baseline,
+                assert_eq!(surface(&f, control, surface_rect(field, bounds)), baseline,
                     "retained reuse cannot move the numeric surface away from its child");
 
                 click(&mut f, field);
@@ -1061,7 +1164,17 @@
                 render(&mut f, &theme, constraints);
                 click(&mut plain, reference);
                 render(&mut plain, &theme, field_constraints);
-                assert_eq!(surface(&f, control, field), surface(&plain, plain.root, reference),
+                let captured_surface = if unified_spin {
+                    let local = f.retained.local_fragment(host).unwrap();
+                    assert_eq!(local.iter().filter(|node| matches!(node, SceneNode::Shadow(_))).count(), 1);
+                    assert!(local.iter().any(|node| matches!(node, SceneNode::Rect(cue)
+                        if cue.z_index == crate::core::paint::LAYER_FOCUS + 1
+                            && cue.color == crate::core::paint::Color::from_hex(0x55585b).into()
+                            && cue.rect.x > field.x && cue.rect.right() < field.right()
+                            && cue.rect.bottom() <= field.bottom())));
+                    baseline
+                } else { surface(&plain, plain.root, reference) };
+                assert_eq!(surface(&f, control, surface_rect(field, bounds)), captured_surface,
                     "captured numeric region must keep the canonical surface");
                 assert_eq!(f.tree.get_absolute_paint_rect(child), Some(field));
                 assert_eq!(f.tree.get_absolute_paint_rect(control), Some(bounds));
@@ -1096,7 +1209,7 @@
                 field = resized;
                 bounds = f.tree.get_absolute_paint_rect(control).unwrap();
                 assert!(field.x >= bounds.x && field.right() <= bounds.right());
-                assert_eq!(surface(&f, control, field), surface(&plain, plain.root, reference),
+                assert_eq!(surface(&f, control, surface_rect(field, bounds)), captured_surface,
                     "resize must update child Layout and host surface together");
                 assert_eq!(f.domains.primary_state().keyboard_mode,
                     crate::core::event::KeyboardAuthorityMode::Capture);
@@ -1116,7 +1229,7 @@
                         _ => None,
                     })
                 }).unwrap();
-                assert!(surface(&f, control, field).last().unwrap().3 < text.z_index,
+                assert!(captured_surface.last().unwrap().3 < text.z_index,
                     "input surface must be strictly below glyphs, including a separate child");
                 let caret = text.backgrounds.first().unwrap();
                 let expected_caret: Color = theme.input_chrome(

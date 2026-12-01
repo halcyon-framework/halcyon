@@ -147,11 +147,11 @@ impl StaticSdfMaterial {
             material.shadow[3] = 0.30;
             base
         } else {
-            // HAL-012: this is the measured center of the encoded face profile.
+            // HAL-012: center of the lighter encoded face profile.
             // The private V3 shader owns its directional relief and contact falloff.
             material.light_linear = [0.0; 4];
-            material.shadow = [0.0, 0.0, 1.0, 0.62];
-            Color::from_hex(0xBBBDBC)
+            material.shadow = [0.0, 0.0, 1.0, 0.40];
+            Color::from_hex(0xD3D5D4)
         };
         material.base_linear = [base.r, base.g, base.b, 1.0];
         material.press_progress = if pressed { 1.0 } else { 0.0 };

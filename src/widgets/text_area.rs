@@ -2139,18 +2139,19 @@ impl Widget for TextArea {
         } else {
             ControlChromeState::Idle
         };
-        let style = t.text_area_chrome(chrome_state);
+        let integrated = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::CellIntegrated;
+        let style = t.text_area_chrome(chrome_state, !integrated);
         let emphasized = matches!(
             chrome_state,
             ControlChromeState::Focused | ControlChromeState::Captured
         );
-        crate::widgets::text_field::paint_bounded_input_surface(cx, rect, &style, emphasized);
-        emit_rect_count += if cx.cell_editor_presentation()
-            == crate::core::appearance::CellEditorPresentation::CellIntegrated
-        {
+        let recipe = (!integrated).then(|| t.input_surface_recipe(&style)).flatten();
+        crate::widgets::text_field::paint_bounded_input_surface(cx, rect, &style, emphasized, recipe.as_ref());
+        emit_rect_count += if integrated {
             1
         } else {
-            3 + u32::from(emphasized)
+            3 + u32::from(emphasized) + u32::from(recipe.is_some())
         };
 
         let font_size = t.typography.input_font_size;
@@ -2277,7 +2278,7 @@ impl Widget for TextArea {
                             // layout cache is not rebuilt on a theme-only repaint).
                             style.chrome.content_color,
                             backgrounds,
-                            LAYER_CONTENT + 4,
+                            LAYER_CONTENT + 4 + u32::from(recipe.is_some()),
                             cx.scene,
                         );
                         emit_text_count += 1;
@@ -2309,7 +2310,8 @@ impl Widget for TextArea {
                             line.height,
                         );
                         cx.scene
-                            .push_rect(marker_rect, sel_color, LAYER_CONTENT + 3, cx.scene_key);
+                            .push_rect(marker_rect, sel_color,
+                                LAYER_CONTENT + 3 + u32::from(recipe.is_some()), cx.scene_key);
                         emit_rect_count += 1;
                     }
                 }
@@ -2329,7 +2331,7 @@ impl Widget for TextArea {
                         let run = placeholder_cache.shape_run(placeholder, face_run, cx.text_engine)
                             .expect("UI-TYPOGRAPHY-INPUT: TextArea placeholder binding failed");
                         cx.text_engine.draw(&run, run_x, text_viewport.y + line_y + line.baseline - run.ascent,
-                            color, LAYER_CONTENT + 4, cx.scene);
+                            color, LAYER_CONTENT + 4 + u32::from(recipe.is_some()), cx.scene);
                         run_x += face_run.width;
                         emit_text_count += 1;
                     }

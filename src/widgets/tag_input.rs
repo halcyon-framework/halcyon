@@ -14,7 +14,7 @@ use crate::core::composite_text_edit::{
 use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEventKind};
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
+use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{
     ColorStop, GradientDef, GradientKind, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners,
     TextBackgroundSpan,
@@ -26,6 +26,7 @@ use crate::core::widget_tree::{NodeId, OverlayHitRegion};
 use crate::renderer::path::{Path, StrokeParams};
 use crate::utils::id::TreeWidgetId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::checkbox::paint_binary_indicator;
 use crate::widgets::combo_box::PopupGeometry;
 use crate::widgets::composite_edit_host::{
     CompositeEditorFilter, CompositeEditorSeed, CompositeEditorState, CompositeHostContinuation,
@@ -1259,16 +1260,9 @@ impl Widget for TagInput {
         } else {
             ControlChromeState::Idle
         };
-        let style = t.tag_input_chrome(state, self.validation_error);
-        // Match the ordinary input shell above container fills. The embedded
-        // TextField paints its text/selection at CONTENT+3, above this face.
-        let shell_layer = LAYER_CONTENT;
-        let face_layer = shell_layer + 2;
-        let chip_layer = face_layer + 1;
-        let detail_layer = chip_layer + 1;
-        let text_layer = detail_layer + 2;
-        let affordance_layer = face_layer + 1;
-        let affordance_feedback_layer = affordance_layer + 1;
+        let standalone = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::Standalone;
+        let style = t.tag_input_chrome(state, self.validation_error, standalone);
 
         let no_match_creating = self.in_capture
             && self.tag_creation_mode == TagCreationMode::Hybrid
@@ -1300,6 +1294,16 @@ impl Widget for TagInput {
         let joined = self
             .popup_geometry(rect)
             .map(|geometry| geometry.snapped(cx.scale_factor));
+        let recipe = (joined.is_none() && !no_match_creating && standalone)
+            .then(|| t.input_surface_recipe(&style)).flatten();
+        // The inline editor paints above the host face, within its own text clip.
+        let shell_layer = LAYER_CONTENT;
+        let face_layer = shell_layer + 2 + u32::from(recipe.is_some());
+        let chip_layer = face_layer + 1;
+        let detail_layer = chip_layer + 1;
+        let text_layer = detail_layer + 2;
+        let affordance_layer = face_layer + 1;
+        let affordance_feedback_layer = affordance_layer + 1;
         let (affordance_body, affordance_radius, foreground_cue) = if let Some(geometry) = joined {
             let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
             let edge = if cx.has_capture() || cx.has_focus_cue() {
@@ -1353,6 +1357,14 @@ impl Widget for TagInput {
             }
             cx.scene.end_clip();
             (body, (body_radius - inset).max(0.0), None)
+        } else if let Some(recipe) = &recipe {
+            let emphasized = self.validation_error
+                || matches!(state, ControlChromeState::Focused | ControlChromeState::Captured);
+            let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
+            let (face, radius) = crate::widgets::text_field::paint_input_surface_impl(
+                cx, rect, &style, emphasized, Some(radius), true, Some(recipe),
+            );
+            (face, radius, None)
         } else {
             use crate::core::math::snap_to_physical;
 
@@ -1420,18 +1432,14 @@ impl Widget for TagInput {
             if affordance.width > 0.0 && affordance.height > 0.0 {
                 let inner_radius = affordance_radius;
                 cx.scene.begin_clip(affordance, None);
-                cx.scene.push_rounded_rect(
-                    RectF::new(
-                        left - inner_radius,
-                        body.y,
-                        affordance.width + inner_radius,
-                        body.height,
-                    ),
-                    bg_color.lerp(style.affordance, 0.25),
-                    RoundedCorners::uniform(inner_radius),
-                    affordance_layer,
-                    None,
-                );
+                let rounded = RectF::new(left - inner_radius, body.y,
+                    affordance.width + inner_radius, body.height);
+                if let Some(recipe) = &recipe {
+                    cx.scene.push_gradient_rect(rounded, inner_radius, &recipe.affordance, affordance_layer, None);
+                } else {
+                    cx.scene.push_rounded_rect(rounded, bg_color.lerp(style.affordance, 0.25),
+                        RoundedCorners::uniform(inner_radius), affordance_layer, None);
+                }
                 cx.scene.end_clip();
             }
         }
@@ -1479,6 +1487,9 @@ impl Widget for TagInput {
         } else {
             match self.display_mode {
                 TagDisplayMode::Chips => {
+                    let chip_recipe = (self.enabled && !no_match_creating && standalone)
+                        .then(|| t.light_tag_chip_recipe(&style))
+                        .flatten();
                     let chip_h = ms.chip_height.min(body.height);
                     let chip_y = rect.y + (rect.height - chip_h) / 2.0;
                     let mut chip_x = rect.x + text_padding;
@@ -1497,40 +1508,64 @@ impl Widget for TagInput {
                             *fe == *entry && cx.frame_time_ms() - start < 200
                         });
                         let chip_radius = ms.chip_radius.max(0.0).min(chip_h * 0.5);
-                        let chip_bg = if flash_active {
-                            t.colors.semantic.error
+                        let raised_chip = chip_recipe.as_ref().filter(|_| !flash_active);
+                        if let Some(recipe) = raised_chip {
+                            let scale = cx.scale_factor;
+                            let left = snap_to_physical(chip_rect.x, scale);
+                            let top = snap_to_physical(chip_rect.y, scale);
+                            let width = snap_to_physical(chip_rect.right(), scale) - left;
+                            let height = snap_to_physical(chip_rect.bottom(), scale) - top;
+                            let radius = chip_radius.min(width.min(height).max(0.0) * 0.5);
+                            cx.scene.push_rounded_rect(
+                                RectF::new(left, top, width, height), recipe.edge,
+                                RoundedCorners::uniform(radius), chip_layer, None,
+                            );
+                            for (i, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
+                                let inset = cx.one_px() * (i as f32 + 1.0);
+                                if width.min(height) > inset * 2.0 {
+                                    cx.scene.push_gradient_rect(
+                                        RectF::new(left + inset, top + inset, width - inset * 2.0, height - inset * 2.0),
+                                        (radius - inset).max(0.0), gradient, detail_layer + i as u32, None,
+                                    );
+                                }
+                            }
                         } else {
-                            bg_color.lerp(style.affordance, 0.45)
-                        };
-                        cx.scene.push_gradient_rect(
-                            chip_rect,
-                            chip_radius,
-                            &GradientDef {
-                                kind: GradientKind::Linear,
-                                stops: vec![
-                                    ColorStop {
-                                        offset: 0.0,
-                                        color: chip_bg.lighten(0.04),
-                                    },
-                                    ColorStop {
-                                        offset: 1.0,
-                                        color: chip_bg.darken(0.04),
-                                    },
-                                ],
-                                p0: (0.0, 0.0),
-                                p1: (0.0, 1.0),
-                            },
-                            chip_layer,
-                            None,
-                        );
-                        cx.scene.push_border_rounded_rect(
-                            chip_rect,
-                            t.colors.borders.subtle,
-                            cx.one_px(),
-                            RoundedCorners::uniform(chip_radius),
-                            detail_layer,
-                            None,
-                        );
+                            let chip_bg = if flash_active {
+                                t.colors.semantic.error
+                            } else {
+                                bg_color.lerp(style.affordance, 0.45)
+                            };
+                            cx.scene.push_gradient_rect(
+                                chip_rect,
+                                chip_radius,
+                                &GradientDef {
+                                    kind: GradientKind::Linear,
+                                    stops: vec![
+                                        ColorStop {
+                                            offset: 0.0,
+                                            color: chip_bg.lighten(0.04),
+                                        },
+                                        ColorStop {
+                                            offset: 1.0,
+                                            color: chip_bg.darken(0.04),
+                                        },
+                                    ],
+                                    p0: (0.0, 0.0),
+                                    p1: (0.0, 1.0),
+                                },
+                                chip_layer,
+                                None,
+                            );
+                            cx.scene.push_border_rounded_rect(
+                                chip_rect,
+                                t.colors.borders.subtle,
+                                cx.one_px(),
+                                RoundedCorners::uniform(chip_radius),
+                                detail_layer,
+                                None,
+                            );
+                        }
+                        let extra_layer = u32::from(raised_chip.is_some());
 
                         let baseline_y = chip_y
                             + crate::core::text_engine::compute_control_text_baseline_y(
@@ -1546,7 +1581,7 @@ impl Widget for TagInput {
                             label_y,
                             style.chrome.content_color,
                             vec![],
-                            text_layer,
+                            text_layer + extra_layer,
                             None,
                         );
 
@@ -1564,7 +1599,7 @@ impl Widget for TagInput {
                                 RectF::new(bg_x, bg_y, bg_size, bg_size),
                                 t.colors.controls.background_hover,
                                 RoundedCorners::uniform(bg_size / 2.0),
-                                detail_layer + 1,
+                                detail_layer + 1 + extra_layer,
                                 None,
                             );
                         }
@@ -1593,7 +1628,7 @@ impl Widget for TagInput {
                             x_text_y,
                             x_color,
                             vec![],
-                            text_layer,
+                            text_layer + extra_layer,
                             None,
                         );
 
@@ -1978,7 +2013,13 @@ impl Widget for TagInput {
         } else {
             ControlChromeState::Idle
         };
-        let style = t.tag_input_chrome(state, self.validation_error);
+        let standalone = cx.cell_editor_presentation()
+            == crate::core::appearance::CellEditorPresentation::Standalone;
+        let style = t.tag_input_chrome(state, self.validation_error, standalone);
+        let checked_fill = standalone.then(|| t.light_tag_popup_checked_fill(&style)).flatten();
+        // The refined indicator has two inset surfaces above its edge.
+        // Keep the existing rails and joined perimeter above all row content.
+        let popup_chrome_layer = POPUP_TEXT_LAYER + if checked_fill.is_some() { 5 } else { 1 };
         let radius = t.chrome_radius(ControlChromeCategory::RecessedEditable, ms.radius, false);
         let edge = if cx.has_capture() || cx.has_focus_cue() {
             (style.chrome.border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
@@ -2074,6 +2115,8 @@ impl Widget for TagInput {
 
                         let bg_color = if highlighted && enabled {
                             style.affordance
+                        } else if checked && enabled {
+                            checked_fill.unwrap_or(popup_background)
                         } else {
                             popup_background
                         };
@@ -2138,25 +2181,34 @@ impl Widget for TagInput {
                         );
 
                         // Keep checkbox state independent of the label font's symbol coverage.
-                        let border_width = cx.one_px();
-                        let check_radius = t.geometry.checkbox.radius.min(check_size * 0.5);
-                        if checked {
-                            cx.scene.push_rounded_rect(
+                        let mark_layer = if checked_fill.is_some() {
+                            let recipe = t.light_checkbox_recipe(
+                                u8::from(checked).into(), 0.0, 0.0, !enabled || (at_limit && !checked),
+                            );
+                            paint_binary_indicator(cx, check_rect, 2.0, &recipe, POPUP_TEXT_LAYER + 1);
+                            POPUP_TEXT_LAYER + 4
+                        } else {
+                            let border_width = cx.one_px();
+                            let check_radius = t.geometry.checkbox.radius.min(check_size * 0.5);
+                            if checked {
+                                cx.scene.push_rounded_rect(
+                                    check_rect,
+                                    check_color,
+                                    RoundedCorners::uniform(check_radius),
+                                    POPUP_TEXT_LAYER + 1,
+                                    None,
+                                );
+                            }
+                            cx.scene.push_border_rounded_rect(
                                 check_rect,
                                 check_color,
+                                border_width,
                                 RoundedCorners::uniform(check_radius),
                                 POPUP_TEXT_LAYER + 1,
                                 None,
                             );
-                        }
-                        cx.scene.push_border_rounded_rect(
-                            check_rect,
-                            check_color,
-                            border_width,
-                            RoundedCorners::uniform(check_radius),
-                            POPUP_TEXT_LAYER + 1,
-                            None,
-                        );
+                            POPUP_TEXT_LAYER + 2
+                        };
                         if checked {
                             if let Some(icon) = cx.icon_registry.get(IconId::CHECK) {
                                 cx.scene.push_icon(
@@ -2165,7 +2217,7 @@ impl Widget for TagInput {
                                     check_rect.y,
                                     check_size,
                                     t.colors.typography.inverse,
-                                    POPUP_TEXT_LAYER + 2,
+                                    mark_layer,
                                 );
                             }
                         }
@@ -2196,7 +2248,7 @@ impl Widget for TagInput {
                     sb_layout.track.height,
                 ),
                 t.colors.scrollbars.track,
-                LAYER_OVERLAY + 3,
+                popup_chrome_layer,
                 None,
             );
             cx.scene.push_rect(
@@ -2207,7 +2259,7 @@ impl Widget for TagInput {
                     sb_layout.thumb.height,
                 ),
                 self.scrollbar_v.thumb_color(&t.colors),
-                LAYER_OVERLAY + 4,
+                popup_chrome_layer + 1,
                 None,
             );
         }
@@ -2220,7 +2272,7 @@ impl Widget for TagInput {
                 ..Default::default()
             },
             style.chrome.border_color,
-            LAYER_OVERLAY + 5,
+            popup_chrome_layer + 2,
             None,
         );
         if self.validation_error {
@@ -2232,7 +2284,7 @@ impl Widget for TagInput {
                     ..Default::default()
                 },
                 style.inner_edge,
-                LAYER_OVERLAY + 6,
+                popup_chrome_layer + 3,
                 None,
             );
         }

@@ -6,12 +6,14 @@ use crate::core::event::{Event, EventPhase, KeyCode, PointerButton, PointerEvent
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size};
 use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
+use crate::core::paragraph::TextStyle;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
 };
 use crate::core::widget_tree::NodeId;
+use crate::platform::font_manager::FontWeight;
 use crate::utils::id::{TreeWidgetId, WidgetInternalId};
 
 // ============================================================================
@@ -227,12 +229,20 @@ impl Widget for SegmentedControl {
     ) -> LayoutResult {
         let geom = &cx.theme.geometry.segmented_control;
         let font_size = cx.theme.typography.font_size;
+        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let mechanical = cx.theme.ordinary_light_segmented_control();
 
         // Measure each segment
         let mut widths: Vec<f32> = Vec::with_capacity(self.segments.len());
         for seg in &self.segments {
             let run = cx.text_engine.shape(&seg.label, font_size);
-            let w = (run.width + 2.0 * geom.padding_x).max(geom.min_segment_width);
+            let width = if mechanical && seg.enabled {
+                cx.text_engine.shape_styled(&seg.label, Some(&medium), font_size)
+                    .map_or(run.width, |medium_run| run.width.max(medium_run.width))
+            } else {
+                run.width
+            };
+            let w = (width + 2.0 * geom.padding_x).max(geom.min_segment_width);
             widths.push(w);
         }
 
@@ -430,19 +440,28 @@ impl Widget for SegmentedControl {
                 cx.theme.typography.baseline_offset,
             );
         let label_y = baseline_y - metrics.ascent;
+        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
 
         for (i, seg) in self.segments.iter().enumerate() {
             let text_color = if mechanical && !seg.enabled {
                 cx.theme.colors.typography.muted
             } else if i == self.selected {
                 cx.theme.colors.controls.text
+            } else if mechanical {
+                cx.theme.colors.typography.primary
             } else if seg.enabled {
                 cx.theme.colors.typography.secondary
             } else {
                 cx.theme.colors.typography.muted
             };
 
-            let run = cx.text_engine.shape(&seg.label, font_size);
+            let styled = if mechanical && seg.enabled && i == self.selected {
+                cx.text_engine.shape_styled(&seg.label, Some(&medium), font_size).ok()
+            } else {
+                None
+            };
+            let y = styled.as_ref().map_or(label_y, |run| baseline_y - run.ascent);
+            let run = styled.unwrap_or_else(|| cx.text_engine.shape(&seg.label, font_size));
             let seg_x = rect.x + self.segment_x_offsets[i];
             let seg_w = self.segment_widths[i];
             let text_x = seg_x + (seg_w - run.width) * 0.5;
@@ -450,7 +469,7 @@ impl Widget for SegmentedControl {
             cx.scene.push_text_with_backgrounds(
                 &run,
                 text_x,
-                label_y,
+                y,
                 text_color,
                 vec![],
                 LAYER_CONTENT + 2 + 4 * u32::from(mechanical),
@@ -705,11 +724,19 @@ mod tests {
             )
         };
         let geom = &theme.geometry.segmented_control;
+        let size = theme.typography.font_size;
+        let medium = TextStyle { font_size: size, weight: FontWeight::Medium, ..TextStyle::default() };
         let measured: Vec<f32> = labels
             .iter()
-            .map(|label| {
-                (text.shape(label, theme.typography.font_size).width + 2.0 * geom.padding_x)
-                    .max(geom.min_segment_width)
+            .enumerate()
+            .map(|(i, label)| {
+                let regular = text.shape(label, size).width;
+                let width = if i == 3 {
+                    regular
+                } else {
+                    regular.max(text.shape_styled(label, Some(&medium), size).unwrap().width)
+                };
+                (width + 2.0 * geom.padding_x).max(geom.min_segment_width)
             })
             .collect();
         let widest = measured.iter().copied().fold(0.0_f32, f32::max);
@@ -722,6 +749,9 @@ mod tests {
         let natural = measure(&mut intrinsic, &theme, &mut text, offered);
         assert_eq!(intrinsic.segment_widths, measured);
         assert_eq!(natural.size.width, intrinsic_width);
+        intrinsic.selected = 2;
+        assert_eq!(measure(&mut intrinsic, &theme, &mut text, offered).size, natural.size);
+        assert_eq!(intrinsic.segment_widths, measured);
 
         let mut equal = make().with_equal_width(true);
         let legacy = measure(&mut equal, &theme, &mut text, offered);

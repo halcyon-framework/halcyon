@@ -295,3 +295,17 @@ Those belong to higher-level abstractions.
 This SPEC locks SpinBox as a **mechanical control**, not a smart one.
 
 Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+
+## Scoped unified Light SpinBox body amendment (2026-12-01)
+
+**Status: Adopted / Binding.** The maintainer replaces the visibly
+three-piece standalone Light material with one continuous numeric input
+body. This supersedes INV-D4 only for the ordinary standalone Light
+presentation. HAL-012's coordinated unified input material amendment
+owns the exact visual recipe, single exterior shell, subdued internal
+dividers and value-region-only focus/capture underline. The SpinBox
+paint owner emits this complete assembly surface; the existing real
+tree-owned embedded TextField supplies its normal content, never a
+second independent outer shell. Existing region allocations, three
+semantic roles and precise hit testing remain unchanged. INV-D4
+continues to govern unaffected Dark and CellIntegrated presentation.

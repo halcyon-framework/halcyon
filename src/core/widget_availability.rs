@@ -1,3 +1,4 @@
+use crate::core::paint::TrackDisplayStyle;
 use crate::core::widget::Widget;
 #[cfg(test)]
 mod compact_readout_tests;
@@ -10,6 +11,7 @@ use crate::widgets::{
     readout::{LabelValueReadout, StatusBadge},
     dropdown_menu::DropdownMenu,
     date_time_picker::DateTimePicker,
+    slider::Slider,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +47,11 @@ pub(crate) struct EffectiveWidgetAvailability {
 
 pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailability> {
     let any = widget.as_any();
+    if let Some(slider) = any.downcast_ref::<Slider>()
+        && slider.display_style() == TrackDisplayStyle::Track
+    {
+        return Some(EffectiveWidgetAvailability { enabled: !slider.state().disabled, read_only: None });
+    }
     if let Some(spin) = any.downcast_ref::<SpinBox>() {
         return Some(EffectiveWidgetAvailability { enabled: spin.is_enabled(), read_only: None });
     }
@@ -100,6 +107,8 @@ pub(crate) fn effective(widget: &dyn Widget) -> Option<EffectiveWidgetAvailabili
 pub(crate) fn publish(widget: &mut dyn Widget, policy: EffectiveWidgetAvailability) {
     if let Some(spin) = widget.as_any_mut().downcast_mut::<SpinBox>() {
         spin.apply_availability_policy(policy.enabled);
+    } else if let Some(slider) = widget.as_any_mut().downcast_mut::<Slider>() {
+        slider.apply_availability_policy(policy.enabled);
     } else if let Some(tags) = widget.as_any_mut().downcast_mut::<TagInput>() {
         tags.apply_availability_policy(policy.enabled);
     } else if let Some(color) = widget.as_any_mut().downcast_mut::<ColorPickerField>() {

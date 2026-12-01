@@ -13,6 +13,7 @@ use crate::core::widget::{
 };
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
+use crate::widgets::checkbox::paint_binary_indicator;
 use crate::widgets::radio_group::{RadioGroupState, RadioId};
 
 // ============================================================================
@@ -186,22 +187,36 @@ pub(crate) fn paint_radio_button(
     let outer_radius = circle_size * geom.checkmark_leg_ratio;
     let border_thickness = geom.border_thickness;
 
-    // The existing circle border carries the qualified indicator tint.
-    let stack = DecorationStack::background(bg_color, outer_radius).with_border(BorderStyle::new(
-        border_thickness,
-        border_color,
-        outer_radius,
-    ));
-
-    let deco_state = DecorationState {
-        focused: false,
-        focus_t: 0.0,
-        hover_t: 0.0,
-        draw_hover: false,
-    };
-
-    // BorderStyle emits the outer border and inset fill at base_z=2.
-    stack.paint(cx.scene, circle_rect, deco_state, 2);
+    let mechanical = theme.ordinary_light_radio();
+    if mechanical {
+        let hover = if state.disabled { 0.0 } else { hover_t };
+        let pressed = if state.active { 1.0 } else { 0.0 };
+        let mut recipe = theme.light_checkbox_recipe(0.0, hover, pressed, state.disabled);
+        if !state.disabled {
+            recipe.edge = if state.active || focused {
+                theme.colors.borders.focus
+            } else {
+                recipe.edge.lerp(theme.colors.borders.focus, hover)
+            };
+        }
+        let (offset, blur, color) = theme.light_control_shadow();
+        cx.paint_drop_shadow_spread(circle_rect, outer_radius, offset, 0.0, blur, color, LAYER_CONTENT);
+        paint_binary_indicator(cx, circle_rect, outer_radius, &recipe, LAYER_CONTENT + 1);
+    } else {
+        // The existing circle border carries the qualified indicator tint.
+        let stack = DecorationStack::background(bg_color, outer_radius).with_border(BorderStyle::new(
+            border_thickness,
+            border_color,
+            outer_radius,
+        ));
+        let deco_state = DecorationState {
+            focused: false,
+            focus_t: 0.0,
+            hover_t: 0.0,
+            draw_hover: false,
+        };
+        stack.paint(cx.scene, circle_rect, deco_state, LAYER_CONTENT);
+    }
 
     // Draw selection dot if checked (widget-specific glyph)
     if state.checked {
@@ -220,13 +235,18 @@ pub(crate) fn paint_radio_button(
             dot_size,
         );
         let dot_radius = dot_size * geom.checkmark_leg_ratio;
-        cx.scene.push_rounded_rect(
-            dot_rect,
-            dot_color,
-            RoundedCorners::uniform(dot_radius),
-            4,
-            None,
-        );
+        if mechanical {
+            let dot = theme.light_radio_dot(state.disabled);
+            cx.scene.push_gradient_rect(dot_rect, dot_radius, &dot, LAYER_CONTENT + 4, None);
+        } else {
+            cx.scene.push_rounded_rect(
+                dot_rect,
+                dot_color,
+                RoundedCorners::uniform(dot_radius),
+                LAYER_CONTENT + 2,
+                None,
+            );
+        }
     }
 
     // SPEC-HAL-208 INV-C1: Paint label text after indicator
@@ -652,7 +672,8 @@ pub(crate) mod tests {
 
     #[test]
     fn radio_projection_preserves_indicator_label_dot_and_focus_primitives() {
-        let theme = Theme::default();
+        let theme = Theme::dark();
+        let light = Theme::light();
         let timeline = Timeline::new();
         let rect = RectF::new(10.0, 20.0, 160.0, 24.0);
         let id = RadioId(9);
@@ -683,6 +704,28 @@ pub(crate) mod tests {
             assert_eq!(button.label(), label);
             let size = theme.geometry.checkbox.size;
             let circle = RectF::new(rect.x, rect.y + (rect.height - size) / 2.0, size, size);
+            let light_nodes = radio_paint(&timeline, &light, |cx| {
+                button.paint_with_group(cx, rect, &group)
+            });
+            let radius = size * light.geometry.checkbox.checkmark_leg_ratio;
+            assert!(light_nodes.iter().any(|node| matches!(node, SceneNode::RoundedRect(edge)
+                if edge.rect == circle && edge.radius == radius
+                    && edge.color == crate::core::paint::Color::from_hex(0x96989b).into())));
+            let inset = light.geometry.checkbox.checkmark_inset;
+            let dots = light_nodes.iter().filter_map(|node| match node {
+                SceneNode::GradientRect(dot) if dot.z_index == LAYER_CONTENT + 4 => Some(dot),
+                _ => None,
+            }).collect::<Vec<_>>();
+            assert_eq!(dots.len(), usize::from(checked));
+            if let Some(dot) = dots.first() {
+                assert_eq!(dot.rect, RectF::new(circle.x + inset, circle.y + inset, size - 2.0 * inset, size - 2.0 * inset));
+                assert_eq!(dot.gradient.stops[1].color, if disabled {
+                    light.colors.typography.muted
+                } else {
+                    crate::core::paint::Color::from_hex(0x2787cd)
+                });
+            }
+            assert!(!light_nodes.iter().any(|node| matches!(node, SceneNode::BorderRect(_))));
             let SceneNode::RoundedRect(border) = &nodes[0] else {
                 panic!()
             };

@@ -26,6 +26,7 @@ pub(crate) struct CatalogFace {
 pub struct FontFaceCatalog {
     faces: Arc<HashMap<u64, CatalogFace>>,
     families: Arc<HashMap<String, Vec<u64>>>,
+    default_ui_medium: Option<u64>,
 }
 
 impl FontFaceCatalog {
@@ -54,6 +55,7 @@ impl FontFaceCatalog {
                 },
             )])),
             families: Arc::new(HashMap::from([(family, vec![id])])),
+            default_ui_medium: None,
         }
     }
 
@@ -65,7 +67,8 @@ impl FontFaceCatalog {
     {
         use crate::core::text_engine::{ResolvedTextStyle, TextBinding, TextInputError};
         style.validate()?;
-        let family = if style.font_family.name().is_empty() {
+        let default_family = style.font_family.name().is_empty();
+        let family = if default_family {
             FontFamily::named(
                 self.get(default_id)
                     .ok_or(TextInputError::FontUnavailable)?
@@ -75,8 +78,19 @@ impl FontFaceCatalog {
         } else {
             style.font_family.to_fm_family()
         };
-        let resolved = crate::platform::font_resolver::FontResolver::with_catalog(self)
-            .resolve(&FontStack::single(family), style.weight, style.italic)
+        let medium = match &family {
+            FontFamily::Named(primary) if default_family && style.weight == FontWeight::Medium && !style.italic => {
+                self.find(primary, FontWeight::Medium, false)
+                    .filter(|face| face.weight == FontWeight::Medium)
+                    .or_else(|| self.default_ui_medium.and_then(|id| self.get(id))
+                        .map(|face| face.resolved.clone()))
+            }
+            _ => None,
+        };
+        let resolved = medium.or_else(|| {
+            crate::platform::font_resolver::FontResolver::with_catalog(self)
+                .resolve(&FontStack::single(family), style.weight, style.italic)
+        })
             .ok_or(TextInputError::FontUnavailable)?;
         let face = self
             .get(resolved.font_id)
@@ -93,6 +107,10 @@ impl FontFaceCatalog {
 
     pub(crate) fn faces(&self) -> impl Iterator<Item = &CatalogFace> {
         self.faces.values()
+    }
+
+    pub(crate) fn is_default_ui_medium(&self, id: u64) -> bool {
+        self.default_ui_medium == Some(id)
     }
 
     pub(crate) fn same_generation(&self, other: &Self) -> bool {
@@ -112,6 +130,7 @@ impl FontFaceCatalog {
     ) -> Option<ResolvedFontFace> {
         let ids = self.families.get(family)?;
         ids.iter()
+            .filter(|id| !self.is_default_ui_medium(**id))
             .filter_map(|id| self.faces.get(id))
             .filter(|face| face.resolved.italic == italic)
             .min_by_key(|face| {
@@ -518,6 +537,8 @@ pub struct FontManager {
     loaded: HashMap<u64, Arc<LoadedFontFace>>,
     /// Family name -> list of font_ids (for weight/style matching)
     families: HashMap<String, Vec<u64>>,
+    // Admitted for the default-family Medium request, outside generic matching.
+    default_ui_medium: Option<u64>,
 }
 
 impl FontManager {
@@ -552,11 +573,26 @@ impl FontManager {
                     .collect(),
             ),
             families: Arc::new(self.families.clone()),
+            default_ui_medium: self.default_ui_medium,
         }
     }
     /// Create a new empty FontManager.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn register_default_ui_medium(&mut self, data: Arc<Vec<u8>>) -> Result<u64, FontLoadError> {
+        let face = ttf_parser::Face::parse(&data, 0).map_err(|_| FontLoadError::InvalidFont)?;
+        if face.weight().to_number() != 500 || face.is_italic() || face.is_variable() {
+            return Err(FontLoadError::InvalidFont);
+        }
+        let id = self.load_font_memory(data, Some("Inter".to_owned()))?;
+        self.default_ui_medium = Some(id);
+        Ok(id)
+    }
+
+    pub(crate) fn is_default_ui_medium(&self, id: u64) -> bool {
+        self.default_ui_medium == Some(id)
     }
 
     /// Register a font asset and return the stable font_id.
@@ -710,6 +746,7 @@ impl FontManager {
 
         font_ids
             .iter()
+            .filter(|id| !self.is_default_ui_medium(**id))
             .filter_map(|id| self.loaded.get(id))
             .filter(|face| face.italic == italic)
             .min_by_key(|face| {

@@ -1035,7 +1035,7 @@ fn atomic_availability_disabled_output_scroll_and_keyboard_custody() {
             let chrome = if node == field {
                 theme.input_chrome(ControlChromeState::Disabled).chrome
             } else {
-                theme.text_area_chrome(ControlChromeState::Disabled).chrome
+                theme.text_area_chrome(ControlChromeState::Disabled, true).chrome
             };
             let fragment = f.retained.local_fragment(f.owner(node)).unwrap();
             let mut shell = false;

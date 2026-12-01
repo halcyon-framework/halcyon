@@ -53,17 +53,17 @@ fn is_light_v3() -> bool {
 
 // HAL-012's normalized face profile, in encoded RGB levels and downward t.
 const LIGHT_V3_FACE = array<vec4<f32>, 11>(
-    vec4<f32>(198.0, 198.0, 198.0, 0.000),
-    vec4<f32>(198.0, 198.0, 198.0, 0.100),
-    vec4<f32>(197.0, 198.0, 198.0, 0.150),
-    vec4<f32>(195.0, 196.0, 195.0, 0.250),
-    vec4<f32>(191.0, 192.0, 191.0, 0.375),
-    vec4<f32>(187.0, 189.0, 188.0, 0.500),
-    vec4<f32>(185.0, 186.0, 186.0, 0.625),
-    vec4<f32>(183.0, 184.0, 184.0, 0.750),
-    vec4<f32>(183.0, 183.0, 183.0, 0.875),
-    vec4<f32>(182.0, 182.0, 182.0, 0.900),
-    vec4<f32>(181.0, 181.0, 181.0, 1.000),
+    vec4<f32>(222.0, 222.0, 222.0, 0.000),
+    vec4<f32>(222.0, 222.0, 222.0, 0.100),
+    vec4<f32>(221.0, 222.0, 222.0, 0.150),
+    vec4<f32>(219.0, 220.0, 219.0, 0.250),
+    vec4<f32>(215.0, 216.0, 215.0, 0.375),
+    vec4<f32>(211.0, 213.0, 212.0, 0.500),
+    vec4<f32>(209.0, 210.0, 210.0, 0.625),
+    vec4<f32>(207.0, 208.0, 208.0, 0.750),
+    vec4<f32>(207.0, 207.0, 207.0, 0.875),
+    vec4<f32>(206.0, 206.0, 206.0, 0.900),
+    vec4<f32>(205.0, 205.0, 205.0, 1.000),
 );
 
 fn light_v3_face_levels(t: f32) -> vec3<f32> {
@@ -142,8 +142,8 @@ fn light_v3_face(p: vec2<f32>, d: f32, normal: vec2<f32>, coverage: f32, grain: 
     let top_glint = smoothstep(0.78, 1.12, inward) * (1.0 - smoothstep(1.45, 2.4, inward));
     let side_glint = smoothstep(1.18, 1.63, inward) * (1.0 - smoothstep(2.0, 2.8, inward));
     let levels = light_v3_face_levels(mix(t, 1.0 - t, press)) - 7.0 * press;
-    let lifted = mix(levels, vec3<f32>(225.0 - 7.0 * press), top_glint * mix(up, down, press));
-    let highlighted = mix(lifted, vec3<f32>(192.0 - 7.0 * press), side_glint * side);
+    let lifted = mix(levels, vec3<f32>(249.0 - 7.0 * press), top_glint * mix(up, down, press));
+    let highlighted = mix(lifted, vec3<f32>(216.0 - 7.0 * press), side_glint * side);
     // Leave room for 8-bit encoding while keeping the material-local grain.
     let encoded = (highlighted + 0.9 * grain) / 255.0;
     let face = vec3<f32>(srgb_to_linear(encoded.r), srgb_to_linear(encoded.g), srgb_to_linear(encoded.b));
@@ -151,9 +151,9 @@ fn light_v3_face(p: vec2<f32>, d: f32, normal: vec2<f32>, coverage: f32, grain: 
     // Calibrated pre-composite rim values. Compensate for the uncovered
     // fraction at the existing AA boundary without changing that coverage.
     let uncovered = 1.0 - coverage;
-    let upper_edge = max(0.0, srgb_to_linear(160.0 / 255.0) - 0.35 * uncovered);
-    let side_edge = max(0.0, srgb_to_linear(140.0 / 255.0) - 1.3 * uncovered * uncovered);
-    let lower_edge = max(0.0, srgb_to_linear(126.0 / 255.0) - 0.045 * uncovered);
+    let upper_edge = max(0.0, srgb_to_linear(184.0 / 255.0) - 0.35 * uncovered);
+    let side_edge = max(0.0, srgb_to_linear(164.0 / 255.0) - 1.3 * uncovered * uncovered);
+    let lower_edge = max(0.0, srgb_to_linear(150.0 / 255.0) - 0.045 * uncovered);
     let edge = mix(upper_edge, lower_edge, press) * up + side_edge * side
         + mix(lower_edge, upper_edge, press) * down;
     let core = 0.64 * up + 0.92 * side + 0.82 * down;
