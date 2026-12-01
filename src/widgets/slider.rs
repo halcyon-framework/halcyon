@@ -149,13 +149,13 @@ pub(crate) fn paint_track_thumb(
     paint_track_thumb_with_edge(cx, rect, color, color, pressed, disabled, z);
 }
 
-pub(super) fn paint_light_track_thumb(
+pub(super) fn paint_stock_track_thumb(
     cx: &mut PaintContext,
     rect: RectF,
     recipe: crate::core::theme::SliderTrackRecipe,
     shadow_layer: ZIndex,
 ) {
-    let (offset, blur, color) = cx.theme.light_control_shadow();
+    let (offset, blur, color) = cx.theme.control_contact_shadow();
     cx.paint_drop_shadow_spread(rect, rect.height * 0.5, offset, 0.0, blur, color, shadow_layer);
     paint_track_thumb_with_edge(cx, rect, recipe.thumb, recipe.thumb_edge, false, false, shadow_layer + 1);
 }
@@ -924,8 +924,8 @@ impl Slider {
         {
             return;
         }
-        if track && cx.theme.slider_track_recipe().is_some() && cx.theme.ordinary_light_control_focus() {
-            cx.paint_light_control_focus(
+        if track && cx.theme.slider_track_recipe().is_some() && cx.theme.ordinary_control_focus() {
+            cx.paint_control_focus(
                 target, target.height * 0.5, f32::INFINITY, captured, LAYER_CONTENT + 6,
             );
             return;
@@ -1065,7 +1065,7 @@ impl Slider {
         };
 
         if let Some(recipe) = recipe.filter(|_| !self.state.disabled) {
-            paint_light_track_thumb(cx, thumb_rect, recipe, 5);
+            paint_stock_track_thumb(cx, thumb_rect, recipe, 5);
         } else {
             paint_track_thumb(
                 cx, thumb_rect, thumb_color, false, self.state.disabled, 5,

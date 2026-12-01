@@ -698,21 +698,21 @@ impl Widget for Checkbox {
         } else { snapped_box };
         let press_val = self.press_t.get();
         let mut composed_fill = bg_color;
-        let mechanical = !full_surface && theme.ordinary_light_checkbox();
+        let mechanical = !full_surface && theme.ordinary_checkbox();
         let glyph_layer = if mechanical { LAYER_CONTENT + 5 } else { LAYER_CONTENT + 2 };
         if mechanical {
             let radius = 2.0_f32.min(bw.min(bh).max(0.0) * 0.5);
-            let recipe = theme.light_checkbox_recipe(check_t, hover_t, press_val, self.state.disabled);
+            let recipe = theme.checkbox_recipe(check_t, hover_t, press_val, self.state.disabled);
             if !integrated {
-                let (offset, blur, color) = theme.light_control_shadow();
+                let (offset, blur, color) = theme.control_contact_shadow();
                 cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
             }
             paint_binary_indicator(cx, surface, radius, &recipe, LAYER_CONTENT + 1);
             if !integrated && !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
-                && theme.ordinary_light_control_focus()
+                && theme.ordinary_control_focus()
             {
                 let clearance = geom.checkmark_inset - geom.checkmark_thickness * 0.5;
-                cx.paint_light_control_focus(surface, radius, clearance, false, glyph_layer - 1);
+                cx.paint_control_focus(surface, radius, clearance, false, glyph_layer - 1);
             }
         } else {
             cx.scene.push_rect(surface, bg_color, 2, cx.scene_key);
@@ -742,7 +742,9 @@ impl Widget for Checkbox {
         // V-shaped checkmark, alpha driven by check_t.
         if check_t > 0.001 {
             let geom_cb = &cx.theme.geometry.checkbox;
-            let mark_color = if self.state.disabled {
+            let mark_color = if self.state.disabled && mechanical {
+                theme.checkbox_disabled_mark()
+            } else if self.state.disabled {
                 theme.colors.surfaces.content
             } else if full_surface {
                 let mut color = crate::core::appearance::contrasted_color(
@@ -1773,7 +1775,7 @@ mod tests {
         let peer_fragment = harness.local_fragment(peer_id).unwrap();
         let root_fragment = harness.local_fragment(root_id).unwrap();
         let check_scene = |nodes: &[SceneNode], progress: f32, hover: f32| {
-            let recipe = theme.light_checkbox_recipe(progress, hover, 0.0, false);
+            let recipe = theme.checkbox_recipe(progress, hover, 0.0, false);
             assert!(nodes.iter().any(|node| matches!(node, SceneNode::RoundedRect(edge)
                 if edge.z_index == LAYER_CONTENT + 1
                     && edge.color == recipe.edge.into() && edge.radius == 2.0)));
@@ -2153,9 +2155,9 @@ mod tests {
                 })
                 .collect()
         }
-        // Keep checking the unchanged flat palette. The Light material and
-        // its retained layout are covered by the check-presentation test.
-        let theme = Theme::dark();
+        // Keep checking the explicitly customized flat palette.
+        let mut theme = Theme::dark();
+        theme.colors.controls.background = theme.colors.controls.background.lighten(0.1);
         let mut binder = FormBinder::new();
         let calls = Rc::new(Cell::new(0));
         let observed = calls.clone();

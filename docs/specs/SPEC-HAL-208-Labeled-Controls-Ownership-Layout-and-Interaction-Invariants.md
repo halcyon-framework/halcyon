@@ -342,3 +342,15 @@ remains unchanged for Dark, integrated and nonstock presentation;
 explicit SwitchAppearance retains its existing full-control
 focus qualification. No duplicate framework cue or new
 interaction policy.
+
+## Stock Dark selector focus continuation (2026-12-01)
+
+**Status: Adopted / Binding.** The current scoped stock Light selector
+focus restoration extends to the corresponding stock Dark mechanical
+appearances under HAL-012. The one required fine indicator-local
+perimeter follows actual current eligible focus, not selected value.
+The earlier no-substitute-ornament exception remains for integrated
+and nonstock appearances. Preserve explicit SwitchAppearance,
+all actual focus/capture authority and PointerDriven suppression.
+This is the narrow HAL-328 section 12.4 projection qualification;
+no new Capture eligibility, full-label or duplicate cue.

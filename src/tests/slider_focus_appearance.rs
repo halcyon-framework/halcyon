@@ -383,14 +383,20 @@ fn slider_focus_appearance_endpoint_growth_preserves_center_and_track() {
         let active = captured.indicator.unwrap().0;
         assert_eq!(bounds, captured_bounds);
         assert_eq!(resting.track, captured.track);
+        assert_eq!(resting.track_fill, captured.track_fill);
+        assert!(resting.track_fill.as_ref().unwrap().contains(&(0.58, Color::from_hex(0x518cb8))));
+        assert_eq!(resting.indicator_color, Some(Color::from_hex(0x45494c)));
+        assert_eq!(captured.indicator_color, resting.indicator_color);
         assert_eq!(idle.center(), active.center());
         assert_eq!(active, idle);
         assert!(active.left() >= bounds.left() && active.right() <= bounds.right());
         assert!(active.top() >= bounds.top() && active.bottom() <= bounds.bottom());
         assert_eq!(captured.cues.len(), 1);
+        assert_eq!(captured.cues[0].color, Color::from_hex(0xbcc2c4));
+        assert!((captured.cues[0].width * 1.5 - 2.0).abs() < 0.001);
         let cue = captured.cues[0].rect;
         assert!(cue.left() >= bounds.left() && cue.right() <= bounds.right());
-        assert!(cue.contains(active.center()));
+        assert_eq!(cue, active);
     }
 }
 

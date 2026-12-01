@@ -187,12 +187,12 @@ pub(crate) fn paint_radio_button(
     let outer_radius = circle_size * geom.checkmark_leg_ratio;
     let border_thickness = geom.border_thickness;
 
-    let mechanical = theme.ordinary_light_radio();
-    let stock_focus = mechanical && theme.ordinary_light_control_focus();
+    let mechanical = theme.ordinary_radio();
+    let stock_focus = mechanical && theme.ordinary_control_focus();
     if mechanical {
         let hover = if state.disabled { 0.0 } else { hover_t };
         let pressed = if state.active { 1.0 } else { 0.0 };
-        let mut recipe = theme.light_checkbox_recipe(0.0, hover, pressed, state.disabled);
+        let mut recipe = theme.checkbox_recipe(0.0, hover, pressed, state.disabled);
         if !state.disabled {
             recipe.edge = if state.active || (focused && !stock_focus) {
                 theme.colors.borders.focus
@@ -200,11 +200,11 @@ pub(crate) fn paint_radio_button(
                 recipe.edge.lerp(theme.colors.borders.focus, hover)
             };
         }
-        let (offset, blur, color) = theme.light_control_shadow();
+        let (offset, blur, color) = theme.control_contact_shadow();
         cx.paint_drop_shadow_spread(circle_rect, outer_radius, offset, 0.0, blur, color, LAYER_CONTENT);
         paint_binary_indicator(cx, circle_rect, outer_radius, &recipe, LAYER_CONTENT + 1);
         if stock_focus && focused && !cx.has_capture() {
-            cx.paint_light_control_focus(
+            cx.paint_control_focus(
                 circle_rect, outer_radius, geom.checkmark_inset, false, LAYER_CONTENT + 5,
             );
         }
@@ -242,7 +242,7 @@ pub(crate) fn paint_radio_button(
         );
         let dot_radius = dot_size * geom.checkmark_leg_ratio;
         if mechanical {
-            let dot = theme.light_radio_dot(state.disabled);
+            let dot = theme.radio_dot(state.disabled);
             cx.scene.push_gradient_rect(dot_rect, dot_radius, &dot, LAYER_CONTENT + 4, None);
         } else {
             cx.scene.push_rounded_rect(
@@ -678,8 +678,9 @@ pub(crate) mod tests {
 
     #[test]
     fn radio_projection_preserves_indicator_label_dot_and_focus_primitives() {
-        let theme = Theme::dark();
-        let light = Theme::light();
+        let mut theme = Theme::dark();
+        theme.colors.controls.background = theme.colors.controls.background.lighten(0.1);
+        let stock_palettes = [Theme::light(), Theme::dark()];
         let timeline = Timeline::new();
         let rect = RectF::new(10.0, 20.0, 160.0, 24.0);
         let id = RadioId(9);
@@ -710,28 +711,35 @@ pub(crate) mod tests {
             assert_eq!(button.label(), label);
             let size = theme.geometry.checkbox.size;
             let circle = RectF::new(rect.x, rect.y + (rect.height - size) / 2.0, size, size);
-            let light_nodes = radio_paint(&timeline, &light, |cx| {
-                button.paint_with_group(cx, rect, &group)
-            });
-            let radius = size * light.geometry.checkbox.checkmark_leg_ratio;
-            assert!(light_nodes.iter().any(|node| matches!(node, SceneNode::RoundedRect(edge)
-                if edge.rect == circle && edge.radius == radius
-                    && edge.color == crate::core::paint::Color::from_hex(0x96989b).into())));
-            let inset = light.geometry.checkbox.checkmark_inset;
-            let dots = light_nodes.iter().filter_map(|node| match node {
-                SceneNode::GradientRect(dot) if dot.z_index == LAYER_CONTENT + 4 => Some(dot),
-                _ => None,
-            }).collect::<Vec<_>>();
-            assert_eq!(dots.len(), usize::from(checked));
-            if let Some(dot) = dots.first() {
-                assert_eq!(dot.rect, RectF::new(circle.x + inset, circle.y + inset, size - 2.0 * inset, size - 2.0 * inset));
-                assert_eq!(dot.gradient.stops[1].color, if disabled {
-                    light.colors.typography.muted
-                } else {
-                    crate::core::paint::Color::from_hex(0x2787cd)
+            for stock in &stock_palettes {
+                let stock_nodes = radio_paint(&timeline, stock, |cx| {
+                    button.paint_with_group(cx, rect, &group)
                 });
+                let edge_color = match (stock.is_dark(), disabled) {
+                    (true, true) => 0x303436,
+                    (true, false) => 0x151718,
+                    (false, _) => 0x96989b,
+                };
+                let radius = size * stock.geometry.checkbox.checkmark_leg_ratio;
+                assert!(stock_nodes.iter().any(|node| matches!(node, SceneNode::RoundedRect(edge)
+                    if edge.rect == circle && edge.radius == radius
+                        && edge.color == crate::core::paint::Color::from_hex(edge_color).into())));
+                let inset = stock.geometry.checkbox.checkmark_inset;
+                let dots = stock_nodes.iter().filter_map(|node| match node {
+                    SceneNode::GradientRect(dot) if dot.z_index == LAYER_CONTENT + 4 => Some(dot),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                assert_eq!(dots.len(), usize::from(checked));
+                if let Some(dot) = dots.first() {
+                    assert_eq!(dot.rect, RectF::new(circle.x + inset, circle.y + inset, size - 2.0 * inset, size - 2.0 * inset));
+                    assert_eq!(dot.gradient.stops[1].color, if disabled {
+                        stock.colors.typography.muted
+                    } else {
+                        crate::core::paint::Color::from_hex(if stock.is_dark() { 0x2c638d } else { 0x2787cd })
+                    });
+                }
+                assert!(!stock_nodes.iter().any(|node| matches!(node, SceneNode::BorderRect(_))));
             }
-            assert!(!light_nodes.iter().any(|node| matches!(node, SceneNode::BorderRect(_))));
             let SceneNode::RoundedRect(border) = &nodes[0] else {
                 panic!()
             };

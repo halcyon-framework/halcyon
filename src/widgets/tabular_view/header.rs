@@ -20,9 +20,9 @@ use crate::core::math::RectF;
 use crate::core::paragraph::TextStyle;
 use crate::core::text_engine::{GlyphRun, TextEngine};
 
-/// Prefer the admitted intermediate face for a stock Light data caption.
+/// Prefer the admitted intermediate face for a stock data caption.
 /// Preserve the existing styled request if that face cannot shape the caption.
-pub(crate) fn shape_light_data_caption(
+pub(crate) fn shape_stock_data_caption(
     text_engine: &mut dyn TextEngine,
     title: &str,
     stock_style: Option<&TextStyle>,
@@ -324,9 +324,17 @@ mod tests {
             .unwrap();
         let mut engine =
             FontManagerTextEngine::with_face_catalog(manager.face_catalog(), regular).unwrap();
-        let style = Theme::light().data_view_title_style().unwrap();
-        assert!(shape_light_data_caption(&mut engine, "Property", None).is_none());
-        let run = shape_light_data_caption(&mut engine, "Property", Some(&style)).unwrap();
-        assert_eq!(run.binding.unwrap().face().font_id(), medium);
+        assert!(shape_stock_data_caption(&mut engine, "Property", None).is_none());
+        for theme in [Theme::light(), Theme::dark()] {
+            let style = theme.data_view_title_style().unwrap();
+            let run = shape_stock_data_caption(&mut engine, "Property", Some(&style)).unwrap();
+            assert_eq!(run.binding.unwrap().face().font_id(), medium);
+        }
+        let mut custom = Theme::dark();
+        custom.typography.font_size += 1.0;
+        assert!(custom.data_view_band_recipe().is_some());
+        assert!(custom.data_view_title_style().is_none());
+        custom.colors.list.header_background = crate::core::paint::Color::from_hex(0x123456);
+        assert!(custom.data_view_band_recipe().is_none());
     }
 }

@@ -2876,9 +2876,10 @@ impl TextField {
         let surface_recipe = ordinary_shell
             .then(|| t.input_surface_recipe(&style))
             .flatten();
-        // The ordinary Light host can contribute a face at CONTENT+3.
-        let above_light_face = self.composite_role && standalone && !t.is_dark();
-        let text_layer = TEXT_FIELD_TEXT_LAYER + u32::from(surface_recipe.is_some() || above_light_face);
+        // A stock host can contribute a face at CONTENT+3.
+        let above_host_face = self.composite_role && standalone
+            && (!t.is_dark() || t.has_input_surface_recipe(&style));
+        let text_layer = TEXT_FIELD_TEXT_LAYER + u32::from(surface_recipe.is_some() || above_host_face);
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
@@ -4420,7 +4421,7 @@ pub(super) fn paint_input_surface_impl(
     };
     let shell_layer = LAYER_CONTENT + u32::from(recipe.is_some());
     if recipe.is_some() {
-        let (offset, blur, color) = cx.theme.light_control_shadow();
+        let (offset, blur, color) = cx.theme.control_contact_shadow();
         cx.paint_drop_shadow_spread(
             RectF::new(bx, by, bw, bh), radius, offset, 0.0, blur, color, LAYER_CONTENT,
         );

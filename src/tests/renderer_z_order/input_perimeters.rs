@@ -68,7 +68,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 SceneNode::RetainedFragment(fragment) => focus_outlines(&fragment.children, clip, out),
                 SceneNode::Clip(clip) => focus_outlines(&clip.children, Some(clip.rect), out),
                 SceneNode::BorderRect(border)
-                    if [Color::from_hex(0x77797b), Color::from_hex(0x55585b)].contains(&border.border_color) =>
+                    if [0x77797b, 0x55585b, 0x8d9396, 0xbcc2c4].map(Color::from_hex).contains(&border.border_color) =>
                 {
                     out.push((border.rect, border.border_color, border.border_width, clip.unwrap()));
                 }
@@ -91,9 +91,11 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
     let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join(format!("target/evidence/mechanical-controls/{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
-    let theme = Theme::light();
     let (width, height) = (440, 400);
-    for scale in [1.0_f32, 1.25, 2.0] {
+    for (dark, scale) in [false, true].into_iter().flat_map(|dark| {
+        [1.0_f32, 1.25, 2.0].into_iter().map(move |scale| (dark, scale))
+    }) {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
         let (mut renderer, compositor, surface) =
             setup_with_size_and_scale(width, height, scale).expect("native Metal");
         assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
@@ -181,7 +183,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let physical_height = (height as f32 * scale) as usize;
         let mut ppm = format!("P6\n{physical_width} {physical_height}\n255\n").into_bytes();
         for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
-        std::fs::write(output.join(format!("light-{scale}x.ppm")), ppm).unwrap();
+        let name = if dark { "dark" } else { "light" };
+        std::fs::write(output.join(format!("{name}-{scale}x.ppm")), ppm).unwrap();
         let pixel = |x: f32, y: f32| {
             let offset = (((y * scale).floor() as usize) * physical_width
                 + (x * scale).floor() as usize) * 4;
@@ -228,10 +231,49 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let background = pixel(thumb.rect.center().x + thumb.rect.width * 2.0, thumb.rect.bottom() + 0.75);
         assert!(shadow[..3].iter().zip(&background[..3]).all(|(a, b)| a < b),
             "real drop-shadow coverage beyond the resting thumb");
+        if dark {
+            let has_ramp = |nodes: &[SceneNode], start, end| {
+                let mut ramps = Vec::new();
+                gradients(nodes, &mut ramps);
+                let matches_color = |actual: crate::core::paint::Color, expected| {
+                    // Settled selector ramps are still evaluated via linear interpolation.
+                    let expected = crate::core::paint::Color::from_hex(expected);
+                    (actual.r - expected.r).abs() <= f32::EPSILON
+                        && (actual.g - expected.g).abs() <= f32::EPSILON
+                        && (actual.b - expected.b).abs() <= f32::EPSILON
+                        && actual.a == expected.a
+                };
+                ramps.iter().any(|ramp| matches_color(ramp.gradient.stops.first().unwrap().color, start)
+                    && matches_color(ramp.gradient.stops.last().unwrap().color, end))
+            };
+            assert!(has_ramp(&locals[0], 0x393c3e, 0x2c2e30));
+            assert!(has_ramp(&locals[0], 0x3f759b, 0x315d7d));
+            assert!(has_ramp(&locals[4], 0x407eaa, 0x2c638d));
+            assert!(has_ramp(&locals[4], 0x79b1d5, 0x2c5d80));
+            assert!(has_ramp(&locals[5], 0x407eaa, 0x2c638d));
+            assert!(has_ramp(&locals[6], 0x191b1c, 0x272a2b));
+            assert!(has_ramp(&locals[8], 0x414547, 0x303335));
+            assert!(has_ramp(&tooltip_scene, 0x383a3b, 0x2d2f30));
+            assert!(has_ramp(&tooltip_scene, 0x555a5c, 0x27292a));
+            for id in [ids[3], range] {
+                let fragment = frames.local_fragment(tree.widget_id_for_node(id).unwrap()).unwrap();
+                let mut ramps = Vec::new();
+                gradients(&fragment, &mut ramps);
+                for (offset, color) in [(0.45, 0x45494c), (0.58, 0x518cb8)] {
+                    assert!(ramps.iter().any(|ramp| ramp.gradient.stops.iter().any(|stop| {
+                        stop.offset == offset && stop.color == crate::core::paint::Color::from_hex(color)
+                    })));
+                }
+            }
+        }
         let tabs = geometry[7];
         let px = 1.0 / scale;
         let [SceneNode::Clip(strip)] = locals[7].as_ref() else { panic!("clipped tab strip") };
         let recipe = theme.tab_bar_recipe().unwrap();
+        if dark {
+            assert_eq!(recipe.selected.edge, crate::core::paint::Color::from_hex(0x4f5456));
+            assert_eq!(recipe.boundary, crate::core::paint::Color::from_hex(0x4b4e50));
+        }
         let mut faces = Vec::new();
         let mut inactive_surfaces = 0;
         let mut bevels = 0;
@@ -272,7 +314,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let y = selected.center().y;
         let left = pixel(selected.x + in_band, y)[0];
         let right = pixel(selected.right() - in_band, y)[0];
-        assert!(left > right + 35, "{scale}x: directional bevel must be visible in the actual edge pixels");
+        let bevel_delta = if dark { 20 } else { 35 };
+        assert!(left > right + bevel_delta, "{name} {scale}x: directional bevel must be visible in the actual edge pixels");
         let top = selected.y + px + 0.5 * bevel_width;
         let base = selected.bottom() - 3.0 * px;
         assert!(pixel(selected.center().x, top)[0] > pixel(selected.center().x, base)[0] + 8,
@@ -280,29 +323,33 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let neutral_top = neighbor.y + 3.0_f32.max(2.5 * px);
         assert!(pixel(neighbor.center().x, neutral_top)[0].abs_diff(pixel(neighbor.center().x, base)[0]) <= 8,
             "{scale}x: inactive faces must remain a quiet plane");
-        for face in &faces {
-            assert!(pixel(face.center().x, face.bottom() - px * 0.5)[0] > 0xc0,
-                "the face meets the rail without a bottom lip at {scale}x");
+        if !dark {
+            for face in &faces {
+                assert!(pixel(face.center().x, face.bottom() - px * 0.5)[0] > 0xc0,
+                    "the face meets the rail without a bottom lip at {scale}x");
+            }
         }
         for pair in faces.windows(2) {
             let [left, right] = pair else { unreachable!() };
             assert!(((right.x - left.right()) * scale).abs() < 0.001);
         }
         let tooltip_x = 286.0;
-        assert_eq!(pixel(tooltip_x, 365.0 + 0.5 / scale), [0xae, 0xb1, 0xb3, 0xff]);
+        let tooltip_edge = if dark { [0x14, 0x16, 0x17, 0xff] } else { [0xae, 0xb1, 0xb3, 0xff] };
+        assert_eq!(pixel(tooltip_x, 365.0 + 0.5 / scale), tooltip_edge);
+        let rail_pixel = if dark { [0x4b, 0x4e, 0x50, 0xff] } else { [0xb5, 0xb9, 0xbc, 0xff] };
         let bottom = (tabs.bottom() * scale).round();
         assert!(strip.children.iter().any(|node| matches!(node, SceneNode::Rect(boundary)
-            if boundary.color == Color::from_hex(0xb5b9bc)
+            if boundary.color == recipe.boundary.into()
                 && (boundary.rect.height * scale - 1.0).abs() < 0.001
                 && (boundary.rect.bottom() * scale - bottom).abs() < 0.001)));
         let divider = (bottom - 0.5) / scale;
         // A pixel centered on the strip's fractional clip boundary is excluded.
         if divider < tabs.bottom() {
-            assert_eq!(pixel(tabs.right() - 3.0, divider), [0xb5, 0xb9, 0xbc, 0xff]);
+            assert_eq!(pixel(tabs.right() - 3.0, divider), rail_pixel);
             for face in &faces {
                 assert!((face.bottom() - (bottom - 1.0) / scale).abs() < 0.001);
                 for x in [face.center().x, face.right() - px * 0.5] {
-                    assert_eq!(pixel(x, divider), [0xb5, 0xb9, 0xbc, 0xff], "one shared rail at {scale}x");
+                    assert_eq!(pixel(x, divider), rail_pixel, "one shared rail at {scale}x");
                 }
             }
         }
@@ -366,7 +413,8 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             );
             let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
             let mut marks = Vec::new();
-            outlines(&frames.local_fragment(owner).unwrap(), Color::from_hex(0x505457), &mut marks);
+            let tab_focus = if dark { 0xa8aeb1 } else { 0x505457 };
+            outlines(&frames.local_fragment(owner).unwrap(), Color::from_hex(tab_focus), &mut marks);
             assert_eq!(marks.len(), 1);
             assert!(faces[1].contains(marks[0].center()));
             outside_clip_unchanged(&rgba, &render(&mut renderer, focused), marks[0]);
@@ -386,7 +434,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             focus_outlines(&focused.scene_root, None, &mut marks);
             assert_eq!(marks.len(), 1);
             let (indicator, color, focus_width, clip) = marks[0];
-            assert_eq!(color, Color::from_hex(0x77797b));
+            assert_eq!(color, Color::from_hex(if dark { 0x8d9396 } else { 0x77797b }));
             assert!((focus_width * scale - 1.0).abs() < 0.001);
             assert_eq!(clip, indicator);
             let focus_pixels = render(&mut renderer, focused);
@@ -405,7 +453,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 focus_outlines(&captured.scene_root, None, &mut marks);
                 assert_eq!(marks.len(), 1);
                 assert_eq!(marks[0].0, indicator);
-                assert_eq!(marks[0].1, Color::from_hex(0x55585b));
+                assert_eq!(marks[0].1, Color::from_hex(if dark { 0xbcc2c4 } else { 0x55585b }));
                 assert!((marks[0].2 * scale - 2.0).abs() < 0.001);
                 assert_eq!(marks[0].3, indicator);
                 outside_clip_unchanged(&focus_pixels, &render(&mut renderer, captured), indicator);
@@ -422,7 +470,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let hidden = tooltip_frames.frame(&mut tooltip_tree, tip,
             Constraints::tight(Size::new(width as f32, height as f32)), &theme, &mut text, &icons);
         let mut outlines_after_hide = Vec::new();
-        outlines(&hidden.scene_root, Color::from_hex(0xaeb1b3), &mut outlines_after_hide);
+        outlines(&hidden.scene_root, Color::from_hex(if dark { 0x141617 } else { 0xaeb1b3 }), &mut outlines_after_hide);
         assert!(outlines_after_hide.is_empty(), "explicit tooltip retires its whole overlay");
 
         if scale == 1.25 {
@@ -464,55 +512,68 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
 fn group_box_recessed_bands_open_under_the_legend_on_metal() {
     use crate::widgets::groupbox::GroupBox;
 
-    let theme = Theme::light();
+    let palettes = [
+        (Theme::light(), [0xc8c6c3, 0xd0cecb, 0xd8d6d3, 0xf6f5f2, 0xe7e6e3, 0xecebe8]),
+        (Theme::dark(), [0x171818, 0x343635, 0x2a2c2b, 0x434543, 0x202121, 0x252625]),
+    ];
+    let rgba = |value: u32| {
+        let [_, r, g, b] = value.to_be_bytes();
+        [r, g, b, 0xff]
+    };
     let (width, height) = (200, 80);
     for scale in [1.0_f32, 1.25, 2.0] {
         let (mut renderer, compositor, surface) =
             setup_with_size_and_scale(width, height, scale).expect("real Metal");
         assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
-        for title in ["Inspector", ""] {
-            let mut tree = WidgetTree::new();
-            let root = tree.create_root(Box::new(GroupBox::empty(title).with_label_size(13.0)), None, 0);
-            let mut harness = RetainedSceneTestHarness::new_at_scale(scale);
-            let mut text = FontManagerTextEngine::new_with_system_ui();
-            let frame = harness.frame(
-                &mut tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
-                &theme, &mut text, &builtin_registry(),
-            );
-            let mut outer = None;
-            visit_scene_nodes(&frame.scene_root, &mut |node| {
-                if let SceneNode::Path(path) = node
-                    && let Some(gradient) = &path.gradient
-                    && gradient.gradient().definition().stops[0].color == crate::core::paint::Color::from_hex(0xc8c6c3)
-                {
-                    outer = Some(gradient.mapping_rect());
-                }
-            });
-            let outer = outer.expect("actual directional exterior band");
-            let mut scene = SceneGraph::new();
-            scene.clear_color = theme.colors.surfaces.base0.into();
-            scene.root = frame.scene_root;
-            let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
-            let px = |value: f32| (value * scale).round() as u32;
-            let pixel = |x, y| pixel_at(&pixels, px(width as f32), x, y);
-            let approx = |sample: [u8; 4], target: [u8; 3]| {
-                assert!(sample[..3].iter().zip(target).all(|(&a, b)| a.abs_diff(b) <= 3), "{sample:?} vs {target:?}");
-            };
-            let top = px(outer.y);
-            let bottom = px(outer.bottom());
-            let x = px(170.0);
-            approx(pixel(x, top), [0xc8, 0xc6, 0xc3]);
-            approx(pixel(x, top + 1), [0xd8, 0xd6, 0xd3]);
-            assert_eq!(pixel(x, top + 3), [0xe7, 0xe6, 0xe3, 0xff]);
-            approx(pixel(x, bottom - 2), [0xf6, 0xf5, 0xf2]);
-            approx(pixel(x, bottom - 1), [0xd0, 0xce, 0xcb]);
-            let gap = px(theme.padding.m + 2.0);
-            if title.is_empty() {
-                approx(pixel(gap, top), [0xc8, 0xc6, 0xc3]);
-                approx(pixel(gap, top + 1), [0xd8, 0xd6, 0xd3]);
-            } else {
-                for y in [top, top + 1] {
-                    assert_eq!(pixel(gap, y), [0xec, 0xeb, 0xe8, 0xff], "unpainted legend opening");
+        for (theme, [outer_top, outer_bottom, inner_top, inner_bottom, fill, canvas]) in &palettes {
+            for title in ["Inspector", ""] {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(
+                    Box::new(GroupBox::empty(title).with_label_size(13.0)), None, 0,
+                );
+                let mut harness = RetainedSceneTestHarness::new_at_scale(scale);
+                let mut text = FontManagerTextEngine::new_with_system_ui();
+                let frame = harness.frame(
+                    &mut tree, root, Constraints::tight(Size::new(width as f32, height as f32)),
+                    theme, &mut text, &builtin_registry(),
+                );
+                let mut outer = None;
+                visit_scene_nodes(&frame.scene_root, &mut |node| {
+                    if let SceneNode::Path(path) = node
+                        && let Some(gradient) = &path.gradient
+                        && gradient.gradient().definition().stops[0].color
+                            == crate::core::paint::Color::from_hex(*outer_top)
+                    {
+                        outer = Some(gradient.mapping_rect());
+                    }
+                });
+                let outer = outer.expect("actual directional exterior band");
+                let mut scene = SceneGraph::new();
+                scene.clear_color = theme.colors.surfaces.base0.into();
+                scene.root = frame.scene_root;
+                let pixels = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+                let px = |value: f32| (value * scale).round() as u32;
+                let pixel = |x, y| pixel_at(&pixels, px(width as f32), x, y);
+                let approx = |sample: [u8; 4], target| {
+                    let target = rgba(target);
+                    assert!(sample[..3].iter().zip(&target[..3]).all(|(&a, &b)| a.abs_diff(b) <= 3), "{sample:?} vs {target:?}");
+                };
+                let top = px(outer.y);
+                let bottom = px(outer.bottom());
+                let x = px(170.0);
+                approx(pixel(x, top), *outer_top);
+                approx(pixel(x, top + 1), *inner_top);
+                assert_eq!(pixel(x, top + 3), rgba(*fill));
+                approx(pixel(x, bottom - 2), *inner_bottom);
+                approx(pixel(x, bottom - 1), *outer_bottom);
+                let gap = px(theme.padding.m + 2.0);
+                if title.is_empty() {
+                    approx(pixel(gap, top), *outer_top);
+                    approx(pixel(gap, top + 1), *inner_top);
+                } else {
+                    for y in [top, top + 1] {
+                        assert_eq!(pixel(gap, y), rgba(*canvas), "unpainted legend opening");
+                    }
                 }
             }
         }
@@ -538,7 +599,7 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         .join(format!("target/evidence/input-perimeters/tag-groupbox-{}", std::process::id()));
     std::fs::create_dir_all(&output).unwrap();
     let mut measurements = Vec::new();
-    for (dark, scale) in [(false, 2.0_f32), (true, 1.0)] {
+    for (dark, scale) in [(false, 2.0_f32), (true, 1.0), (true, 1.25), (true, 2.0)] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
         let (width, height) = (348, 260);
         let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).expect("real Metal");
@@ -587,16 +648,14 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             [0, 1, 2].map(|dx| { let p = (y * physical_width + x + dx) * 4; <[u8; 4]>::try_from(&rgba[p..p + 4]).unwrap() })
         };
         assert_eq!(edge(&idle, tags_rect)[0], edge(&idle, name_rect)[0], "actual chip/dropdown shell above opaque GroupBox");
-        if dark {
-            assert_eq!(edge(&idle, tags_rect), edge(&idle, name_rect));
-        }
         assert_ne!(edge(&idle, tags_rect)[0], edge(&idle, tags_rect)[1]);
-        if !dark {
+        {
             let chip_x = tags_rect.x + theme.geometry.text_field.padding_x;
             let x = (chip_x * scale).round() as usize;
             let y = (tags_rect.center().y * scale).floor() as usize;
             let offset = (y * physical_width + x) * 4;
-            assert_eq!(&idle[offset..offset + 4], &[0xb5, 0xb9, 0xbc, 0xff]);
+            let chip_edge = if dark { [0x1b, 0x1d, 0x1e, 255] } else { [0xb5, 0xb9, 0xbc, 255] };
+            assert_eq!(&idle[offset..offset + 4], &chip_edge);
         }
         let key = |key_code, physical_key, shift, state| RawInputEvent::Key { window_id: WindowId::PRIMARY, time: Instant::now(),
             key_code, physical_key, reservation: None, state, repeat: false,
@@ -619,7 +678,7 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
             }
         };
         click(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains, tags_rect.x + 150.0);
-        if !dark {
+        {
             render(&mut tree, &mut text, &domains, "popup");
             dispatch(&mut app, &mut tree, &mut router, &mut fusion, &mut text, &mut domains,
                 RawInputEvent::PointerMoved {
@@ -629,7 +688,8 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
                 });
             let (_, labels) = render(&mut tree, &mut text, &domains, "checked-and-highlighted");
             let row = |name| labels.iter().find(|label| label.text == name && !label.backgrounds.is_empty()).unwrap();
-            assert_eq!(row("Work").backgrounds[0].color, Color::from_hex(0xeef6fc));
+            let checked = if dark { 0x283b49 } else { 0xeef6fc };
+            assert_eq!(row("Work").backgrounds[0].color, Color::from_hex(checked));
             let popup_chrome = theme.tag_input_chrome(ControlChromeState::Captured, false, true);
             assert_eq!(row("Alpha").backgrounds[0].color, popup_chrome.affordance.into());
             assert_eq!(row("Review").color, theme.colors.typography.muted.into());
@@ -664,7 +724,11 @@ fn tag_input_groupbox_shell_chip_inline_and_joined_real_metal() {
         let (disabled, labels) = render(&mut tree, &mut text, &domains, "disabled");
         assert_eq!(edge(&disabled, tags_rect)[0], edge(&disabled, name_rect)[0]);
         if dark {
-            assert_eq!(edge(&disabled, tags_rect), edge(&disabled, name_rect));
+            let tags = edge(&disabled, tags_rect);
+            let name = edge(&disabled, name_rect);
+            assert_eq!(&tags[..2], &name[..2], "disabled perimeter");
+            assert!(tags[2].iter().zip(name[2]).all(|(a, b)| a.abs_diff(b) <= 1),
+                "disabled interior allows one code value of R-012 physical-position dither");
         }
         assert!(!tree.node(tags).unwrap().widget.wants_scroll());
         assert!(labels.iter().any(|n| n.text == "Work"));
@@ -755,6 +819,7 @@ fn default_input_perimeters_real_metal() {
             };
             let [name_rect, choice_rect, date_rect, tags_rect, spin_rect, notes_rect, calendar_rect, time_rect] = rects;
             let expected = edge(&idle, name_rect);
+            assert_eq!(expected[0], if dark { [0x14, 0x15, 0x16, 255] } else { [0x96, 0x98, 0x9b, 255] });
             assert_ne!(expected[0], expected[1]);
             assert_ne!(expected[1], expected[2]);
             let choice_edge = edge(&idle, choice_rect);
@@ -763,16 +828,14 @@ fn default_input_perimeters_real_metal() {
                 // R-012's bounded display-space dither depends on physical position.
                 assert!(name.iter().zip(choice).all(|(a, b)| a.abs_diff(*b) <= 1));
             }
-            let mut matching = vec![("date", date_rect), ("tags", tags_rect), ("notes", notes_rect)];
+            let mut matching = vec![("date", date_rect), ("tags", tags_rect), ("notes", notes_rect), ("time", time_rect)];
             if !dark {
-                matching.extend([("calendar", calendar_rect), ("time", time_rect)]);
+                matching.push(("calendar", calendar_rect));
             }
             for (name, rect) in matching {
                 let pixels = edge(&idle, rect);
                 assert_eq!(pixels[0], expected[0], "{name} outer edge at {scale}x");
-                if dark {
-                    assert_eq!(pixels, expected, "{name} Dark material");
-                } else {
+                {
                     // Compare the actual AA-composited ramp at the equivalent
                     // physical-row phase of the TextField, allowing its dither.
                     let y = px(rect.y + rect.height * 0.5) as f32 + 0.5;
@@ -809,14 +872,10 @@ fn default_input_perimeters_real_metal() {
             let button_width = theme.geometry.spin_box.button_width;
             let leading_seam = px(spin_rect.x + button_width);
             let trailing_seam = px(spin_rect.right() - button_width);
-            if dark {
-                assert_eq!(pixel(&idle, leading_seam, y), expected[0]);
-                assert_ne!(pixel(&idle, leading_seam - 1, y), expected[0]);
-                assert_eq!(pixel(&idle, trailing_seam - 1, y), expected[0]);
-                assert_ne!(pixel(&idle, trailing_seam, y), expected[0]);
-            } else {
+            {
+                let seam_color = if dark { [0x46, 0x47, 0x49, 255] } else { [0xe7, 0xe8, 0xe9, 255] };
                 for seam in [leading_seam - 1, trailing_seam] {
-                    assert_eq!(pixel(&idle, seam, y), [0xe7, 0xe8, 0xe9, 255]);
+                    assert_eq!(pixel(&idle, seam, y), seam_color);
                     assert_ne!(pixel(&idle, seam - 1, y), expected[0]);
                     assert_ne!(pixel(&idle, seam + 1, y), expected[0]);
                     for x in seam - 1..=seam + 1 {
@@ -920,7 +979,8 @@ fn default_input_perimeters_real_metal() {
             for rect in [date_rect, tags_rect, notes_rect] {
                 assert_eq!(edge(&disabled, rect)[0], disabled_edge[0]);
                 if dark {
-                    assert_eq!(edge(&disabled, rect), disabled_edge);
+                    assert_eq!(&edge(&disabled, rect)[..2], &[disabled_edge[0]; 2],
+                        "the existing emphasized disabled perimeter spans both physical pixels");
                 }
             }
             assert_eq!(ids.map(|id| tree.get_absolute_paint_rect(id).unwrap()), rects);

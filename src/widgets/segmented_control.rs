@@ -230,13 +230,13 @@ impl Widget for SegmentedControl {
         let geom = &cx.theme.geometry.segmented_control;
         let font_size = cx.theme.typography.font_size;
         let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
-        let mechanical = cx.theme.ordinary_light_segmented_control();
+        let reserve_medium = !cx.theme.is_dark() && cx.theme.ordinary_segmented_control();
 
         // Measure each segment
         let mut widths: Vec<f32> = Vec::with_capacity(self.segments.len());
         for seg in &self.segments {
             let run = cx.text_engine.shape(&seg.label, font_size);
-            let width = if mechanical && seg.enabled {
+            let width = if reserve_medium && seg.enabled {
                 cx.text_engine.shape_styled(&seg.label, Some(&medium), font_size)
                     .map_or(run.width, |medium_run| run.width.max(medium_run.width))
             } else {

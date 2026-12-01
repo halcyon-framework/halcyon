@@ -1595,8 +1595,8 @@ impl<'a> PaintContext<'a> {
             .is_none_or(|facts| facts.navigation_cue_eligible())
     }
 
-    /// Paint an already qualified Light focus cue inside the control's own perimeter.
-    pub(crate) fn paint_light_control_focus(
+    /// Paint an already qualified focus cue inside the control's own perimeter.
+    pub(crate) fn paint_control_focus(
         &mut self,
         indicator: RectF,
         radius: f32,
@@ -1616,7 +1616,7 @@ impl<'a> PaintContext<'a> {
         if limit < pixel {
             return;
         }
-        let color = self.theme.light_control_focus_color(captured);
+        let color = self.theme.control_focus_color(captured);
         let width = if captured && limit >= 2.0 * pixel { 2.0 * pixel } else { pixel };
         let corners = crate::core::paint::RoundedCorners::uniform(radius.min(extent * 0.5));
         self.scene.begin_clip(rect, None);

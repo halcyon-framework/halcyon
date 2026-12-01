@@ -167,3 +167,13 @@ authority cue. Preserve low/high/center drag, actual internal
 target, active-handle Z, mapping, values and geometry. Existing
 Dark, explicit product colors and Bar/Pill behavior remain
 unchanged. No adoption of other Draft clauses.
+
+## Stock Dark round-thumb continuation (2026-12-01)
+
+**Status: Adopted / Binding.** The preceding scoped stock Light
+round-thumb material and stable resting geometry law extends to
+the corresponding enabled stock Dark appearance under HAL-012.
+Preserve actual low/high/center drag, focus/capture identity,
+active-handle stacking, mapping, values and geometry. Only the
+palette changes between themes. Dark Bar/Pill and explicit product
+appearance paths remain unchanged; no other Draft scope is adopted.

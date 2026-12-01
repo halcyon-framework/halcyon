@@ -785,7 +785,7 @@ impl Widget for SpinBox {
 
         let cell_integrated = cx.cell_editor_presentation()
             == crate::core::appearance::CellEditorPresentation::CellIntegrated;
-        let defaults = crate::core::theme::ColorSpec::light();
+        let defaults = theme.stock_material_colors();
         let shell_style = theme.input_chrome(button_state);
         let recipe = (!cell_integrated
             && theme.colors.controls.background == defaults.controls.background

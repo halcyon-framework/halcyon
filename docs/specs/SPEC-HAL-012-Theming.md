@@ -1945,3 +1945,251 @@ fractional/2x output, unchanged child allocations and settled reuse.
 Preserve valid earlier custom/Dark evidence; qualify only changed
 optical expectations. No broad replay. The maintainer retains
 subjective visual acceptance.
+
+## One stock mechanical material family — Dark continuation (2026-12-01)
+
+**Status: Adopted / Binding appearance refinement; implementation open.**
+The maintainer accepted the completed Light appearance and requires its
+visual language to become the ordinary stock presentation in both themes.
+Light remains the accepted reference at a28ab16b. Dark uses the same
+geometry, directional relief, hierarchy, real state and lifetime contracts,
+with a matte graphite palette rather than an RGB inversion. This supersedes
+the preceding Light-only admission and preserve-old-Dark appearance clauses
+only for the concrete families enumerated below. Preserve every existing
+working behavior, semantic state and explicit appearance contract.
+
+### 1. Material ownership and scope
+
+Extend the existing Theme-owned recipes and their existing local lowering.
+Select palette values from the actual current theme and relevant resolved
+stock roles; do not create a second Dark widget implementation, public skin
+registry, renderer, feature gate or per-example styling requirement.
+Generalize the existing private Light-specific names/admission helpers where
+they now serve both palettes. Preserve the accepted Light values and all its
+state and custom-admission paths. Dark uses equivalent role-local admission
+against the corresponding stock Dark defaults, not a blanket test of the
+whole Theme. Explicit instance appearances and explicitly configured
+relevant colors/metrics retain their existing precedence and qualified
+fallback. Do not recolor a custom value or claim an unqualified recipe.
+
+The default applies to ordinary stock Theme::dark and Theme::light at each
+existing density, not just Showcase or TODO. The existing Theme replacement,
+density and material policy owners remain authoritative. Do not change
+ButtonMaterialPolicy::Standard/SdfV3 selection, the explicit Button override
+and prepared appearance contract, or the held universal SDF-default proposal.
+The existing Standard Button and DarkV3 material already have mechanical
+relief; preserve their current values and paths in this continuation.
+DropdownMenu's explicitly admitted SDF trigger remains that same consumer.
+Do not adopt a new SDF capability, recolor historical profiles, or modify
+LightV3. The new ordinary palette is not a request for global SDF admission.
+
+Use the same existing bounded gradients, seams, snapped physical border
+widths, rounded clips, local Z ordering, analytic contact shadows and font
+owners. No outer glow, bloom, decorative texture or false depth from geometry
+displacement. No changes to application semantic colors, chart palettes,
+domain state, transactions, event routing or retained scene ownership.
+A palette change must not change hit geometry, density or value mapping.
+Real font measurement changes follow the existing layout authority; theme
+switching must not rebuild or discard working control state.
+
+### 2. Dark palette: canvas, inputs and selectors
+
+All values below are encoded sRGB hex unless an alpha or interpolation is
+stated. Gradient pairs run top to bottom unless another direction is named.
+
+- Main canvas: stock Dark SurfaceColors::base0 is #252625. Retain the other
+  existing global surface, text, semantic, accent, list and plot roles.
+  All additional values below are local recipe values, not global mutations
+  of those roles.
+- GroupBox: fill #202121, exterior band #171818 to #343635, inner band
+  #2A2C2B to #434543. Use the already adopted radius 4, two genuinely gapped
+  one-physical-pixel bands, shared bounded geometry and unframed genuine
+  Medium legend. Preserve real padding, child layout and custom fallback.
+- Ordinary input shell: preserve the existing resolved stock Dark input
+  fill #272829 and affordance #343537 as the recipe inputs. Face gradient
+  #272829 to #1D1F20, inner band #4B4F51 to #2B2D2F, resting exterior
+  #141516. Preserve the existing neutral input affordance interpolation
+  toward the resolved affordance color, current radius, edge width,
+  disabled/error and captured/focused geometry. Stock ordinary Focus color
+  #8D9396; Capture #BCC2C4. Explicit focus and capture inputs, error and
+  semantic browsing/custom/no-match/loading paths retain their real
+  precedence. Preserve the existing InputChrome custom fallback; do not
+  replace a semantic/custom fill with a fixed stock face. The same recipe
+  serves TextField, TextArea, ComboBox, SpinBox, TimePicker, DateTimePicker
+  and TagInput wherever their existing stock shell contract admits it.
+- Shared contact shadow: retain the existing logical offset (0,.75), blur
+  1.5, spread 0 and bounded ordinary casting geometry. Use black alpha .25
+  in Dark; preserve .13 in Light. No independent integrated-cell shadow.
+- Mechanical Checkbox and Radio neutral material: exterior #151718,
+  face #292B2D to #232526, inner band #525759 to #292D2E. Checked Checkbox
+  and selected Radio dot use the subdued blue family #407EAA to #2C638D;
+  checked edge #385C76 and inner band #79B1D5 to #2C5D80. Preserve the
+  actual check/selected interpolation, hover and press feedback, bounded
+  geometry and existing analytic checkmark core, without halo or fronts.
+  For Dark enabled checked marks retain white ink and actual check_t
+  alpha. Dark disabled neutral face is #292B2D to #232526 unchecked,
+  #454A4D to #35393B checked, edge #303436 and inner band #4B4F51 to
+  #303436 for both; use a subdued #92979A checked glyph. Disabled Radio
+  dot retains the existing muted-role modulation. Actual disabled value
+  remains identifiable without an enabled blue affordance.
+- Stock Dark Switch: OFF edge #111314, face #191B1C to #272A2B; enabled
+  ON uses the same checked blue edge and face as Checkbox; disabled ON
+  edge #303436, face #454A4D to #35393B. Preserve existing hover lift,
+  thumb interpolation, disabled thumb modulation and the ordinary round
+  thumb recipe below. Use the already adopted capsule and thumb geometry
+  and current clipping, not the legacy rectangular slider.
+- Scalar Track and enabled round-thumb RangeSlider: fill #518CB8 with the
+  existing track-fill ridge/lowlight modulation; neutral thumb base
+  #45494C, edge base #73787B, through the same existing directional thumb
+  lowering and shadow as Light. Use the existing recessed Track background
+  derived from current Dark surface/border roles. Retain the accepted stable
+  resting thumb material and size during hover, drag and keyboard Capture,
+  with only positions and actual filled extent changing. Preserve Bar/Pill,
+  other Radial behavior, disabled and explicitly configured paths.
+- Ordinary Dark mechanical focus perimeter follows INV-012-NEUTRAL-KEY:
+  Focus #8D9396 at one physical pixel, Capture #BCC2C4 at two physical
+  pixels where the existing extent/clearance admits it, otherwise one.
+  Same actual owner and independent focus facts, no lower-rim mark or
+  full-label enclosure. This does not grant any selector Capture
+  eligibility. Preserve explicit SwitchAppearance and cell focus law.
+- SegmentedControl: neutral face #393C3E to #2C2E30, ordinary edge
+  #141516. Selected face #3F759B to #315D7D, edge #517E9D. Retain the
+  existing disabled interpolation toward neutral, selected surface
+  geometry and actual independent focus. All captions retain Regular
+  shaping and the existing selection-independent measurement reservation.
+
+The HAL-208 and HAL-275 companion amendments extend the scoped current
+selector/track appearance law to Dark. The change to stock focus
+projection qualifies the earlier HAL-328 section 12.4 default-selector
+exception, not its actual keyboard authority, policy, or enclosure
+requirements for other controls.
+
+### 3. Dark navigation and local chrome
+
+TabBar uses the complete accepted directional-bevel contract, with
+unchanged allocations, no individual bottom lip, no blue indicator,
+and common Regular text across active, inactive and focused targets:
+
+- Rail #292B2C to #2C2E2F, common lower edge #4B4E50.
+- Quiet inactive face #292B2C to #2D3031, exterior #3A3D3F;
+  inactive hover #323536 to #36393B, exterior #484D4F. No inner bevel.
+- Selected face #45494C to #35383A, exterior #4F5456.
+  Selected inner bevel runs left-to-right #73787B to #202224. Upper
+  light #787D80 remains through the first bevel width then fades to
+  transparent through the second. Preserve the exact existing
+  1.5-logical snapped bevel and narrow-extent fallback.
+- Adjacent contact shade is black alpha .18 on the left and .26 on
+  the right, fading away from the selected edge within the same two
+  snapped logical units and neighboring face clip. Preserve the
+  current shared rail, upper-rounded/lower-square silhouette and
+  actual active TabId, independently of hover and focus.
+- Separate current keyboard mark #A8AEB1 uses the existing bounded
+  dot/line fallback, with no added layout or focus authority.
+
+Breadcrumb current capsule: edge #232628, face #414547 to #303335,
+inner band #62676A to #282C2E. Retain the existing genuine Medium
+current crumb and actual navigation/overflow behavior.
+
+Tooltip: edge #141617, face #383A3B to #2D2F30, inner band
+#555A5C to #27292A. Preserve radius 4, actual text size/padding,
+bounded clip and current managed/explicit overlay path. The default
+Dark tooltip shadow retains logical offset 1.5, blur 3.5, spread 0,
+black alpha .30; custom shadow values retain their precedence.
+Keep actual tooltip foreground and dwell/dismissal ownership.
+
+### 4. Dark TagInput and DateTimePicker
+
+Tag chips: edge #1B1D1E, inner band #606668 to #292D2F, face
+#414547 to #303537. Preserve the latest vector CLOSE and hover-only
+circular backing. Resting close ink #A5AEB3, hovered ink ordinary
+typography.primary and backing resolved controls.background_hover.
+Retain existing close bounds, validation flash, disabled and all
+custom fallbacks, actual commit/removal ownership. Popup checked
+row fill #283B49 with actual current highlight taking precedence;
+its existing owner-painted check indicator uses the admitted Dark
+mechanical Checkbox palette at the existing row-local geometry.
+No new checkbox mount or selection authority.
+
+DateTimePicker: actual ordinary Dark popup body #242627; column
+headers #383B3D to #2C2F30; footer #343738 to #292C2D; selected
+available targets and Start/End selector use the same Dark
+SegmentedControl selected palette. Range interior #273D4C,
+selected unavailable neutral #36393B with muted ink; preserve all
+current availability, range membership, actual current keyboard
+column/cursor and target policies. The current separate Capture
+cue uses the admitted ordinary input Capture color. Use the
+existing current row-hover role, not a new selected state.
+
+Use the existing real footer operation regions and bounded action
+material. Cancel: edge #232628, face #414547 to #303335; Apply:
+edge #303436, face #4B4E50 to #383C3E; both ordinary inner band
+#62676A to #282C2E. Disabled: edge #303436, face #343638 to
+#292B2D, band #45494C to #252728. Apply the existing local hover
+lift and pressed reverse/darken treatment to those resolved
+values. Retain real eligibility, armed cancellation, draft,
+commit and error policy. No actual Button/SDF mount in the
+popup. Existing Dark scrollbar thumb colors receive the same
+bounded directional thumb gradient where stock-admitted.
+Keep the entire existing popup geometry, seam, placement,
+clipping and scrolling; an integrated trigger remains integrated.
+
+### 5. Dark dense data and integrated controls
+
+Use the shared square data-header material: header #383B3D to
+#292C2E, footer #333638 to #292C2E, one-physical-pixel top
+highlight #55595C within the existing header. PropertyEditor
+Section #34373B to #292C30; SubSection #2B2E32 to #24272A.
+Keep the existing true semantic hover/focus/selection overlays,
+real single seams, no new row cards or zebra policy. Retain
+current stock Dark body backgrounds and pinned tint, and all
+explicit list palette values. TreeView guide ink #565D61 within
+the actual existing guide geometry. DisclosureToggle uses edge
+#191B1C, face #383B3D to #292C2E, band #55595C to #252829;
+preserve its existing bounded sizing and +/- interaction.
+
+Both themes use the actual shared data-caption binding at 475
+for admitted stock column titles and PE Section/SubSection,
+with the current styled and ordinary fallbacks and unchanged
+ordinary Medium meaning. Preserve custom typography and existing
+canonical baseline, measurement/autosize and clipped geometry.
+GroupBox legend and current breadcrumb remain real Medium.
+
+HAL-391 section 23's intrinsic Checkbox and internal-affordance
+continuation extends to stock Dark. Only the admitted natural
+intrinsic non-full-surface indicator receives the mechanical
+material. Integrated neutral ComboBox/SpinBox internal compartments
+use the same admitted Dark input-affordance gradient; preserve
+square semantic fill, actual cell-owned exterior and every
+current non-neutral/disabled/error/browsing/open/custom path.
+No integrated exterior rounded frame, independent shadow or
+focus owner. The special full-cell ListView Bool/Task Planner
+contrast, color and transaction contracts remain unchanged,
+including the >=4.5:1 actual composed checked glyph requirement.
+
+### 6. Completion
+
+The ordinary accepted Light output is the unchanged comparison
+baseline. Extend the existing shared owner tests rather than
+creating a separate Dark test renderer or copying large fixtures.
+Prove actual stock Dark input perimeters, selectors/round thumbs,
+group bands, tab depth and shared rail, TagInput close/removal,
+date popup/range, and dense data/integrated surfaces through
+existing real Metal/retained/input paths. Exercise 1x, 1.25x and
+2x for changed physical boundary families, and both themes in
+existing shared witnesses. Preserve actual disabled, explicit
+custom, focus/capture, selection, editing and cancellation behavior.
+Reuse the qualified Light tests and captures wherever the source
+and claim remain unchanged; requalify changed shared lowerings.
+Full-cell contrast uses the latest actually published retained
+scene, not an empty quiet-frame return.
+
+Verify the ordinary Showcase and TODO native builds and ordinary
+locked WASM checks. Actual normal-scale native Light/Dark toggle
+of Inputs and Controls, DateTimePicker popup, PropertyEditor,
+TreeView/ListView and TODO inspector shall demonstrate the same
+visual grammar, with actual control interaction and stable mounted
+state. Use existing native proof routes, no new shadow app or
+feature-gated production path. Source acceptance and rendered
+evidence do not substitute for the maintainer's subjective optical
+review. No release, remote publication, Website mutation or
+Action System/Toolbar implementation is implied.

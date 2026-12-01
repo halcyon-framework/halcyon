@@ -40,7 +40,7 @@ use crate::model::tabular::row_expansion::{ExpandedHeightPolicy, ExpansionPolicy
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::cell_editor_factory::DefaultCellEditorFactory;
 use crate::widgets::tabular_view::column::{ColumnId, ColumnModel, ColumnScrollDomain};
-use crate::widgets::tabular_view::header::shape_light_data_caption;
+use crate::widgets::tabular_view::header::shape_stock_data_caption;
 use crate::widgets::tabular_view::row::RowId;
 
 use super::body::{
@@ -769,7 +769,7 @@ impl TreeView {
         // Start with header text width.
         let mut max_width: f32 = 0.0;
         if let Some(title) = core.column_titles.get(&column_id) {
-            let run = shape_light_data_caption(text_engine, title, self.header_title_style.as_ref())
+            let run = shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref())
                 .unwrap_or_else(|| text_engine.shape(title, self.font_size));
             max_width = run.width;
         }
@@ -1338,7 +1338,7 @@ impl Widget for TreeView {
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
                 let mut text_y = rect.y + (header_h - run.height) / 2.0;
-                let run = if let Some(styled) = shape_light_data_caption(cx.text_engine, title, title_style.as_ref()) {
+                let run = if let Some(styled) = shape_stock_data_caption(cx.text_engine, title, title_style.as_ref()) {
                     text_y += run.ascent - styled.ascent;
                     styled
                 } else {

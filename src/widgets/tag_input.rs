@@ -16,7 +16,7 @@ use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{Point, RectF, Size, snap_to_physical};
 use crate::core::paint::{
-    ColorStop, GradientDef, GradientKind, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners,
+    Color, ColorStop, GradientDef, GradientKind, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners,
     TextBackgroundSpan,
 };
 use crate::core::paragraph::TextAlign;
@@ -38,8 +38,8 @@ use crate::widgets::scrollbar::ScrollbarV;
 const ROW_HEIGHT: f32 = 24.0;
 const POPUP_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
 
-fn paint_light_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, layer: u32) -> bool {
-    let Some((backing, ink)) = cx.theme.light_tag_chip_close_colors(hovered) else {
+fn paint_chip_close(cx: &mut PaintContext, close: RectF, hovered: bool, layer: u32) -> bool {
+    let Some((backing, ink)) = cx.theme.tag_chip_close_colors(hovered) else {
         return false;
     };
     let Some(icon) = cx.icon_registry.get(IconId::CLOSE) else {
@@ -1513,7 +1513,7 @@ impl Widget for TagInput {
             match self.display_mode {
                 TagDisplayMode::Chips => {
                     let chip_recipe = (self.enabled && !no_match_creating && standalone)
-                        .then(|| t.light_tag_chip_recipe(&style))
+                        .then(|| t.tag_chip_recipe(&style))
                         .flatten();
                     let chip_h = ms.chip_height.min(body.height);
                     let chip_y = rect.y + (rect.height - chip_h) / 2.0;
@@ -1616,7 +1616,7 @@ impl Widget for TagInput {
 
                         let close_hovered = self.hovered_close.as_ref() == Some(entry);
                         let styled_close = raised_chip.is_some() && self.can_interact()
-                            && paint_light_chip_close(cx, close_rect, close_hovered, detail_layer + 2);
+                            && paint_chip_close(cx, close_rect, close_hovered, detail_layer + 2);
                         if !styled_close {
                             if close_hovered {
                                 let bg_size = close_w.min(chip_h) - 2.0;
@@ -2036,7 +2036,7 @@ impl Widget for TagInput {
         let standalone = cx.cell_editor_presentation()
             == crate::core::appearance::CellEditorPresentation::Standalone;
         let style = t.tag_input_chrome(state, self.validation_error, standalone);
-        let checked_fill = standalone.then(|| t.light_tag_popup_checked_fill(&style)).flatten();
+        let checked_fill = standalone.then(|| t.tag_popup_checked_fill(&style)).flatten();
         // The refined indicator has two inset surfaces above its edge.
         // Keep the existing rails and joined perimeter above all row content.
         let popup_chrome_layer = POPUP_TEXT_LAYER + if checked_fill.is_some() { 5 } else { 1 };
@@ -2202,7 +2202,7 @@ impl Widget for TagInput {
 
                         // Keep checkbox state independent of the label font's symbol coverage.
                         let mark_layer = if checked_fill.is_some() {
-                            let recipe = t.light_checkbox_recipe(
+                            let recipe = t.checkbox_recipe(
                                 u8::from(checked).into(), 0.0, 0.0, !enabled || (at_limit && !checked),
                             );
                             paint_binary_indicator(cx, check_rect, 2.0, &recipe, POPUP_TEXT_LAYER + 1);
@@ -2231,12 +2231,17 @@ impl Widget for TagInput {
                         };
                         if checked {
                             if let Some(icon) = cx.icon_registry.get(IconId::CHECK) {
+                                let mark_color = if checked_fill.is_some() && t.is_dark() {
+                                    if enabled { Color::WHITE } else { t.checkbox_disabled_mark() }
+                                } else {
+                                    t.colors.typography.inverse
+                                };
                                 cx.scene.push_icon(
                                     icon,
                                     check_rect.x,
                                     check_rect.y,
                                     check_size,
-                                    t.colors.typography.inverse,
+                                    mark_color,
                                     mark_layer,
                                 );
                             }

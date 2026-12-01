@@ -402,7 +402,7 @@ impl Switch {
         })
     }
 
-    fn paint_light_indicator(&self, cx: &mut PaintContext, track: RectF, recipe: SliderTrackRecipe) {
+    fn paint_stock_indicator(&self, cx: &mut PaintContext, track: RectF, recipe: SliderTrackRecipe) {
         let extent = track.width.min(track.height);
         if extent <= 0.0 || !extent.is_finite() {
             return;
@@ -411,7 +411,7 @@ impl Switch {
         let radius = extent * 0.5;
         let corners = RoundedCorners::uniform(radius);
         let pixel = cx.one_px();
-        let (edge, face) = theme.light_switch_track(
+        let (edge, face) = theme.switch_track_recipe(
             self.state.on, self.hover_t.clamp(0.0, 1.0), self.state.disabled,
         );
         cx.scene.push_rounded_rect(track, edge, corners, LAYER_CONTENT, cx.scene_key);
@@ -422,7 +422,7 @@ impl Switch {
             );
         }
         if let Some(thumb) = self.rounded_thumb(cx, track) {
-            let (offset, blur, color) = theme.light_control_shadow();
+            let (offset, blur, color) = theme.control_contact_shadow();
             let fill = if self.state.disabled {
                 recipe.thumb.lerp(theme.colors.typography.muted, 0.2)
             } else {
@@ -439,9 +439,9 @@ impl Switch {
             cx.scene.end_clip();
         }
         if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
-            && theme.ordinary_light_control_focus()
+            && theme.ordinary_control_focus()
         {
-            cx.paint_light_control_focus(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
+            cx.paint_control_focus(track, radius, f32::INFINITY, false, LAYER_CONTENT + 5);
         }
     }
 }
@@ -525,8 +525,8 @@ impl Widget for Switch {
 
         if let Some(appearance) = self.appearance {
             self.paint_rounded_indicator(cx, snapped_track, appearance);
-        } else if let Some(recipe) = theme.slider_track_recipe().filter(|_| theme.ordinary_light_switch()) {
-            self.paint_light_indicator(cx, snapped_track, recipe);
+        } else if let Some(recipe) = theme.slider_track_recipe().filter(|_| theme.ordinary_switch()) {
+            self.paint_stock_indicator(cx, snapped_track, recipe);
         } else {
             let hover_t = if self.state.disabled {
                 0.0
@@ -1008,7 +1008,7 @@ mod tests {
 
             for scale in [1.0, 1.25, 2.0] {
                 let stock = paint(&Switch::new().with_label("Enabled").with_label_side(side), scale, rect);
-                let SceneNode::Rect(stock_track) = &stock[0] else { panic!("stock track") };
+                let SceneNode::RoundedRect(stock_track) = &stock[0] else { panic!("stock track") };
                 let Some(SceneNode::Text(stock_label)) = stock.last() else { panic!("stock label") };
                 let mut positions = Vec::new();
                 for (on, progress, hover, disabled) in [
@@ -1786,14 +1786,16 @@ mod tests {
     fn switch_thumb_geometry_follows_theme_and_preserves_label() {
         use crate::core::text_engine::TextEngine;
 
-        // Dark retains the existing rectangular, filled-half geometry.
-        let mut custom = Theme::dark();
+        // Explicit product colors retain the existing rectangular geometry.
+        let mut product = Theme::dark();
+        product.colors.controls.background = product.colors.controls.background.lighten(0.1);
+        let mut custom = product.clone();
         custom.geometry.switch.track_width = 46.0;
         custom.geometry.switch.track_height = 22.0;
         custom.geometry.switch.label_gap = 10.0;
 
         for (theme, side) in [
-            (Theme::dark(), LabelSide::Trailing),
+            (product, LabelSide::Trailing),
             (custom, LabelSide::Leading),
         ] {
             let callbacks = Rc::new(Cell::new(0));

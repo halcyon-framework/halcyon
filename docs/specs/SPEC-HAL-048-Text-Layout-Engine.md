@@ -759,3 +759,13 @@ and mounted caption projection require existing focused font-owner
 and PropertyEditor proof. Preserve the existing license and actual
 asset provenance. This clause does not adopt any broader typography
 or variation facility.
+
+## Two stock palettes (2026-12-01)
+
+**Status: Adopted / Binding.** HAL-012's "One stock mechanical material
+family" extends the admitted 475 data-caption face, current genuine
+Medium GroupBox legend and current Breadcrumb capsule to stock Dark.
+Use the same immutable font catalog, bound-text shaping, fallback and
+canonical measurement owners as Light. Preserve explicit typography,
+ordinary Medium meaning, existing Regular and all other font resolution.
+This supersedes only the previous exclusion of Dark for these captions.

@@ -625,3 +625,12 @@ TagInput::new()
 No permanent invariants weakened.
 
 Scoped composite-editor adoption — 2026-10-29: the composite-editor additions and replacements in this document are Binding under the supervising technical reviewer's coordinated adoption, with JC's final ownership and veto retained. The exact three source bindings and adopted scope remain in the retained adoption record. No implementation or conformance result is asserted; all unrelated declared statuses remain unchanged.
+
+## Stock Dark chip continuation (2026-12-01)
+
+**Status: Adopted / Binding.** INV-276-R7's admitted ordinary vector
+CLOSE and hover-only backing, chip relief and popup check material
+extend to stock Dark through HAL-012's corresponding palette.
+Preserve actual geometry, value/transaction ownership, filtering,
+availability, close/removal and custom/disabled/flash fallbacks.
+No new input or selection owner.

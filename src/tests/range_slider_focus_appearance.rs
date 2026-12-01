@@ -290,11 +290,11 @@ fn indicators(presentation: &Presentation, style: TrackDisplayStyle) -> Vec<(Rec
     result
 }
 
-// HAL328 / HAL275: Capture belongs to the range and colors both endpoints.
-// Navigation still identifies its current target; Capture uses no separate halo.
+// Nonstock material keeps its existing value/authority paint branch.
 #[test]
 fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
-    let theme = Theme::dark();
+    let mut theme = Theme::dark();
+    theme.colors.controls.background = theme.colors.controls.background.lighten(0.1);
     for style in [
         TrackDisplayStyle::Track,
         TrackDisplayStyle::Bar,
@@ -348,55 +348,37 @@ fn range_slider_focus_appearance_capture_enlarges_both_round_thumbs() {
     }
 }
 
-// The ordinary Light material stays fixed throughout endpoint interaction.
+// Each stock palette keeps the same material throughout endpoint interaction.
 #[test]
 fn range_slider_focus_appearance_pointer_release_preserves_widget_activity() {
-    let theme = Theme::default();
-    for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Radial] {
-        for mode in [
-            None,
-            Some(KeyboardAuthorityMode::Navigation),
-            Some(KeyboardAuthorityMode::Capture),
-        ] {
-            for pressed in [RangeHandle::Low, RangeHandle::High] {
-                let at_endpoints = |gesture| range_scene_after_pointer(
-                    &theme, style, mode, 0.0, 100.0, RangeHandle::Low, false, gesture,
-                );
-                let (resting, bounds) = at_endpoints(None);
-                let (dragging, dragging_bounds) = range_scene_after_pointer(
-                    &theme,
-                    style,
-                    mode,
-                    0.0,
-                    100.0,
-                    RangeHandle::Low,
-                    false,
-                    Some((pressed, false)),
-                );
-                let (released, released_bounds) = range_scene_after_pointer(
-                    &theme,
-                    style,
-                    mode,
-                    0.0,
-                    100.0,
-                    RangeHandle::Low,
-                    false,
-                    Some((pressed, true)),
-                );
-                assert_eq!(bounds, dragging_bounds);
-                assert_eq!(bounds, released_bounds);
-                let idle = indicators(&resting, style);
-                let active = indicators(&dragging, style);
-                assert_eq!(active, idle);
-                let expected = Color::from_hex(0xf1f2f2);
-                for (_, color) in &active {
-                    assert_eq!(*color, expected);
+    for (theme, thumb) in [(Theme::light(), 0xf1f2f2), (Theme::dark(), 0x45494c)] {
+        for style in [TrackDisplayStyle::Track, TrackDisplayStyle::Radial] {
+            for mode in [
+                None,
+                Some(KeyboardAuthorityMode::Navigation),
+                Some(KeyboardAuthorityMode::Capture),
+            ] {
+                for pressed in [RangeHandle::Low, RangeHandle::High] {
+                    let at_endpoints = |gesture| range_scene_after_pointer(
+                        &theme, style, mode, 0.0, 100.0, RangeHandle::Low, false, gesture,
+                    );
+                    let (resting, bounds) = at_endpoints(None);
+                    let (dragging, dragging_bounds) = at_endpoints(Some((pressed, false)));
+                    let (released, released_bounds) = at_endpoints(Some((pressed, true)));
+                    assert_eq!(bounds, dragging_bounds);
+                    assert_eq!(bounds, released_bounds);
+                    let idle = indicators(&resting, style);
+                    let active = indicators(&dragging, style);
+                    assert_eq!(active, idle);
+                    for (_, color) in &active {
+                        assert_eq!(*color, Color::from_hex(thumb));
+                    }
+                    assert_eq!(dragging.thumb_materials, resting.thumb_materials);
+                    assert_eq!(dragging.fill, resting.fill);
+                    assert_eq!(released.cues.len(), usize::from(mode.is_some()));
+                    assert_eq!(dragging.cues.len(), usize::from(mode.is_some()));
+                    assert_eq!(indicators(&released, style), idle);
                 }
-                assert_eq!(dragging.thumb_materials, resting.thumb_materials);
-                assert_eq!(dragging.fill, resting.fill);
-                assert_eq!(released.cues.len(), usize::from(mode.is_some()));
-                assert_eq!(dragging.cues.len(), usize::from(mode.is_some()));
-                assert_eq!(indicators(&released, style), idle);
             }
         }
     }

@@ -2796,7 +2796,7 @@ impl ComboBox {
             }
             cx.scene.end_clip();
         } else if let Some(recipe) = &surface_recipe {
-            let (offset, blur, color) = t.light_control_shadow();
+            let (offset, blur, color) = t.control_contact_shadow();
             cx.paint_drop_shadow_spread(
                 snapped, radius, offset, 0.0, blur, color, layer_offset + LAYER_CONTENT,
             );

@@ -1632,7 +1632,9 @@ impl Widget for DateTimePicker {
                     .all(f32::is_finite)
                 {
                     let accent = theme.colors.accents.primary;
-                    let cue = if !theme.is_dark() && accent == crate::core::theme::ColorSpec::light().accents.primary {
+                    let cue = if accent == theme.stock_material_colors().accents.primary
+                        && (!theme.is_dark() || theme.has_input_surface_recipe(&style))
+                    {
                         style.chrome.focus_color
                     } else {
                         accent

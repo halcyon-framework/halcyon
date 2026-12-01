@@ -3402,9 +3402,6 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
     let mut captures = 0;
     for (theme_name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
         for scale in [1.0_f32, 1.25, 2.0] {
-            if scale == 1.25 && theme_name == "dark" {
-                continue;
-            }
             let (width, height) = (1100, 900);
             let (mut renderer, compositor, surface) =
                 setup_with_size_and_scale(width, height, scale).expect("DateTimePicker proof requires Metal");
@@ -3412,7 +3409,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
             renderer.text_engine_mut().set_scale(scale);
             for (mode, value) in values {
                 if (scale == 1.25 && mode != "date-range")
-                    || (mode == "unavailable-date" && (theme_name != "light" || scale != 2.0))
+                    || (mode == "unavailable-date" && scale != 2.0)
                 {
                     continue;
                 }
@@ -3479,11 +3476,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                     assert!(popup.bottom() <= anchor.y - offset.1 + 1.0 / scale);
                 }
                 let mut counts = [0, 0];
-                let trigger_cue = if theme.is_dark() {
-                    theme.colors.accents.primary
-                } else {
-                    theme.ordinary_input_chrome(ControlChromeState::Captured).chrome.focus_color
-                };
+                let trigger_cue = theme.ordinary_input_chrome(ControlChromeState::Captured).chrome.focus_color;
                 check_chrome(&opened.scene_root, theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
                     trigger_cue, scale, &mut counts);
                 assert_eq!(counts, [2, 1], "{theme_name} {mode} {scale}x: exterior fragments and actual capture cue");
@@ -3491,11 +3484,19 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                 scene.push_retained_fragment(opened.scene_root.into());
                 let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene.build(), scale);
                 assert!(rgba.chunks_exact(4).filter(|p| p[..3] != [0, 0, 0]).count() > 1000);
-                if theme_name == "light" && matches!(mode, "date-range" | "unavailable-date") {
+                if matches!(mode, "date-range" | "unavailable-date") {
                     let nodes = &clip.children;
-                    let header = gradient_rect(nodes, 0xf4f5f5, 0xe8eaeb);
-                    let footer = gradient_rect(nodes, 0xf4f5f5, 0xe7e9ea);
-                    let selected = gradient_rect(nodes, 0xa2d1f1, 0x79b5e4);
+                    let (header, footer, selected, capture, range, range_pixel, apply, cancel) =
+                        if theme.is_dark() {
+                            ((0x383b3d, 0x2c2f30), (0x343738, 0x292c2d), (0x3f759b, 0x315d7d),
+                             0xbcc2c4, 0x273d4c, [39, 61, 76, 255], (0x4b4e50, 0x383c3e), (0x414547, 0x303335))
+                        } else {
+                            ((0xf4f5f5, 0xe8eaeb), (0xf4f5f5, 0xe7e9ea), (0xa2d1f1, 0x79b5e4),
+                             0x55585b, 0xe3f1fb, [227, 241, 251, 255], (0xe7e8e8, 0xcdcdcd), (0xfafafa, 0xe8e9ea))
+                        };
+                    let header = gradient_rect(nodes, header.0, header.1);
+                    let footer = gradient_rect(nodes, footer.0, footer.1);
+                    let selected = gradient_rect(nodes, selected.0, selected.1);
                     let pixel = |x: f32, y: f32| {
                         let index = (((y * scale).floor() as usize * (width as f32 * scale) as usize)
                             + (x * scale).floor() as usize) * 4;
@@ -3508,7 +3509,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                         assert!(high[0] > low[0] && high[3] == 255 && low[3] == 255,
                             "real material ramp {band:?}: {high:?}, {low:?}");
                     }
-                    let capture = Color::from_hex(0x55585b);
+                    let capture = Color::from_hex(capture);
                     assert!(find_node(nodes, &|node| matches!(node, SceneNode::Rect(rect)
                         if rect.color == capture && (rect.rect.height * scale - 1.0).abs() < 0.001)).is_some());
                     assert!(find_node(nodes, &|node| matches!(node, SceneNode::BorderRect(rect)
@@ -3518,16 +3519,16 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                     } else {
                         theme.colors.typography.primary.into()
                     };
-                    let apply = find_node(nodes, &|node| matches!(node, SceneNode::Text(label)
+                    let apply_label = find_node(nodes, &|node| matches!(node, SceneNode::Text(label)
                         if label.text == "Apply" && label.color == apply_color));
-                    assert!(apply.is_some());
+                    assert!(apply_label.is_some());
                     if mode == "date-range" {
-                        let range = Color::from_hex(0xe3f1fb);
+                        let range = Color::from_hex(range);
                         let Some(SceneNode::Rect(cell)) = find_node(nodes, &|node| {
                             matches!(node, SceneNode::Rect(rect) if rect.color == range)
                         }) else { panic!("continuous range fill"); };
-                        assert_eq!(pixel(cell.rect.x + 4.0, cell.rect.bottom() - 3.0), [227, 241, 251, 255]);
-                        gradient_rect(nodes, 0xe7e8e8, 0xcdcdcd);
+                        assert_eq!(pixel(cell.rect.x + 4.0, cell.rect.bottom() - 3.0), range_pixel);
+                        gradient_rect(nodes, apply.0, apply.1);
                     } else {
                         let muted: Color = theme.date_time_popup_recipe().unwrap().unavailable.into();
                         let Some(SceneNode::RoundedRect(cell)) = find_node(nodes, &|node| {
@@ -3537,7 +3538,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                             if label.text == "2" && cell.rect.contains(label.position)
                                 && label.color == theme.colors.typography.muted.into())).is_some());
                     }
-                    gradient_rect(nodes, 0xfafafa, 0xe8e9ea);
+                    gradient_rect(nodes, cancel.0, cancel.1);
                 }
                 let mut ppm = format!("P6\n{} {}\n255\n", (width as f32 * scale) as u32, (height as f32 * scale) as u32).into_bytes();
                 for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
@@ -3548,7 +3549,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
             }
         }
     }
-    assert_eq!(captures, 44);
+    assert_eq!(captures, 48);
 }
 
 #[cfg(target_os="macos")]
@@ -7477,6 +7478,12 @@ fn visit_scene_nodes(nodes: &[SceneNode], visit: &mut impl FnMut(&SceneNode)) {
 
 #[test]
 fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
+    for theme in [Theme::light(), Theme::dark()] {
+        assert_tag_input_popup_removal(theme);
+    }
+}
+
+fn assert_tag_input_popup_removal(theme: Theme) {
     const TARGET_WIDTH: u32 = 400;
     const TARGET_HEIGHT: u32 = 200;
     const SCALE: f32 = 2.0;
@@ -7501,12 +7508,11 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);
     let tag_node = tree.add_child(root, Box::new(tag), None, 0);
-    let theme = Theme::light();
     let icons = builtin_registry();
     let mut harness = RetainedSceneTestHarness::new();
     let constraints = Constraints::tight(Size::new(TARGET_WIDTH as f32, TARGET_HEIGHT as f32));
-    let close_idle: Color = theme.light_tag_chip_close_colors(false).unwrap().1.into();
-    let (hover_fill, close_hover) = theme.light_tag_chip_close_colors(true).unwrap();
+    let close_idle: Color = theme.tag_chip_close_colors(false).unwrap().1.into();
+    let (hover_fill, close_hover) = theme.tag_chip_close_colors(true).unwrap();
     let hover_fill: Color = hover_fill.unwrap().into();
     let close_hover: Color = close_hover.into();
     let mut paint = |tree: &mut WidgetTree,
@@ -7575,7 +7581,9 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
                 assert_eq!(*color, hover_fill);
             }
             let ink = pixel_at(&pixels, physical_width, (close.x * SCALE) as u32, (close.y * SCALE) as u32);
-            assert!(ink[..3].iter().all(|&channel| channel < 130), "visible close cross: {ink:?}");
+            assert!(ink[..3].iter().all(|&channel| {
+                if theme.is_dark() { channel > 140 } else { channel < 130 }
+            }), "visible close cross: {ink:?}");
         }
         for (label, origin) in rows {
             let background = pixel_at(
@@ -7589,18 +7597,22 @@ fn tag_input_open_filter_and_chip_delete_keep_surface_renderable() {
             let mut center_ink = 0;
             for y in 3..21 {
                 for x in 0..theme.typography.font_size.ceil() as u32 {
-                    let ink = rgb_distance(
-                        pixel_at(
-                            &pixels,
-                            physical_width,
-                            ((check_x + x as f32) * SCALE) as u32,
-                            ((origin.y + y as f32) * SCALE) as u32,
-                        ),
-                        background,
-                    ) > 50;
+                    let pixel = pixel_at(
+                        &pixels,
+                        physical_width,
+                        ((check_x + x as f32) * SCALE) as u32,
+                        ((origin.y + y as f32) * SCALE) as u32,
+                    );
+                    let distance = rgb_distance(pixel, background);
+                    let ink = if theme.is_dark() { distance > 18 } else { distance > 50 };
                     border_ink += usize::from(ink);
                     if (5..9).contains(&x) && (10..14).contains(&y) {
-                        center_ink += usize::from(ink);
+                        let glyph = if theme.is_dark() {
+                            pixel[..3].iter().all(|&channel| channel > 200)
+                        } else {
+                            ink
+                        };
+                        center_ink += usize::from(glyph);
                     }
                 }
             }
@@ -8166,7 +8178,6 @@ mod cell_integrated_chrome_tests {
         let mut receipts = Vec::new();
         for scale in [1.0_f32, 2.0, 1.5, 1.25] {
             for hierarchical in [false, true] {
-                if scale == 1.25 && hierarchical { continue; }
                 let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 240, scale).expect("actual Metal");
                 assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
                 let mut tree = WidgetTree::new();
@@ -8175,6 +8186,52 @@ mod cell_integrated_chrome_tests {
                 let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])), None, 0);
                 let mut domains = InteractionDomains::new(); let mut router = EventRouter::new();
                 let mut h = RetainedSceneTestHarness::new();
+                if scale != 1.5 {
+                    if hierarchical {
+                        tree.node_mut(view).unwrap().widget.as_any_mut().downcast_mut::<TreeView>()
+                            .unwrap().set_column_title(column, "Value");
+                    }
+                    tree.process_composite_choice_work(
+                        &mut router, domains.primary_state_mut(), renderer.text_engine_mut(), 0,
+                    );
+                    let target = renderer.custom_render_target_snapshot(surface).unwrap();
+                    let dark = h.frame_with_optional_custom_render_target(
+                        &mut tree, root, Constraints::tight(Size::new(360.0, 240.0)),
+                        &Theme::dark(), renderer.text_engine_mut(), &builtin_registry(),
+                        Some(target), Some((&domains, WindowId::PRIMARY)),
+                    );
+                    let mut has_caption = false;
+                    let mut has_disclosure = false;
+                    let mut has_guides = false;
+                    visit_scene_nodes(&dark.scene_root, &mut |node| match node {
+                        SceneNode::Text(text) if text.text == "Value" => {
+                            let binding = text.binding.as_ref().unwrap().face();
+                            assert_eq!(ttf_parser::Face::parse(binding.data(), 0).unwrap().weight().to_number(), 475);
+                            has_caption = true;
+                        }
+                        SceneNode::RoundedRect(edge) if edge.color == Color::from_hex(0x191b1c) => {
+                            has_disclosure = true;
+                        }
+                        SceneNode::Path(path) if path.color == Color::from_hex(0x565d61) => {
+                            has_guides = true;
+                        }
+                        _ => {}
+                    });
+                    assert!(has_caption, "actual stock Dark header caption");
+                    if hierarchical {
+                        assert!(has_disclosure && has_guides, "actual stock Dark tree decorations");
+                    }
+                    let rgba = pixels(&mut renderer, &compositor, surface, &dark, scale);
+                    let view_rect = tree.get_absolute_paint_rect(view).unwrap();
+                    let x = ((view_rect.right() - 12.0) * scale).floor() as u32;
+                    let y = (view_rect.y * scale).round() as u32;
+                    let pixel = pixel_at(&rgba, (360.0 * scale) as u32, x, y);
+                    assert!(pixel[..3].iter().zip([0x55, 0x59, 0x5c]).all(|(a, b)| a.abs_diff(b) <= 1),
+                        "one-physical-pixel Dark header highlight at {scale}x: {pixel:?}");
+                    save(&directory, if hierarchical { "tree-dark" } else { "property-dark" }, &rgba, scale);
+                    tree.mark_subtree_dirty(root);
+                }
+                if scale == 1.25 && hierarchical { continue; }
                 let initial = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
                 if !hierarchical {
                     let node = tree.children(body).into_iter().find(|id| {

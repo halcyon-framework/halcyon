@@ -50,7 +50,7 @@ use crate::engines::hierarchical::VisibleRow;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::disclosure_toggle::DisclosureToggle;
 use crate::widgets::tabular_view::column::ColumnId;
-use crate::widgets::tabular_view::header::shape_light_data_caption;
+use crate::widgets::tabular_view::header::shape_stock_data_caption;
 
 use super::core::{ColumnIntent, EditIntent, PEIntent, PropertyEditorCore, TreeIntent};
 use crate::engines::cell_mechanics::EditOutcome;
@@ -600,7 +600,7 @@ impl Widget for PropertyEditorBody {
                         let max_w =
                             label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
                         if max_w > 0.0 && !vr.label.is_empty() {
-                            let run = shape_light_data_caption(
+                            let run = shape_stock_data_caption(
                                 cx.text_engine,
                                 &vr.label,
                                 band_title_style.as_ref(),
@@ -1634,36 +1634,42 @@ mod text_z_order_tests {
 
         let mut harness = RetainedSceneTestHarness::new();
         let mut text_engine = FontManagerTextEngine::new();
-        let frame = harness.frame(
-            &mut tree,
-            root,
-            Constraints::tight(Size::new(360.0, 160.0)),
-            &Theme::default(),
-            &mut text_engine,
-            &IconRegistry::new(&[]),
-        );
-
-        let mut texts = Vec::new();
-        let mut bands = Vec::new();
-        collect(&frame.scene_root, &mut texts, &mut bands);
-        for (caption, top, bottom, layer) in [
-            ("Property", 0xf5f6f6, 0xe1e3e5, LAYER_CONTENT),
-            ("Section", 0xeceeef, 0xdde0e2, LAYER_CONTENT - 1),
-            ("SubSection", 0xf3f4f4, 0xe7e9ea, LAYER_CONTENT - 1),
+        for (theme, colors) in [
+            (Theme::light(), [(0xf5f6f6, 0xe1e3e5), (0xeceeef, 0xdde0e2), (0xf3f4f4, 0xe7e9ea)]),
+            (Theme::dark(), [(0x383b3d, 0x292c2e), (0x34373b, 0x292c30), (0x2b2e32, 0x24272a)]),
         ] {
-            let text = texts.iter().find(|text| text.text == caption).unwrap();
-            let binding = text.binding.as_ref().unwrap().face();
-            let face = ttf_parser::Face::parse(binding.data(), 0).unwrap();
-            assert_eq!(face.weight().to_number(), 475);
-            assert!(!face.is_variable() && !face.is_italic());
-            let band = bands.iter().find(|band| {
-                band.z_index == layer
-                    && band.gradient.stops[0].color == Color::from_hex(top)
-                    && band.gradient.stops[1].color == Color::from_hex(bottom)
-            }).unwrap();
-            assert_eq!(band.rect.width, 360.0);
-            assert_eq!(band.radius, 0.0);
-            assert!(band.z_index < text.z_index);
+            tree.mark_subtree_dirty(root);
+            let frame = harness.frame(
+                &mut tree,
+                root,
+                Constraints::tight(Size::new(360.0, 160.0)),
+                &theme,
+                &mut text_engine,
+                &IconRegistry::new(&[]),
+            );
+
+            let mut texts = Vec::new();
+            let mut bands = Vec::new();
+            collect(&frame.scene_root, &mut texts, &mut bands);
+            for ((caption, layer), (top, bottom)) in [
+                ("Property", LAYER_CONTENT),
+                ("Section", LAYER_CONTENT - 1),
+                ("SubSection", LAYER_CONTENT - 1),
+            ].into_iter().zip(colors) {
+                let text = texts.iter().find(|text| text.text == caption).unwrap();
+                let binding = text.binding.as_ref().unwrap().face();
+                let face = ttf_parser::Face::parse(binding.data(), 0).unwrap();
+                assert_eq!(face.weight().to_number(), 475);
+                assert!(!face.is_variable() && !face.is_italic());
+                let band = bands.iter().find(|band| {
+                    band.z_index == layer
+                        && band.gradient.stops[0].color == Color::from_hex(top)
+                        && band.gradient.stops[1].color == Color::from_hex(bottom)
+                }).unwrap();
+                assert_eq!(band.rect.width, 360.0);
+                assert_eq!(band.radius, 0.0);
+                assert!(band.z_index < text.z_index);
+            }
         }
     }
 }

@@ -1089,7 +1089,7 @@ mod tests {
                     .iter()
                     .filter_map(|node| match node {
                         SceneNode::RoundedRect(circle)
-                            if circle.z_index == 2
+                            if circle.z_index == crate::core::paint::LAYER_CONTENT + 1
                                 && circle.rect.width == theme.geometry.checkbox.size =>
                         {
                             Some(circle.color)
@@ -1098,13 +1098,9 @@ mod tests {
                     })
                     .collect();
                 let highlight = crate::core::scene::Color::from(theme.colors.borders.focus);
-                let resting = crate::core::scene::Color::from(theme.colors.borders.default);
+                let resting = crate::core::scene::Color::from_hex(if theme.is_dark() { 0x151718 } else { 0x96989b });
                 assert_eq!(borders.len(), 3);
-                for (actual, expected) in borders.iter().zip([
-                    highlight,
-                    if navigation { highlight } else { resting },
-                    resting,
-                ]) {
+                for (actual, expected) in borders.iter().zip([highlight, resting, resting]) {
                     for (actual, expected) in [actual.r, actual.g, actual.b, actual.a]
                         .into_iter()
                         .zip([expected.r, expected.g, expected.b, expected.a])
@@ -1130,10 +1126,22 @@ mod tests {
                     cues.is_empty(),
                     "default radio options emit no enclosing rectangle"
                 );
+                let focus = fragment.iter().filter_map(|node| match node {
+                    SceneNode::Clip(clip) => clip.children.iter().find_map(|node| match node {
+                        SceneNode::BorderRect(outline)
+                            if outline.border_color == theme.control_focus_color(false).into() => Some(clip.rect),
+                        _ => None,
+                    }),
+                    _ => None,
+                }).collect::<Vec<_>>();
+                assert_eq!(focus.len(), usize::from(navigation));
+                if let Some(mark) = focus.first() {
+                    assert!((mark.center().y - (rect.y + rows[1].top + rows[1].height * 0.5)).abs() <= 0.5);
+                }
                 let dots = fragment
                     .iter()
                     .filter_map(|node| match node {
-                        SceneNode::RoundedRect(dot) if dot.z_index == 4 => Some(dot),
+                        SceneNode::GradientRect(dot) if dot.z_index == crate::core::paint::LAYER_CONTENT + 4 => Some(dot),
                         _ => None,
                     })
                     .collect::<Vec<_>>();
@@ -1149,7 +1157,7 @@ mod tests {
                         size - 2.0 * inset,
                     )
                 );
-                assert_eq!(dots[0].color, theme.colors.accents.primary.into());
+                assert_eq!(dots[0].gradient, theme.radio_dot(false));
                 let node = tree.node(group_node).unwrap();
                 assert_eq!((node.id, node.widget.id(), node.layout_epoch), identity);
                 assert_eq!(tree.get_absolute_paint_rect(group_node).unwrap(), rect);
@@ -1195,7 +1203,8 @@ mod tests {
         use std::sync::Arc;
         use std::time::Instant;
 
-        let theme = Theme::dark();
+        let mut theme = Theme::dark();
+        theme.colors.controls.background = theme.colors.controls.background.lighten(0.1);
         let mut text = FontManagerTextEngine::new();
         let mut group = RadioGroup::with_labeled_options(
             RadioGroupId(1),

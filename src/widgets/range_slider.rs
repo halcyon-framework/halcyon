@@ -23,7 +23,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::slider::{
-    SliderDomain, paint_light_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well,
+    SliderDomain, paint_stock_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well,
 };
 
 // ============================================================================
@@ -503,7 +503,7 @@ impl RangeSlider {
         let (accent, accent_hover) = theme.track_accent_colors(cx.has_capture());
         let (rest_accent, rest_hover) = theme.track_accent_colors(false);
         let recipe = theme.slider_track_recipe()
-            .filter(|_| !self.disabled && theme.ordinary_light_control_focus());
+            .filter(|_| !self.disabled && theme.ordinary_control_focus());
         let scale = cx.scale_factor;
         let aligned_legacy = recipe.is_none() && self.aligned_parts.is_some();
 
@@ -609,7 +609,7 @@ impl RangeSlider {
             // Keep the entire active handle above the other, including its material.
             let z = if handle == active_or_focused { 8 } else { 5 };
             if let Some(recipe) = recipe {
-                paint_light_track_thumb(cx, thumb_rect, recipe, z);
+                paint_stock_track_thumb(cx, thumb_rect, recipe, z);
                 continue;
             }
             let painted_thumb = if enlarge_thumbs {
@@ -641,7 +641,7 @@ impl RangeSlider {
         }
         if recipe.is_some() && (cx.has_capture() || cx.has_focus_cue()) {
             let thumb = if self.focused_handle == RangeHandle::Low { low_thumb } else { high_thumb };
-            cx.paint_light_control_focus(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), 11);
+            cx.paint_control_focus(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), 11);
         }
 
         // Paint label text after track

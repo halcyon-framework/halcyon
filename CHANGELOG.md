@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Dark mechanical materials** — Extend the stock control, navigation, popup and data surfaces to a graphite palette through the same material recipes as Light.
 - **Light selector details** — Replace the dark lower focus marks with a fine neutral perimeter on selectors and round slider thumbs. Smooth the Checkbox checkmark and show a background behind the TagInput chip close mark only on hover.
 - **Light caption weights** — Keep SegmentedControl captions the same weight across selection and use the lighter 475 face for stock data column headers.
 - **Light canvas and grouping** — Warm the main canvas, give GroupBox recessed relief and an unframed Medium legend, refine TagInput chip close affordances, and lighten PropertyEditor captions with a dedicated genuine 475 face.

@@ -524,3 +524,14 @@ prepared-edge, full-cell Bool, TODO completion/availability and
 abutting-pane requirements; the common stock Light header
 material is the new shared rest background under section 21.1.
 Explicit product palettes and Dark remain authoritative.
+
+## Stock Dark intrinsic cell-editor continuation (2026-12-01)
+
+**Status: Adopted / Binding.** Section 23's precisely scoped natural
+intrinsic Checkbox, neutral internal ComboBox/SpinBox affordance,
+shared data-header and separately enclosed DateTimePicker popup
+appearance extends to stock Dark under HAL-012. Keep the actual
+cell-owned exterior and focus/capture boundary, square semantic
+fill, live editor and transaction owner, all special/explicit states
+and the existing full-surface Bool/Task Planner contrast and behavior
+laws. No new frame, shadow, mount, editor mode, factory or API.

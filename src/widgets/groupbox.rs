@@ -203,7 +203,7 @@ impl GroupBox {
         self.background.is_none()
             && self.border_color.is_none()
             && self.label_color.is_none()
-            && theme.ordinary_light_group_box()
+            && theme.ordinary_group_box()
     }
 
     fn paint_legend(
@@ -627,7 +627,7 @@ mod text_z_order_tests {
         for theme in [Theme::light(), Theme::dark()] {
             for scale in [1.0, 1.5] {
                 for flat in [false, true] {
-                    let recessed = !theme.is_dark() && !flat;
+                    let recessed = !flat;
                     for (title, width, padding) in [
                         ("Calibration", 320.0, None),
                         ("Long acquisition configuration legend", 96.0, None),

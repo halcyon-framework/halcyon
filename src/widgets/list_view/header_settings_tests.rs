@@ -370,7 +370,7 @@ fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
     narrow.tree.mark_paint_dirty(narrow.root);
 
     let theme = Theme::light();
-    let title_width = shape_light_data_caption(
+    let title_width = shape_stock_data_caption(
         &mut narrow.text,
         "Progress",
         theme.data_view_title_style().as_ref(),

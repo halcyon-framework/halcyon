@@ -325,7 +325,7 @@ impl Widget for TabBar {
         let padding_x = cx.theme.geometry.button.padding_x;
         let height = cx.theme.geometry.button.height;
         let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
-        let mechanical = cx.theme.ordinary_light_tab_bar();
+        let mechanical = cx.theme.ordinary_tab_bar();
 
         self.tab_rects.clear();
         let mut cursor_x = 0.0f32;
@@ -493,7 +493,7 @@ impl Widget for TabBar {
                     ) {
                         cx.scene.push_rounded_rect(
                             mark,
-                            cx.theme.light_tab_focus_color(),
+                            cx.theme.tab_focus_color(),
                             corners,
                             LAYER_CONTENT + 7,
                             None,
@@ -718,7 +718,7 @@ mod tests {
         assert_eq!(marks.len(), 1);
         let mark = marks[0];
         assert_eq!((mark.rect.width, mark.rect.height), (2.0, 2.0));
-        assert_eq!(mark.color, theme.light_tab_focus_color().into());
+        assert_eq!(mark.color, theme.tab_focus_color().into());
         assert!(mark.rect.x >= clip.rect.x + 1.0);
         assert!(mark.rect.right() + 1.0 <= caption.x);
         assert_eq!(mark.rect.center().y, clip.rect.center().y);
@@ -769,7 +769,8 @@ mod tests {
             (TabId(4), "Second", true),
             (TabId(5), "Disabled end", false),
         ];
-        let theme = Theme::dark();
+        let mut theme = Theme::dark();
+        theme.colors.borders.focus = crate::core::paint::Color::from_hex(0x83969e);
         let mut text = FontManagerTextEngine::new();
         let width = tabs[..2]
             .iter()
@@ -1115,44 +1116,41 @@ mod tests {
         };
         let hits_before = hits(&tree);
         assert!(hits_before.iter().all(|hit| hit.0 == owners[1]));
-        let selected = ordinary
+        let rail = ordinary
             .0
             .iter()
             .filter(|rect| rect.2 == LAYER_CONTENT + 1)
             .collect::<Vec<_>>();
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected[0].0.x, targets[0].x);
-        assert_eq!(selected[0].0.width, targets[0].width);
-        assert_eq!(
-            selected[0].0.y + selected[0].0.height,
-            targets[0].y + targets[0].height
-        );
-        assert_eq!(selected[0].1, theme.colors.borders.focus.into());
+        assert_eq!(rail.len(), 1);
+        assert_eq!(rail[0].0.x, origin.x);
+        assert_eq!(rail[0].0.width, origin.width);
+        assert_eq!(rail[0].0.bottom(), targets[0].bottom().round());
+        assert_eq!(rail[0].1, crate::core::paint::Color::from_hex(0x4b4e50).into());
         let check_projection = |fragment: &[SceneNode], target: Option<usize>| {
             let (clip, contents) = clipped(fragment);
             assert_eq!(clip, origin);
-            let borders = contents
+            assert!(!contents.iter().any(|node| matches!(node, SceneNode::BorderRect(_))));
+            let marks = contents
                 .iter()
                 .filter_map(|node| match node {
-                    SceneNode::BorderRect(border) => Some(border),
+                    SceneNode::RoundedRect(mark) if mark.z_index == LAYER_CONTENT + 7 => Some(mark),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
             assert_eq!(
-                borders.len(),
+                marks.len(),
                 usize::from(target.is_some()),
                 "current keyboard target needs one cue, including on the selected tab"
             );
             if let Some(index) = target {
-                let border = borders[0];
-                assert_eq!(border.rect, targets[index]);
-                assert_eq!(border.border_color, theme.colors.borders.focus.into());
-                assert_eq!(border.border_width, theme.focus_ring.focused_width);
-                assert_eq!(border.radius, 0.0);
-                assert_eq!(border.fill_color.a, 0.0);
-                assert_eq!(border.z_index, LAYER_FOCUS);
-                assert!(ordinary.0.iter().all(|rect| rect.2 < border.z_index));
-                assert!(ordinary.1.iter().all(|label| label.4 < border.z_index));
+                let mark = marks[0];
+                assert_eq!(mark.rect.intersection(&targets[index]), Some(mark.rect));
+                assert_eq!(mark.color, crate::core::paint::Color::from_hex(0xa8aeb1).into());
+                assert_eq!(mark.rect.width, 2.0);
+                assert_eq!(mark.rect.height, 2.0);
+                assert_eq!(mark.radius, 1.0);
+                assert!(ordinary.0.iter().all(|rect| rect.2 < mark.z_index));
+                assert!(ordinary.1.iter().all(|label| label.4 < mark.z_index));
             }
             assert_eq!(rest(fragment), ordinary);
         };
@@ -1189,17 +1187,6 @@ mod tests {
         let before_paint = paint_state(&tree);
         let focused = frame(&mut tree, &mut harness, &mut text, &domains);
         let fragment = harness.local_fragment(owners[1]).unwrap();
-        eprintln!(
-            "framework_owner={:?} active={:?} focus_index={} first_frame_borders={}",
-            domains.primary_state().focus_manager.focused(),
-            bar(&tree, node).active_tab,
-            bar(&tree, node).focus_index,
-            clipped(&fragment)
-                .1
-                .iter()
-                .filter(|node| matches!(node, SceneNode::BorderRect(_)))
-                .count()
-        );
         check_projection(&fragment, Some(0));
         assert_eq!(paint_state(&tree), before_paint);
         composed = changed(&focused, &harness, &previous, &composed);
@@ -1386,7 +1373,8 @@ mod tests {
                 value.viewport_width,
             )
         };
-        let theme = Theme::dark();
+        let mut theme = Theme::dark();
+        theme.colors.controls.background_hover = crate::core::paint::Color::from_hex(0x45484a);
         let mut text = FontManagerTextEngine::new();
         let icons = crate::core::icons::builtin_registry();
         let mut domains = InteractionDomains::new();

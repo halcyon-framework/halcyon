@@ -286,7 +286,7 @@ impl Widget for Breadcrumbs {
         let padding_x = cx.theme.geometry.button.padding_x;
         let height = cx.theme.geometry.button.height;
         let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
-        let mechanical = cx.theme.ordinary_light_breadcrumbs();
+        let mechanical = cx.theme.ordinary_breadcrumbs();
 
         self.crumb_rects.clear();
         let mut cursor_x = 0.0f32;
