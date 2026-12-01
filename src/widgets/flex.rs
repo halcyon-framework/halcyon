@@ -24,6 +24,8 @@ pub struct Flex {
     justify_content: Justification,
     background: Option<Color>,
     wrap: FlexWrap,
+    toolbar: bool,
+    toolbar_dividers: Vec<RectF>,
 }
 
 /// FlexRow is a horizontal flex container
@@ -33,6 +35,15 @@ pub type FlexRow = Flex;
 pub type FlexColumn = Flex;
 
 impl Flex {
+    pub(crate) fn toolbar(axis: Axis, wrap: bool, spacing: f32) -> Self {
+        let mut flex = if axis == Axis::Horizontal { Self::row() } else { Self::column() };
+        flex.toolbar = true;
+        flex.spacing = spacing;
+        flex.align_items = Alignment::Center;
+        if wrap { flex.wrap = FlexWrap::Wrap; }
+        flex
+    }
+
     /// Create a horizontal flex container
     pub fn row() -> Self {
         Self {
@@ -44,6 +55,8 @@ impl Flex {
             justify_content: Justification::Start,
             background: None,
             wrap: FlexWrap::NoWrap,
+            toolbar: false,
+            toolbar_dividers: Vec::new(),
         }
     }
 
@@ -58,6 +71,8 @@ impl Flex {
             justify_content: Justification::Start,
             background: None,
             wrap: FlexWrap::NoWrap,
+            toolbar: false,
+            toolbar_dividers: Vec::new(),
         }
     }
 
@@ -159,6 +174,8 @@ fn size_from_axes(main: f32, cross: f32, axis: Axis) -> Size {
 
 /// Per-child flex item data
 struct FlexItem {
+    leading: f32,
+    divider: bool,
     node: NodeId,
     /// Main-axis size used for flex calculation (basis or measured)
     base_main: f32,
@@ -269,6 +286,7 @@ impl Flex {
             };
 
             items.push(FlexItem {
+                leading: 0.0, divider: false,
                 node: child_id,
                 base_main,
                 measured_main,
@@ -629,6 +647,7 @@ impl Flex {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        self.toolbar_dividers.clear();
         // HAL_PROFILE_RESIZE: Count layout_wrap calls
         crate::core::app::profiler_inc_layout_wrap_call();
 
@@ -655,7 +674,25 @@ impl Flex {
 
         for &child_id in children {
             let flex = cx.tree.get_flex(child_id);
-            let measured_size = cx.layout_child(child_id, measure_constraints);
+            let measured_size = if self.toolbar {
+                let bounded = cx.tree.needs_viewport_constraint(child_id);
+                let mut offer = measure_constraints;
+                if !bounded {
+                    offer = Constraints::unbounded();
+                }
+                if flex.basis > 0.0 {
+                    match self.axis {
+                        Axis::Horizontal => { offer.min_width = flex.basis; offer.max_width = flex.basis; }
+                        Axis::Vertical => { offer.min_height = flex.basis; offer.max_height = flex.basis; }
+                    }
+                }
+                assert!(!bounded || (offer.max_width.is_finite() && offer.max_height.is_finite()),
+                    "HAL405: viewport-dependent toolbar children require an explicitly bounded slot");
+                let result = cx.layout_child_full(child_id, offer);
+                Size::new(result.size.width.max(result.content_size.width), result.size.height.max(result.content_size.height))
+            } else {
+                cx.layout_child(child_id, measure_constraints)
+            };
 
             let measured_main = main_size(measured_size, self.axis);
             let measured_cross = cross_size(measured_size, self.axis);
@@ -678,14 +715,19 @@ impl Flex {
                 measured_main
             };
 
+            assert!(!self.toolbar || (measured_main.is_finite() && measured_cross.is_finite()
+                && measured_main >= 0.0 && measured_cross >= 0.0),
+                "HAL405: toolbar children must report finite nonnegative natural extents");
             measured_items.push(FlexItem {
+                leading: 0.0,
+                divider: self.toolbar && cx.tree.node(child_id).and_then(|node| node.widget.as_any().downcast_ref::<crate::widgets::toolbar::ToolbarGroup>()).is_some_and(|group| group.has_divider()),
                 node: child_id,
                 base_main,
                 measured_main,
                 cross: measured_cross,
                 final_main: base_main,
                 grow: flex.grow,
-                shrink: flex.shrink,
+                shrink: if self.toolbar { 0.0 } else { flex.shrink },
             });
         }
 
@@ -709,7 +751,17 @@ impl Flex {
             cross_max: 0.0,
         };
 
-        for item in measured_items.into_iter() {
+        for mut item in measured_items.into_iter() {
+            if self.toolbar && item.base_main == 0.0 && item.cross == 0.0 && item.grow == 0.0 {
+                cx.set_child_rect(item.node, RectF::zero());
+                continue;
+            }
+            item.leading = if self.toolbar { if current.base_main_sum == 0.0 { 0.0 } else { self.spacing } }
+                else if current.items.is_empty() { 0.0 } else { self.spacing };
+            if self.toolbar && item.divider && item.leading > 0.0 {
+                item.leading += cx.theme.geometry.divider.thickness;
+            }
+            if self.toolbar && item.base_main == 0.0 && item.cross == 0.0 { item.leading = 0.0; }
             let item_main = item.base_main;
             let item_cross = item.cross;
 
@@ -717,14 +769,23 @@ impl Flex {
             let predicted = if current.items.is_empty() {
                 item_main
             } else {
-                current.base_main_sum + self.spacing + item_main
+                current.base_main_sum + item.leading + item_main
             };
+            assert!(!self.toolbar || predicted.is_finite(), "HAL405: toolbar main extent overflow");
 
-            let should_wrap = !current.items.is_empty()
+            let should_wrap = (!self.toolbar || self.wrap == FlexWrap::Wrap)
+                && (if self.toolbar { current.base_main_sum > 0.0 } else { !current.items.is_empty() })
                 && main_max_space.is_finite()
                 && predicted > main_max_space;
 
             if should_wrap {
+                if self.toolbar {
+                    while current.items.last().is_some_and(|item| item.base_main == 0.0 && item.cross == 0.0) {
+                        let empty = current.items.pop().unwrap();
+                        cx.set_child_rect(empty.node, RectF::zero());
+                    }
+                }
+                item.leading = 0.0;
                 // close current line
                 lines.push(current);
                 current = FlexLine {
@@ -735,25 +796,27 @@ impl Flex {
             }
 
             if !current.items.is_empty() {
-                current.base_main_sum += self.spacing;
+                current.base_main_sum += item.leading;
             }
             current.base_main_sum += item_main;
             current.cross_max = current.cross_max.max(item_cross);
             current.items.push(item);
         }
 
-        if !current.items.is_empty() {
+        if self.toolbar && current.base_main_sum == 0.0 && current.cross_max == 0.0 {
+            for item in &current.items { cx.set_child_rect(item.node, RectF::zero()); }
+        } else if !current.items.is_empty() {
             lines.push(current);
         }
 
         // ---------- 3) FLEX DISTRIBUTION PER LINE ----------
-        fn distribute_line(line: &mut FlexLine, main_limit: f32, spacing: f32) -> f32 {
+        fn distribute_line(line: &mut FlexLine, main_limit: f32, spacing: f32, toolbar: bool) -> f32 {
             let count = line.items.len();
             if count == 0 {
                 return 0.0;
             }
 
-            let total_spacing = if count > 1 {
+            let total_spacing = if toolbar { line.items.iter().map(|item| item.leading).sum() } else if count > 1 {
                 spacing * (count as f32 - 1.0)
             } else {
                 0.0
@@ -821,7 +884,7 @@ impl Flex {
         let mut line_final_mains: Vec<f32> = Vec::with_capacity(num_lines);
 
         for line in lines.iter_mut() {
-            let line_main = distribute_line(line, main_max_space, self.spacing);
+            let line_main = distribute_line(line, main_max_space, self.spacing, self.toolbar);
             line_final_mains.push(line_main);
         }
 
@@ -874,8 +937,9 @@ impl Flex {
             };
 
             for (idx, it) in line.items.iter().enumerate() {
+                if self.toolbar { main_cursor += it.leading; }
                 // FIX #3: ScrollArea MUST NEVER have its cross-axis shrunk
-                let is_scroll_area = cx.tree.wants_scroll(it.node);
+                let is_scroll_area = !self.toolbar && cx.tree.wants_scroll(it.node);
 
                 let item_cross = if is_scroll_area {
                     // FIX #3: ScrollArea always gets full cross-axis space
@@ -911,7 +975,7 @@ impl Flex {
                 cx.set_child_rect(it.node, rect);
 
                 main_cursor += it.final_main;
-                if idx + 1 < line.items.len() {
+                if !self.toolbar && idx + 1 < line.items.len() {
                     main_cursor += gap;
                 }
             }
@@ -952,7 +1016,9 @@ impl Flex {
 
                 // Width changed: must relayout to propagate constraints to children
                 if let Some(rect) = cx.tree.get_rect(it.node) {
-                    let constraints = Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY);
+                    let constraints = if self.toolbar {
+                        Constraints::tight(Size::new(rect.width, rect.height))
+                    } else { Constraints::new(rect.width, rect.width, 0.0, f32::INFINITY) };
                     cx.relayout_child_with_constraints(it.node, constraints);
                 }
             }
@@ -988,6 +1054,8 @@ impl Flex {
 
         // Re-position children with updated line heights
         let mut cross_cursor = 0.0;
+        let mut overflow_main = 0.0_f32;
+        let mut overflow_cross = 0.0_f32;
         for (line_index, line) in lines.iter().enumerate() {
             let line_cross = line_cross_heights[line_index];
             let line_main_total = line_final_mains[line_index];
@@ -1029,9 +1097,10 @@ impl Flex {
             };
 
             for (idx, it) in line.items.iter().enumerate() {
+                if self.toolbar { main_cursor += it.leading; }
                 if let Some(old_rect) = cx.tree.get_rect(it.node) {
                     // FIX #3: ScrollArea MUST NEVER have its cross-axis shrunk
-                    let is_scroll_area = cx.tree.wants_scroll(it.node);
+                    let is_scroll_area = !self.toolbar && cx.tree.wants_scroll(it.node);
 
                     let item_cross = if is_scroll_area {
                         // FIX #3: ScrollArea always gets full cross-axis space
@@ -1065,12 +1134,27 @@ impl Flex {
                     };
 
                     cx.set_child_rect(it.node, rect);
+                    if self.toolbar {
+                        if let Some(extent) = cx.tree.get_content_size(it.node) {
+                            overflow_main = overflow_main.max(main_cursor + main_size(extent, self.axis));
+                            overflow_cross = overflow_cross.max(cross_cursor + origin_cross + cross_size(extent, self.axis));
+                        }
+                    }
+                    if self.toolbar && it.divider && it.leading > 0.0 {
+                        let thickness = cx.theme.geometry.divider.thickness;
+                        let center = main_cursor - it.leading * 0.5;
+                        let inset = cx.theme.spacing.s.min(line_cross * 0.5);
+                        self.toolbar_dividers.push(match self.axis {
+                            Axis::Horizontal => RectF::new(center, cross_cursor + inset, thickness, (line_cross - 2.0 * inset).max(0.0)),
+                            Axis::Vertical => RectF::new(cross_cursor + inset, center, (line_cross - 2.0 * inset).max(0.0), thickness),
+                        });
+                    }
 
                     main_cursor += match self.axis {
                         Axis::Horizontal => old_rect.width,
                         Axis::Vertical => old_rect.height,
                     };
-                    if idx + 1 < line.items.len() {
+                    if !self.toolbar && idx + 1 < line.items.len() {
                         main_cursor += gap;
                     }
                 }
@@ -1086,19 +1170,22 @@ impl Flex {
         let final_main = if main_max_space.is_finite() {
             main_max_space
         } else {
-            line_final_mains.into_iter().fold(0.0, f32::max) // widest line
+            line_final_mains.iter().copied().fold(0.0, f32::max) // widest line
         };
 
         // INV-FLEX-CONTAINMENT: Size must fully contain all children.
         // Don't clamp cross axis below child extent even if it exceeds constraints.
         let content = size_from_axes(final_main, cross_size_final, self.axis);
         let bm = compute_box_model(content, margin, border, padding);
-        let constrained_size = bm.size;
+        let constrained_size = if self.toolbar { constraints.constrain(bm.size) } else { bm.size };
 
         // Full content size uses unclamped cross dimension
-        let full_content = size_from_axes(final_main, updated_cross_total, self.axis);
+        let required_main = line_final_mains.iter().copied().fold(0.0, f32::max).max(overflow_main);
+        let full_content = size_from_axes(if self.toolbar { final_main.max(required_main) } else { final_main }, updated_cross_total.max(overflow_cross), self.axis);
         let full_bm = compute_box_model(full_content, margin, border, padding);
         let full_content_size = full_bm.size;
+
+        assert!(!self.toolbar || (full_content_size.width.is_finite() && full_content_size.height.is_finite()), "HAL405: composed toolbar extent overflow");
 
         LayoutResult::new(constrained_size, full_content_size)
     }
@@ -1120,6 +1207,7 @@ impl Widget for Flex {
         constraints: Constraints,
         children: &[NodeId],
     ) -> LayoutResult {
+        if self.toolbar { return self.layout_wrap(cx, constraints, children); }
         match self.wrap {
             FlexWrap::NoWrap => {
                 // Non-wrapped: returns LayoutResult with proper content_size for scroll
@@ -1133,6 +1221,9 @@ impl Widget for Flex {
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
+        for band in &self.toolbar_dividers {
+            crate::widgets::divider::paint_divider(cx, RectF::new(rect.x + band.x, rect.y + band.y, band.width, band.height), cx.theme.colors.borders.default);
+        }
         // Paint background if set
         if let Some(color) = self.background {
             cx.scene.push_rect(rect, color, 0, cx.scene_key);

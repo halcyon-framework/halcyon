@@ -2276,6 +2276,16 @@ pub struct Theme {
 }
 
 impl Theme {
+    pub(crate) fn toolbar_band_gradient(&self, vertical: bool) -> GradientDef {
+        let stock = self.stock_material_colors();
+        let (top, bottom) = if !self.is_dark && self.colors.surfaces.chrome == stock.surfaces.chrome {
+            (Color::from_hex(0xF4F3F1), Color::from_hex(0xE5E4E1))
+        } else { (self.colors.surfaces.chrome, self.colors.surfaces.chrome) };
+        let mut gradient = Self::vertical_control_gradient(top, bottom);
+        if vertical { gradient.p1 = (1.0, 0.0); }
+        gradient
+    }
+
     pub(crate) fn stock_material_colors(&self) -> ColorSpec {
         if self.is_dark { ColorSpec::dark() } else { ColorSpec::light() }
     }

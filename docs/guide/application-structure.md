@@ -157,6 +157,58 @@ owner. TODO demonstrates one screen, filtering and transient overlays; it does
 not implement a navigation or asynchronous-services tutorial.
 [HAL-232](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md)
 
+## Toolbars with real controls and commands
+
+`Toolbar::mount` creates the ordinary Toolbar → ScrollArea → content strip.
+Add controls and `ToolbarGroup` children to the returned `content` node. The
+tree owns their instances; resizing or wrapping does not rebuild them. Groups
+wrap as complete units, while the actual ScrollArea keeps oversized content
+reachable on either axis. `Scroll` is the default policy; `Wrap` packs groups
+in declaration order. The default orientation is horizontal.
+
+```rust,no_run
+use halcyon::core::app::ScreenFrameContext;
+use halcyon::core::widget_tree::NodeId;
+use halcyon::runtime::actions::{ActionExposure, ActionRefusal};
+use halcyon::widgets::text_field::TextField;
+use halcyon::widgets::button::Button;
+use halcyon::widgets::{MountedToolbar, Toolbar,
+    ToolbarGroup, ToolbarGroupBoundary, ToolbarOverflow};
+
+fn mount_commands(
+    cx: &mut ScreenFrameContext<'_>,
+    parent: NodeId,
+    command: ActionExposure,
+) -> Result<MountedToolbar, ActionRefusal> {
+    let toolbar = Toolbar::new()
+        .with_overflow(ToolbarOverflow::Wrap)
+        .mount(cx.tree, parent);
+    let parameters = cx.tree.add_child(toolbar.content,
+        Box::new(ToolbarGroup::new()), None, 0);
+    cx.tree.add_child(parameters, Box::new(TextField::new().with_text("Filter")), None, 0);
+    let commands = cx.tree.add_child(toolbar.content,
+        Box::new(ToolbarGroup::new().with_boundary(ToolbarGroupBoundary::Divider)), None, 0);
+    let button = cx.tree.add_child(commands, Box::new(Button::with_text("")), None, 0);
+    cx.bind_action_button(button, command)?;
+    Ok(toolbar)
+}
+```
+
+Pass the same qualified `ActionExposure` used by the operation's menu or
+palette. Its provider publishes the Button's caption, mark and availability;
+the Toolbar adds no callback or command policy. Ordinary value controls remain
+unbound and retain their existing editing transaction. Use `with_axis` for a
+vertical strip, ordinary `FlexParams` and spacers for explicit allocation, and
+the returned `scroll` node to address the real ScrollArea through its existing
+API. Transparent appearance and an optional attached edge support composition
+inside an existing pane without adding another frame.
+
+When a column gives the remaining space to a large data view, declare the
+toolbar's natural cross size with `FlexParams::new(0.0, 0.0, 0.0)` on its
+`toolbar` node. This prevents the parent from proportionally compressing that
+band along with the data view. An explicitly constrained toolbar still keeps
+overflow reachable in its actual ScrollArea.
+
 ## Authority and qualification scope
 
 [HAL-003](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-003-Project-Structure.md) is Implemented and governs

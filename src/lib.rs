@@ -49,6 +49,7 @@ pub mod prelude {
     pub use crate::widgets::divider::*;
     pub use crate::widgets::fixed_spacer::*;
     pub use crate::widgets::flex::*;
+    pub use crate::widgets::toolbar::*;
     pub use crate::widgets::flex_spacer::*;
     pub use crate::widgets::flow_grid::*;
     pub use crate::widgets::groupbox::*;

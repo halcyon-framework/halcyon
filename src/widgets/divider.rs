@@ -88,17 +88,7 @@ impl Widget for Divider {
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
         let color = self.color.unwrap_or(cx.theme.colors.borders.default);
-        let scale = cx.scale_factor;
-        let bx = crate::core::math::snap_to_physical(rect.x, scale);
-        let by = crate::core::math::snap_to_physical(rect.y, scale);
-        let br = crate::core::math::snap_to_physical(rect.x + rect.width, scale);
-        let bb = crate::core::math::snap_to_physical(rect.y + rect.height, scale);
-        cx.scene.push_rect(
-            RectF::new(bx, by, br - bx, bb - by),
-            color,
-            LAYER_CONTENT,
-            cx.scene_key,
-        );
+        paint_divider(cx, rect, color);
     }
 
     fn handle_event(&mut self, _cx: &mut EventContext, _event: &Event, _phase: EventPhase) -> bool {
@@ -116,4 +106,13 @@ impl Widget for Divider {
     fn debug_type_name(&self) -> &'static str {
         "Divider"
     }
+}
+
+pub(crate) fn paint_divider(cx: &mut PaintContext, rect: RectF, color: Color) {
+    let scale = cx.scale_factor;
+    let bx = crate::core::math::snap_to_physical(rect.x, scale);
+    let by = crate::core::math::snap_to_physical(rect.y, scale);
+    let br = crate::core::math::snap_to_physical(rect.x + rect.width, scale);
+    let bb = crate::core::math::snap_to_physical(rect.y + rect.height, scale);
+    cx.scene.push_rect(RectF::new(bx, by, br - bx, bb - by), color, LAYER_CONTENT, cx.scene_key);
 }

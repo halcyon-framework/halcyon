@@ -1671,6 +1671,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn showcase_workbench_toolbar_keeps_its_summary_inside_the_fitted_viewport() {
+        use halcyon::core::app::{AppContext, AppRoot, EngineTicker, build_scene_with_appearance};
+        use halcyon::core::event::InteractionDomains;
+        use halcyon::core::layout_transition::ActiveLayoutTransitions;
+        use halcyon::core::transition::TransitionLayer;
+        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+        use halcyon::widgets::{Toolbar, screen_host::ScreenHost};
+        let theme = Theme::light();
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+        let mut screen = ShowcaseScreen::new();
+        screen.current_section = Section::Workbench;
+        app.push_screen(Box::new(screen));
+        app.rebuild_active_view(&mut tree);
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let mut transitions = TransitionLayer::default();
+        let mut layout_transitions = ActiveLayoutTransitions::default();
+        let domains = InteractionDomains::new();
+        let mut retained_summary = None;
+        for (width, height) in [(1480.0, 1000.0), (794.0, 900.0), (1480.0, 1000.0)] {
+            EngineTicker::new(Instant::now()).begin_frame();
+            build_scene_with_appearance(&mut tree, root, Constraints::tight(Size::new(width, height)),
+                &theme, &mut text, &halcyon::core::icons::builtin_registry(), 0, 0.0,
+                &mut transitions, &mut layout_transitions, None, 1.0, None, None, false,
+                &mut Vec::new(), None, &domains, WindowId::PRIMARY);
+            let mut pending = vec![root];
+            let summary = loop {
+                let id = pending.pop().expect("actual Workbench summary");
+                if tree.node(id).unwrap().widget().as_any().downcast_ref::<Label>()
+                    .is_some_and(|label| label.text.contains(" jobs ")) { break id; }
+                pending.extend(tree.children(id));
+            };
+            assert_eq!(*retained_summary.get_or_insert(summary), summary);
+            let mut parent = tree.parent(summary).unwrap();
+            while !tree.node(parent).unwrap().widget().as_any().is::<Toolbar>() {
+                parent = tree.parent(parent).unwrap();
+            }
+            let scroll = tree.children(parent)[0];
+            let viewport = tree.get_absolute_paint_rect(scroll).unwrap();
+            let clip = tree.node(scroll).unwrap().widget().clip_bounds().unwrap();
+            let summary_rect = tree.get_absolute_paint_rect(summary).unwrap();
+            assert_eq!((clip.width, clip.height), (viewport.width, viewport.height),
+                "natural fitted lines must not acquire a spurious scrollbar");
+            assert!(summary_rect.x >= viewport.x && summary_rect.right() <= viewport.right() + 0.01);
+            assert!(summary_rect.y >= viewport.y && summary_rect.bottom() <= viewport.bottom() + 0.01);
+        }
+    }
+
+    #[test]
     fn showcase_toast_command_shares_shortcut_menu_and_mounted_button_state() {
         use halcyon::core::app::{AppContext, AppRoot, EngineTicker, build_scene_with_appearance};
         use halcyon::core::event::{InteractionDomains, KeyCode, Modifiers, PhysicalKeyCode, PointerButton, PointerDevice};

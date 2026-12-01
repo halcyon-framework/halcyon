@@ -21,6 +21,9 @@
     #[path = "node_flow_action_tests.rs"]
     mod node_flow_action_tests;
 
+    #[path = "plot_toolbar_action_tests.rs"]
+    mod plot_toolbar_action_tests;
+
     struct BrowserInputOrderScreen {
         host: ScreenHost,
         nodes: Rc<Cell<Option<[NodeId; 3]>>>,

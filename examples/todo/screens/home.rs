@@ -1090,17 +1090,13 @@ impl Screen for TodoScreen {
             )
         });
 
-        let toolbar = tree.add_child(
-            root,
-            Box::new(
-                Flex::row()
-                    .with_spacing(12.0)
-                    .with_wrap()
-                    .with_align_items(Alignment::Center),
-            ),
-            None,
-            0,
-        );
+        let toolbar = halcyon::widgets::Toolbar::new()
+            .with_overflow(halcyon::widgets::ToolbarOverflow::Wrap)
+            .with_group_spacing(12.0).with_padding(EdgeInsets::zero())
+            .with_appearance(halcyon::widgets::ToolbarAppearance::Transparent).with_attached_edge(None)
+            .mount(tree, root);
+        tree.set_flex(toolbar.toolbar, FlexParams::new(0.0, 0.0, 0.0));
+        let toolbar = toolbar.content;
         let search = TextField::new()
             .with_placeholder("Search tasks")
             .with_text(self.model.borrow().filters().query.as_str());
@@ -1119,11 +1115,7 @@ impl Screen for TodoScreen {
         tree.add_child(toolbar, Box::new(date), None, 0);
         let commands = tree.add_child(
             toolbar,
-            Box::new(
-                Flex::row()
-                    .with_spacing(8.0)
-                    .with_align_items(Alignment::Center),
-            ),
+            Box::new(halcyon::widgets::ToolbarGroup::new().with_spacing(8.0)),
             None,
             0,
         );

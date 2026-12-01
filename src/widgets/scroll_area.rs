@@ -250,6 +250,10 @@ pub struct ScrollArea {
     /// SPEC-HAL-154: Content NodeId with deferred wiring.
     /// Wired at construction via new(content) or post-mount via wire_content().
     content: Deferred<NodeId>,
+    toolbar_axis: Option<crate::core::layout::Axis>,
+    /// Trailing viewport clearance for the toolbar's actual scrollbar
+    /// hit coverage. Ordinary fill-style viewports retain zero clearance.
+    toolbar_clearance: Size,
     /// SPEC-HAL-154: Sealed after first layout.
     sealed: bool,
     /// SPEC-HAL-131A: Canonical scroll state (sole owner)
@@ -366,6 +370,8 @@ impl ScrollArea {
         Self {
             id: WidgetInternalId::new(),
             content: Deferred::new(),
+            toolbar_axis: None,
+            toolbar_clearance: Size::zero(),
             sealed: false,
             state: ScrollState::new(),
             show_scrollbars: true,
@@ -434,6 +440,89 @@ impl ScrollArea {
         );
         self.clear_layout_anchor();
         self.content.set(content);
+    }
+
+    pub(crate) fn with_toolbar_sizing(mut self, axis: crate::core::layout::Axis) -> Self {
+        self.toolbar_axis = Some(axis);
+        self.enable_scrollbar_h = true;
+        self.enable_scrollbar_v = true;
+        self
+    }
+
+    fn layout_toolbar_viewport(&mut self, cx: &mut LayoutContext, constraints: Constraints, content: NodeId, axis: crate::core::layout::Axis) -> LayoutResult {
+        use crate::core::layout::Axis;
+        let probe = cx.layout_child_full(content, Constraints::new(0.0, constraints.max_width, 0.0, constraints.max_height));
+        let natural = probe.content_size;
+        assert!(natural.width.is_finite() && natural.height.is_finite(), "HAL405: toolbar natural extent must be finite");
+        let main = |size: Size| if axis == Axis::Horizontal { size.width } else { size.height };
+        let cross = |size: Size| if axis == Axis::Horizontal { size.height } else { size.width };
+        let axes = |main, cross| if axis == Axis::Horizontal { Size::new(main, cross) } else { Size::new(cross, main) };
+        let maximum = Size::new(constraints.max_width, constraints.max_height);
+        let main_max = main(maximum);
+        let main_extent = if main_max.is_finite() { main_max } else { main(natural) };
+        let horizontal_coverage = self.scrollbar_h.config.thickness + self.scrollbar_h.config.hit_expansion;
+        let vertical_coverage = self.scrollbar_v.config.thickness + self.scrollbar_v.config.hit_expansion;
+        let offer = |usable: Size| match axis {
+            Axis::Horizontal => Constraints::new(usable.width, usable.width, 0.0, usable.height),
+            Axis::Vertical => Constraints::new(0.0, usable.width, usable.height, usable.height),
+        };
+        let no_clearance = constraints.constrain(axes(main_extent, cross(natural)));
+        let mut required = self.scrollbar_axes_for(natural, no_clearance);
+        let (size, usable, clearance, result) = 'settled: {
+            // Each of the two axes can be admitted once. Resolve the opposing
+            // clearance against the actual final strip, within this layout;
+            // never use a separate overflow tolerance or a later frame.
+            for _ in 0..=2 {
+                let clearance = Size::new(
+                    if required.0 { vertical_coverage } else { 0.0 },
+                    if required.1 { horizontal_coverage } else { 0.0 },
+                );
+                let requested_main = if main_max.is_finite() {
+                    main_extent
+                } else {
+                    main(natural) + main(clearance)
+                };
+                let size = constraints.constrain(axes(requested_main, cross(natural) + cross(clearance)));
+                let usable = Size::new((size.width - clearance.width).max(0.0), (size.height - clearance.height).max(0.0));
+                let result = cx.layout_child_full(content, offer(usable));
+                let actual = self.scrollbar_axes_for(result.content_size, usable);
+                if actual == required {
+                    break 'settled (size, usable, clearance, result);
+                }
+                let expanded = (required.0 || actual.0, required.1 || actual.1);
+                assert_ne!(expanded, required, "HAL405: toolbar scrollbar admission must match settled content");
+                required = expanded;
+            }
+            unreachable!("HAL405: two scrollbar axes must settle within this layout")
+        };
+        let content_size = result.content_size;
+        cx.set_child_rect(content, RectF::new(0.0, 0.0, result.content_size.width.max(usable.width), result.content_size.height.max(usable.height)));
+        self.container_size = size;
+        self.toolbar_clearance = clearance;
+        self.content_offset = 0.0;
+        let final_pass = constraints.min_width == constraints.max_width && constraints.min_height == constraints.max_height;
+        self.layout_anchor_metrics_finalized = final_pass;
+        if final_pass {
+            let old_content = self.state.content_extent;
+            let mut domain = size;
+            self.finalize_scroll_geometry(size, content_size, &mut domain, self.pending_retained_horizontal_offset(), self.pending_retained_vertical_offset());
+            self.retire_scrollbar_drags_after_shrink(old_content, content_size);
+        }
+        LayoutResult {
+            size, content_size, viewport_size: Some(usable),
+            scroll_offset: self.scroll_offset(),
+        }
+    }
+
+    fn retire_scrollbar_drags_after_shrink(&mut self, old_content: Size, content: Size) {
+        if self.scrollbar_v.dragging && content.height < old_content.height - 0.5 {
+            self.scrollbar_v.end_drag();
+            self.smooth.end_drag();
+        }
+        if self.scrollbar_h.dragging && content.width < old_content.width - 0.5 {
+            self.scrollbar_h.end_drag();
+            self.smooth.end_drag();
+        }
     }
 
     /// Get the content NodeId.
@@ -679,7 +768,10 @@ impl ScrollArea {
             self.enable_scrollbar_v && content_size.height > container_size.height + 0.5;
         let hbar_occludes =
             self.enable_scrollbar_h && content_size.width > container_size.width + 0.5;
-        *domain_viewport = Size::new(
+        *domain_viewport = if self.toolbar_axis.is_some() {
+            Size::new((container_size.width - self.toolbar_clearance.width).max(0.0),
+                (container_size.height - self.toolbar_clearance.height).max(0.0))
+        } else { Size::new(
             (container_size.width
                 - if vbar_occludes && content_size.width > container_size.width {
                     bar_thickness
@@ -694,7 +786,7 @@ impl ScrollArea {
                     0.0
                 })
             .max(0.0),
-        );
+        ) };
 
         // =======================================================================
         // INV-ROOT-INSET-SCROLLABLE: root_inset is part of scroll domain.
@@ -1342,11 +1434,14 @@ impl ScrollArea {
         rect: crate::core::math::RectF,
         align: crate::core::event::ScrollAlign,
     ) {
-        let Some(clamped_scroll) = self.reveal_scroll_target(rect, align) else {
+        let target_y = self.reveal_scroll_target_on_axis(rect, align, false);
+        let target_x = self.toolbar_axis.and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true));
+        if target_x.is_none() && target_y.is_none() {
             return;
-        };
+        }
         self.retire_layout_anchor_for_scroll_intent();
-        self.state.set_offset_y(clamped_scroll);
+        if let Some(target) = target_y { self.state.set_offset_y(target); }
+        if let Some(target) = target_x { self.state.set_offset_x(target); }
         let offset = self.state.logical_offset;
         self.smooth.set_target_offset((offset.x, offset.y));
         self.publish_vertical_scroll_position();
@@ -1365,14 +1460,17 @@ impl ScrollArea {
         rect: crate::core::math::RectF,
         align: crate::core::event::ScrollAlign,
     ) -> bool {
-        self.reveal_scroll_target(rect, align)
+        self.reveal_scroll_target_on_axis(rect, align, false)
             .is_some_and(|target| target != self.effective_visual_scroll_y())
+            || self.toolbar_axis.and_then(|_| self.reveal_scroll_target_on_axis(rect, align, true))
+                .is_some_and(|target| target != self.smooth.visual_offset().0)
     }
 
-    fn reveal_scroll_target(
+    fn reveal_scroll_target_on_axis(
         &self,
         rect: crate::core::math::RectF,
         align: crate::core::event::ScrollAlign,
+        horizontal: bool,
     ) -> Option<f32> {
         if self.scroll_intent_admission.blocks_competing_scroll() {
             return None;
@@ -1383,13 +1481,19 @@ impl ScrollArea {
         // container_size - 2*root_inset. Without this adjustment, reveal thinks
         // the viewport is larger than it actually is, causing the last visible
         // item to appear "in viewport" when it's actually clipped by root_inset.
-        let visible_viewport_height =
-            (self.state.viewport_extent.height - 2.0 * self.content_offset).max(0.0);
-        let content_height = self.state.content_extent.height;
-        let current_scroll = self.effective_visual_scroll_y();
+        // The fit-sized toolbar uses this same reveal owner on both axes.
+        // Ordinary fill-style ScrollArea retains its existing vertical route.
+        let (start, extent, viewport, content_extent, current_scroll, max_scroll) = if horizontal {
+            (rect.x, rect.width, self.state.viewport_extent.width, self.state.content_extent.width,
+                self.smooth.visual_offset().0, self.state.max_scroll().x)
+        } else {
+            (rect.y, rect.height, self.state.viewport_extent.height, self.state.content_extent.height,
+                self.effective_visual_scroll_y(), self.state.max_scroll().y)
+        };
+        let visible_viewport_height = (viewport - 2.0 * self.content_offset).max(0.0);
 
         // Edge case: viewport can't show content
-        if visible_viewport_height <= 0.0 || content_height <= 0.0 {
+        if visible_viewport_height <= 0.0 || content_extent <= 0.0 {
             return None;
         }
 
@@ -1399,7 +1503,7 @@ impl ScrollArea {
         // host (a List/TreeView that fills its ScrollArea and owns its internal
         // scroll); revealing it would yank the user's scroll position to content
         // top. Preserve the current scroll. (−0.5 absorbs sub-pixel viewport rounding.)
-        if rect.height >= visible_viewport_height - 0.5 {
+        if extent >= visible_viewport_height - 0.5 {
             return None;
         }
 
@@ -1413,12 +1517,12 @@ impl ScrollArea {
                 let view_top = current_scroll;
                 let view_bottom = current_scroll + visible_viewport_height;
 
-                if rect.y < view_top {
+                if start < view_top {
                     // Rect is above viewport: align top with margin
-                    (rect.y - reveal_margin).max(0.0)
-                } else if rect.y + rect.height > view_bottom {
+                    (start - reveal_margin).max(0.0)
+                } else if start + extent > view_bottom {
                     // Rect is below viewport: align bottom with margin
-                    rect.y + rect.height - visible_viewport_height + reveal_margin
+                    start + extent - visible_viewport_height + reveal_margin
                 } else {
                     // Already visible: no change
                     return None;
@@ -1426,15 +1530,15 @@ impl ScrollArea {
             }
             ScrollAlign::Start => {
                 // Align rect.top to viewport.top
-                rect.y
+                start
             }
             ScrollAlign::End => {
                 // Align rect.bottom to viewport.bottom
-                rect.y + rect.height - visible_viewport_height
+                start + extent - visible_viewport_height
             }
             ScrollAlign::Center => {
                 // Center rect in viewport
-                rect.y + (rect.height - visible_viewport_height) / 2.0
+                start + (extent - visible_viewport_height) / 2.0
             }
         };
 
@@ -1443,7 +1547,6 @@ impl ScrollArea {
         // which is different from visible_viewport_height. This is correct because
         // max_scroll defines the scroll RANGE, while visible_viewport_height defines
         // what's actually VISIBLE for reveal purposes.
-        let max_scroll = self.state.max_scroll().y;
         let clamped_scroll = target_scroll.clamp(0.0, max_scroll);
         Some(clamped_scroll)
     }
@@ -2037,6 +2140,10 @@ impl Widget for ScrollArea {
         // SPEC-HAL-154: content is guaranteed wired+sealed at this point.
         let content = self.content.get();
 
+        if let Some(axis) = self.toolbar_axis {
+            return self.layout_toolbar_viewport(cx, constraints, content, axis);
+        }
+
         // SPEC-HAL-011 Section 3.9:
         // 1. Determine viewport (configured or from constraints)
         // 2. Layout content with constrained width, infinite height
@@ -2233,17 +2340,7 @@ impl Widget for ScrollArea {
             // the captured drag geometry drifts slightly but the drag remains usable.
             // Content shrinkage is dangerous — captured max_scroll may exceed new
             // max_scroll, producing invalid scroll offsets.
-            let content_shrunk_v = content_size.height < old_content.height - 0.5;
-            let content_shrunk_h = content_size.width < old_content.width - 0.5;
-
-            if self.scrollbar_v.dragging && content_shrunk_v {
-                self.scrollbar_v.end_drag();
-                self.smooth.end_drag();
-            }
-            if self.scrollbar_h.dragging && content_shrunk_h {
-                self.scrollbar_h.end_drag();
-                self.smooth.end_drag();
-            }
+            self.retire_scrollbar_drags_after_shrink(old_content, content_size);
         }
 
         // A bounded parent allocation remains authoritative. During an
@@ -2783,8 +2880,8 @@ impl Widget for ScrollArea {
         Some(RectF::new(
             0.0,
             0.0,
-            self.container_size.width,
-            self.container_size.height,
+            (self.container_size.width - self.toolbar_clearance.width).max(0.0),
+            (self.container_size.height - self.toolbar_clearance.height).max(0.0),
         ))
     }
 
@@ -2958,9 +3055,7 @@ impl Widget for ScrollArea {
 }
 
 impl ScrollArea {
-    fn overflowing_scrollbar_axes(&self) -> (bool, bool) {
-        let viewport = self.state.viewport_extent;
-        let content = self.state.content_extent;
+    fn scrollbar_axes_for(&self, content: Size, viewport: Size) -> (bool, bool) {
         (
             self.show_scrollbars
                 && self.enable_scrollbar_v
@@ -2969,6 +3064,10 @@ impl ScrollArea {
                 && self.enable_scrollbar_h
                 && self.scrollbar_h.is_visible(content.width, viewport.width),
         )
+    }
+
+    fn overflowing_scrollbar_axes(&self) -> (bool, bool) {
+        self.scrollbar_axes_for(self.state.content_extent, self.state.viewport_extent)
     }
 
     fn scrollbar_engaged(&self, (vertical, horizontal): (bool, bool)) -> bool {
@@ -3013,40 +3112,58 @@ impl ScrollArea {
         &self,
         container: Size,
     ) -> (Option<ScrollbarLayout>, Option<ScrollbarLayout>) {
-        let (vertical, horizontal) = self.overflowing_scrollbar_axes();
+        let (vertical_overflow, horizontal_overflow) = self.overflowing_scrollbar_axes();
         let viewport = self.state.viewport_extent;
         let content = self.state.content_extent;
         let (scroll_x, scroll_y) = self.smooth.visual_offset();
         let height = container.height.max(0.0);
         let inset_width = (container.width - 2.0 * self.content_offset).max(0.0);
-        let vertical = vertical.then(|| {
-            let track_limit = if horizontal {
+        let toolbar = self.toolbar_axis.is_some();
+        let bounds = RectF::new(0.0, 0.0, container.width.max(0.0), height);
+        let bound_layout = |layout: ScrollbarLayout| -> Option<ScrollbarLayout> {
+            if !toolbar { return Some(layout); }
+            Some(ScrollbarLayout {
+                track: layout.track.intersection(&bounds)?,
+                thumb: layout.thumb.intersection(&bounds)?,
+                hit_rect: layout.hit_rect.intersection(&bounds)?,
+            })
+        };
+        let vertical = vertical_overflow.then(|| {
+            let track_limit = if horizontal_overflow {
                 height - self.scrollbar_h.config.thickness
             } else {
                 height
             };
-            self.scrollbar_v.layout(
+            let track_limit = if toolbar { track_limit.clamp(0.0, height) } else { track_limit };
+            if toolbar && (track_limit <= 0.0 || bounds.width < self.scrollbar_v.config.thickness) {
+                return None;
+            }
+            bound_layout(self.scrollbar_v.layout(
                 RectF::new(0.0, 0.0, container.width, height),
                 track_limit,
                 content.height,
                 viewport.height,
                 scroll_y,
-            )
-        });
-        let horizontal = horizontal.then(|| {
-            let track_limit = if vertical.is_some() {
+            ))
+        }).flatten();
+        let horizontal = horizontal_overflow.then(|| {
+            let track_limit = if vertical_overflow {
                 inset_width - self.scrollbar_v.config.thickness
             } else {
                 inset_width
             };
-            self.scrollbar_h.layout(
+            let track_limit = if toolbar { track_limit.clamp(0.0, inset_width) } else { track_limit };
+            if toolbar && (track_limit <= 0.0 || height < self.scrollbar_h.config.thickness) {
+                return None;
+            }
+            bound_layout(self.scrollbar_h.layout(
                 RectF::new(0.0, 0.0, inset_width, height),
                 track_limit,
                 content.width,
                 viewport.width,
                 scroll_x,
-            )
-        });
+            ))
+        }).flatten();
         (vertical, horizontal)
     }
 
@@ -3589,6 +3706,103 @@ mod tests {
     use crate::widgets::gauge::{Gauge, GaugeConfig};
     use crate::widgets::groupbox::GroupBox;
     use std::time::Instant;
+
+    #[test]
+    fn toolbar_fractional_overflow_and_degenerate_rails_match_final_geometry() {
+        use crate::core::layout::{Alignment, Axis, EdgeInsets};
+        use crate::core::scene::SceneNode;
+        use crate::widgets::{Toolbar, button::Button};
+
+        fn painted_rails(nodes: &[SceneNode], out: &mut Vec<RectF>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Rect(rect) if rect.z_index == crate::core::paint::LAYER_SCROLLBAR => out.push(rect.rect),
+                    SceneNode::RetainedFragment(node) => painted_rails(&node.children, out),
+                    SceneNode::Clip(node) => painted_rails(&node.children, out),
+                    SceneNode::Scroll(node) => painted_rails(&node.children, out),
+                    SceneNode::Layer(node) => painted_rails(&node.children, out),
+                    _ => {}
+                }
+            }
+        }
+        let contained = |rect: RectF, bounds: RectF| {
+            assert!(rect.x.is_finite() && rect.y.is_finite() && rect.width.is_finite() && rect.height.is_finite());
+            assert!(rect.width > 0.0 && rect.height > 0.0, "no degenerate rail is emitted: {rect:?}");
+            assert!(rect.x >= bounds.x && rect.y >= bounds.y && rect.right() <= bounds.right() && rect.bottom() <= bounds.bottom(),
+                "rail {rect:?} escapes its allocation {bounds:?}");
+        };
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let axes = |main, cross| if axis == Axis::Horizontal { Size::new(main, cross) } else { Size::new(cross, main) };
+            let main = |size: Size| if axis == Axis::Horizontal { size.width } else { size.height };
+            let cross = |size: Size| if axis == Axis::Horizontal { size.height } else { size.width };
+            let mut tree = WidgetTree::new();
+            let parent = if axis == Axis::Horizontal { Flex::column() } else { Flex::row() };
+            let root = tree.create_root(Box::new(parent.with_align_items(Alignment::Stretch)), None, 0);
+            let bar = Toolbar::new().with_axis(axis).with_padding(EdgeInsets::zero()).mount(&mut tree, root);
+            let button = tree.add_child(bar.content, Box::new(Button::with_text("Target")), None, 0);
+            let button_owner = tree.widget_id_for_node(button).unwrap();
+            let scroll_owner = tree.widget_id_for_node(bar.scroll).unwrap();
+            let theme = Theme::light();
+            let mut frames = RetainedSceneTestHarness::new();
+            let mut text = FontManagerTextEngine::new();
+            tree.set_flex(bar.toolbar, FlexParams::fixed(300.0));
+            frames.frame(&mut tree, root, Constraints::tight(Size::new(300.0, 300.0)), &theme, &mut text, &IconRegistry::new(&[]));
+            let natural = tree.get_rect(button).unwrap().size();
+            let coverage = theme.scrollbar_geom.thickness + theme.scrollbar_geom.hit_expansion;
+            let tiny = theme.scrollbar_geom.thickness * 0.5;
+            for (allocation, expected) in [
+                (natural, (false, false)),
+                (axes(main(natural) - 0.25, cross(natural) + coverage), if axis == Axis::Horizontal { (false, true) } else { (true, false) }),
+                (axes(main(natural) + coverage, cross(natural) - 0.25), if axis == Axis::Horizontal { (true, false) } else { (false, true) }),
+                (axes(main(natural) + 0.25, cross(natural) - 0.25), (true, true)),
+                (Size::new(tiny, tiny), (true, true)),
+                (Size::zero(), (true, true)),
+                (natural, (false, false)),
+            ] {
+                // Admit the parent's exact final offer at the real toolbar,
+                // including zero (Flex's zero basis means natural sizing).
+                let frame = frames.frame(&mut tree, bar.toolbar, Constraints::tight(allocation), &theme, &mut text, &IconRegistry::new(&[]));
+                let container = tree.get_rect(bar.scroll).unwrap();
+                assert_eq!((container.width, container.height), (allocation.width, allocation.height));
+                let area = tree.node(bar.scroll).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap();
+                assert_eq!(area.overflowing_scrollbar_axes(), expected, "axis={axis:?}, allocation={allocation:?}");
+                assert_eq!(area.scrollbar_axes_for(area.state.content_extent, area.state.viewport_extent), expected);
+                let clearance = Size::new(if expected.0 { coverage } else { 0.0 }, if expected.1 { coverage } else { 0.0 });
+                assert_eq!(area.toolbar_clearance, clearance);
+                let usable = Size::new((allocation.width - clearance.width).max(0.0), (allocation.height - clearance.height).max(0.0));
+                assert_eq!(area.state.viewport_extent, usable);
+                assert_eq!(area.clip_bounds(), Some(RectF::new(0.0, 0.0, usable.width, usable.height)));
+                let (vertical, horizontal) = area.scrollbar_layouts(allocation);
+                let bounds = RectF::new(0.0, 0.0, allocation.width, allocation.height);
+                for layout in vertical.iter().chain(horizontal.iter()) {
+                    for rect in [layout.track, layout.thumb, layout.hit_rect] { contained(rect, bounds); }
+                    let point = layout.thumb.center();
+                    assert_eq!(tree.hit_test(point.x, point.y).unwrap().widget_id, scroll_owner);
+                }
+                let mut ink = Vec::new();
+                painted_rails(&frame.scene_root, &mut ink);
+                for rect in &ink { contained(*rect, bounds); }
+                if allocation.width <= tiny && allocation.height <= tiny {
+                    assert!(vertical.is_none() && horizontal.is_none());
+                    assert!(ink.is_empty(), "a physically absent rail produces no paint");
+                    assert!(tree.hit_test(tiny * 0.5, tiny * 0.5).is_none_or(|hit| hit.widget_id != button_owner));
+                } else {
+                    assert_eq!(!ink.is_empty(), expected.0 || expected.1);
+                    let point = tree.get_absolute_paint_rect(button).unwrap().center();
+                    if point.x < usable.width && point.y < usable.height {
+                        assert_eq!(tree.hit_test(point.x, point.y).unwrap().widget_id, button_owner);
+                    }
+                }
+                for point in [Point::new(-0.25, allocation.height * 0.5), Point::new(allocation.width + 0.25, allocation.height * 0.5),
+                    Point::new(allocation.width * 0.5, -0.25), Point::new(allocation.width * 0.5, allocation.height + 0.25)] {
+                    assert!(tree.hit_test(point.x, point.y).is_none_or(|hit| hit.widget_id != scroll_owner), "rail hit escaped {bounds:?}");
+                }
+                let area = tree.node_mut(bar.scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap();
+                if expected == (false, false) { assert_eq!((area.target_scroll_x(), area.target_scroll_y()), (0.0, 0.0)); }
+                area.scroll_to(10_000.0, 10_000.0);
+            }
+        }
+    }
 
     #[test]
     fn scroll_area_scrollbar_reveal_policy_preserves_retained_paint_and_input() {

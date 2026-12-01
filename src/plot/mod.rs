@@ -178,6 +178,19 @@ pub fn register_plot_actions(registry: &mut crate::runtime::actions::ActionRegis
     });
 }
 
+const TOOL_ACTIONS: [(crate::runtime::actions::ActionId, &str, char); 4] = [
+    (crate::runtime::actions::ActionId::PLOT_TOOL_POINTER, "pointer", '1'),
+    (crate::runtime::actions::ActionId::PLOT_TOOL_MEASURE, "measure", 'm'),
+    (crate::runtime::actions::ActionId::PLOT_TOOL_HLINE, "hline", 'h'),
+    (crate::runtime::actions::ActionId::PLOT_TOOL_RECT, "rect", 'r'),
+];
+const TOOL_DEFINITIONS: [crate::runtime::actions::ActionDefinition; 4] = [
+    crate::runtime::actions::ActionKey::unit(TOOL_ACTIONS[0].0).definition("plot.tool.pointer", "Pointer", "Select the pointer tool", "Plot"),
+    crate::runtime::actions::ActionKey::unit(TOOL_ACTIONS[1].0).definition("plot.tool.measure", "Measure", "Select the measurement tool", "Plot"),
+    crate::runtime::actions::ActionKey::unit(TOOL_ACTIONS[2].0).definition("plot.tool.hline", "Horizontal line", "Select the horizontal line tool", "Plot"),
+    crate::runtime::actions::ActionKey::unit(TOOL_ACTIONS[3].0).definition("plot.tool.rect", "Rectangle", "Select the rectangle tool", "Plot"),
+];
+
 /// SPEC-HAL-296: Optional bounds that constrain panning and zooming.
 ///
 /// Prevents scrolling into empty space beyond the data range.
@@ -561,6 +574,7 @@ struct PlotResizePending {
 /// order book highlights level).
 pub struct Plot {
     id: WidgetInternalId,
+    action_revision: u64,
 
     // Coordinate system
     x_axis: Axis,
@@ -848,6 +862,7 @@ impl Plot {
             hovered_path: None,
             tools: vec![Box::new(tool::PointerTool)],
             active_tool_index: 0,
+            action_revision: 0,
             tool_gesture_active: false,
             pending_tool_outputs: Vec::new(),
             chart_info: Vec::new(),
@@ -1790,6 +1805,10 @@ impl Plot {
                 self.tools[self.active_tool_index].deactivate();
                 self.active_tool_index = idx;
                 self.tool_gesture_active = false;
+                // Tool overlays are part of the existing render submission.
+                // Retire the previous tool's ink even on a static chart.
+                self.render_generation = self.render_generation.wrapping_add(1);
+                self.action_revision = self.action_revision.checked_add(1).expect("plot action revision exhausted");
             }
         }
     }
@@ -5085,6 +5104,40 @@ impl WidgetDowncast for Plot {
 }
 
 impl Widget for Plot {
+    fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &TOOL_DEFINITIONS }
+
+    fn action_revision(&self) -> u64 { self.action_revision }
+
+    fn action_binding(&self, id: crate::runtime::actions::ActionId) -> Option<crate::runtime::actions::Shortcut> {
+        TOOL_ACTIONS.iter().find(|(action, _, _)| *action == id)
+            .map(|(_, _, key)| crate::runtime::actions::Shortcut::key_only(crate::core::event::KeyCode::Character(*key)))
+    }
+
+    fn evaluate_action(&self, request: &crate::runtime::actions::ActionRequest, subject: Option<&crate::runtime::actions::ActionSubject>) -> crate::runtime::actions::ActionClaim {
+        use crate::runtime::actions::*;
+        let Some((id, tool, _)) = TOOL_ACTIONS.iter().find(|(id, _, _)| *id == request.id()) else { return ActionClaim::Absent; };
+        if ActionKey::unit(*id).arguments(request).is_none() { return ActionClaim::Rejected(ActionRefusal::InvalidRequest); }
+        if !self.tools.iter().any(|entry| entry.id() == *tool) { return ActionClaim::Absent; }
+        if subject.is_some_and(|subject| subject != &ActionSubject::unit()) { return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime); }
+        let mark = if self.active_tool_id() == *tool { ActionMark::On } else { ActionMark::Off };
+        ActionClaim::present(ActionSubject::unit(), ActionFacts::enabled().with_mark(mark))
+    }
+
+    fn execute_action(&mut self, cx: &mut EventContext, request: &crate::runtime::actions::ActionRequest, subject: &crate::runtime::actions::ActionSubject) -> crate::runtime::actions::ActionOutcome {
+        use crate::runtime::actions::*;
+        match self.evaluate_action(request, Some(subject)) {
+            ActionClaim::Present { .. } => {},
+            ActionClaim::Rejected(reason) => return ActionOutcome::Rejected(reason),
+            ActionClaim::Absent => return ActionOutcome::Rejected(ActionRefusal::Absent),
+        }
+        let (_, tool, _) = TOOL_ACTIONS.iter().find(|(id, _, _)| *id == request.id()).unwrap();
+        let cancel_gesture = self.tool_gesture_active && self.active_tool_id() != *tool;
+        self.activate_tool(tool);
+        if cancel_gesture { cx.release_pointer(); }
+        cx.invalidate_actions();
+        cx.invalidate_paint();
+        ActionOutcome::Handled
+    }
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         let previous_render_generation = self.render_generation;
         let previous_view_state = self.view_state.clone();
@@ -6131,20 +6184,32 @@ impl Widget for Plot {
                         true
                     }
                     "m" | "M" => {
-                        self.activate_tool("measure");
-                        true
+                        let request = crate::runtime::actions::ActionKey::unit(crate::runtime::actions::ActionId::PLOT_TOOL_MEASURE).request(());
+                        match self.evaluate_action(&request, None) {
+                            crate::runtime::actions::ActionClaim::Present { subject, .. } => cx.request_local_action(request, subject),
+                            _ => true,
+                        }
                     }
                     "h" | "H" => {
-                        self.activate_tool("hline");
-                        true
+                        let request = crate::runtime::actions::ActionKey::unit(crate::runtime::actions::ActionId::PLOT_TOOL_HLINE).request(());
+                        match self.evaluate_action(&request, None) {
+                            crate::runtime::actions::ActionClaim::Present { subject, .. } => cx.request_local_action(request, subject),
+                            _ => true,
+                        }
                     }
                     "r" | "R" => {
-                        self.activate_tool("rect");
-                        true
+                        let request = crate::runtime::actions::ActionKey::unit(crate::runtime::actions::ActionId::PLOT_TOOL_RECT).request(());
+                        match self.evaluate_action(&request, None) {
+                            crate::runtime::actions::ActionClaim::Present { subject, .. } => cx.request_local_action(request, subject),
+                            _ => true,
+                        }
                     }
                     "1" => {
-                        self.activate_tool("pointer");
-                        true
+                        let request = crate::runtime::actions::ActionKey::unit(crate::runtime::actions::ActionId::PLOT_TOOL_POINTER).request(());
+                        match self.evaluate_action(&request, None) {
+                            crate::runtime::actions::ActionClaim::Present { subject, .. } => cx.request_local_action(request, subject),
+                            _ => true,
+                        }
                     }
                     _ => false,
                 }

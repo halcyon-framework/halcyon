@@ -11,6 +11,8 @@ mod input_perimeters;
 mod path_gradient;
 #[cfg(target_os = "macos")]
 mod rounded_clips;
+#[cfg(target_os = "macos")]
+mod toolbar;
 
 
 use std::collections::HashMap;

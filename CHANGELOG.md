@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Toolbars** — Compose retained horizontal or vertical command and parameter groups with natural sizing, wrapping and ordinary scrolling. Workbench, toast controls, Plot tools and TODO use the shared component; Plot tool buttons and shortcuts share its actual qualified tool owner.
 - **Semantic actions** — Declare typed commands, publish owner availability and marks, and invoke qualified operations from buttons, menus, the command palette and shortcuts. Showcase, TODO and NodeFlow use their existing operation owners. Use the checked ActionRegistry methods in place of its writable action, order and shortcut collections.
 - **Dark mechanical materials** — Extend the stock control, navigation, popup and data surfaces to a graphite palette through the same material recipes as Light.
 - **Light selector details** — Replace the dark lower focus marks with a fine neutral perimeter on selectors and round slider thumbs. Smooth the Checkbox checkmark and show a background behind the TagInput chip close mark only on hover.

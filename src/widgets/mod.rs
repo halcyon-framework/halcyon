@@ -45,6 +45,8 @@ pub mod event_log;
 pub mod exclusion_flow;
 pub mod fixed_spacer;
 pub mod flex;
+pub mod toolbar;
+pub use toolbar::{MountedToolbar, Toolbar, ToolbarAppearance, ToolbarEdge, ToolbarGroup, ToolbarGroupBoundary, ToolbarOverflow};
 pub mod flex_spacer;
 pub mod flow_grid;
 pub mod gauge;

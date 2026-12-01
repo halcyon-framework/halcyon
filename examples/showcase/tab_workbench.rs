@@ -1002,17 +1002,14 @@ impl ShowcaseScreen {
         // Filter + summary toolbar over the table, so the pane reads as an
         // operable job console rather than a bare grid. The toolbar is natural
         // height; a divider separates it; the table takes the remaining space.
-        let pipe_toolbar = cx.tree.add_child(
-            pipe_pane,
-            Box::new(
-                Flex::row()
-                    .with_spacing(8.0)
-                    .with_wrap()
-                    .with_padding(EdgeInsets::all(6.0)),
-            ),
-            None,
-            0,
-        );
+        let pipe_toolbar = halcyon::widgets::Toolbar::new()
+            .with_overflow(halcyon::widgets::ToolbarOverflow::Wrap)
+            .with_padding(EdgeInsets::all(6.0)).with_attached_edge(None)
+            .mount(cx.tree, pipe_pane);
+        // The table receives the remaining height; its natural measurement
+        // must not compress the toolbar's fitted control/readout lines.
+        cx.tree.set_flex(pipe_toolbar.toolbar, FlexParams::new(0.0, 0.0, 0.0));
+        let pipe_toolbar = pipe_toolbar.content;
         let filter_tip = cx.tree.add_child(
             pipe_toolbar,
             Box::new(super::tip::Tip::new(
