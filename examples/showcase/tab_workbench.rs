@@ -1007,6 +1007,7 @@ impl ShowcaseScreen {
             Box::new(
                 Flex::row()
                     .with_spacing(8.0)
+                    .with_wrap()
                     .with_padding(EdgeInsets::all(6.0)),
             ),
             None,
@@ -1069,8 +1070,8 @@ impl ShowcaseScreen {
         cx.tree.add_child(pipe_id, Box::new(pipe_footer), None, 1);
 
         // Center bottom — transform-panel wall: a dense grid of image-pipeline
-        // stage panels. Vertical ScrollArea over a column of control rows; each
-        // row holds three equal-width GroupBoxes (proven Inputs-tab pattern).
+        // stage panels. The first three cards reflow within the vertical
+        // ScrollArea when their controls need more than a third of the width.
         let panel_wall =
             cx.tree
                 .add_child(center_split, Box::new(ScrollArea::new(NodeId(0))), None, 1);
@@ -1087,9 +1088,14 @@ impl ShowcaseScreen {
         halcyon::replace_widget!(cx.tree, panel_wall, ScrollArea::new(wall_col));
 
         // ── Row 1 ──
-        let wall_row1 =
-            cx.tree
-                .add_child(wall_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
+        // Reserve room for the Denoise selector's three natural segments and
+        // the GroupBox padding before placing another card beside it.
+        let wall_row1 = cx.tree.add_child(
+            wall_col,
+            Box::new(FlowGrid::new(224.0).with_spacing(8.0)),
+            None,
+            0,
+        );
 
         // GroupBox: Resize
         let resize_box = cx.tree.add_child(
@@ -1098,7 +1104,6 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        cx.tree.set_flex(resize_box, FlexParams::flexible(1.0));
         let resize_col = cx.tree.add_child(
             resize_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -1195,7 +1200,6 @@ impl ShowcaseScreen {
             None,
             1,
         );
-        cx.tree.set_flex(color_box, FlexParams::flexible(1.0));
         let color_col = cx.tree.add_child(
             color_box,
             Box::new(Flex::column().with_spacing(8.0)),
@@ -1287,7 +1291,6 @@ impl ShowcaseScreen {
             None,
             2,
         );
-        cx.tree.set_flex(denoise_box, FlexParams::flexible(1.0));
         let denoise_col = cx.tree.add_child(
             denoise_box,
             Box::new(Flex::column().with_spacing(8.0)),

@@ -611,12 +611,13 @@ impl ShowcaseScreen {
         );
         cx.tree
             .add_child(node_col, Box::new(Label::new("Target node")), None, 0);
-        let node_cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
+        let mut node_cb = halcyon::widgets::combo_box::ComboBox::simple(vec![
             "ops-gpu-17".into(),
             "ops-gpu-18".into(),
             "staging-gpu-03".into(),
             "local-sim".into(),
         ]);
+        node_cb.set_text_input_enabled(false);
         cx.tree.add_child(node_col, Box::new(node_cb), None, 1);
 
         // ─── GroupBox: Execution Flags ───

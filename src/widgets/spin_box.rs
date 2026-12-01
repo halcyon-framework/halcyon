@@ -1013,31 +1013,47 @@ impl Widget for SpinBox {
 
         // SPEC-HAL-208: Paint label text after control
         if let Some(label_text) = &self.label {
-            let font_size = theme.typography.font_size;
-            let metrics = cx.text_engine.font_metrics(font_size);
-            let baseline_y = rect.y
-                + compute_control_text_baseline_y(
-                    rect.height,
-                    metrics.ascent,
-                    metrics.descent,
-                    theme.typography.baseline_offset,
-                );
             let label_x = rect.x + control_width + geom.label_gap;
-            let run = cx.text_engine.shape(label_text, font_size);
-            let label_y = baseline_y - metrics.ascent;
-            let label_color = if self.state.disabled {
-                theme.colors.typography.muted
+            let label_clip = if cell_integrated {
+                None
             } else {
-                theme.colors.typography.primary
+                // The natural numeric control keeps its geometry. Only the
+                // remaining allocated width belongs to the standalone caption.
+                RectF::new(label_x, rect.y, (rect.right() - label_x).max(0.0), rect.height)
+                    .intersection(&cx.authoritative_rect_for_paint().unwrap_or(rect))
             };
-            cx.text_engine.draw(
-                &run,
-                label_x,
-                label_y,
-                label_color,
-                SPIN_BOX_TEXT_LAYER,
-                cx.scene,
-            );
+            if cell_integrated || label_clip.is_some() {
+                let font_size = theme.typography.font_size;
+                let metrics = cx.text_engine.font_metrics(font_size);
+                let baseline_y = rect.y
+                    + compute_control_text_baseline_y(
+                        rect.height,
+                        metrics.ascent,
+                        metrics.descent,
+                        theme.typography.baseline_offset,
+                    );
+                let run = cx.text_engine.shape(label_text, font_size);
+                let label_y = baseline_y - metrics.ascent;
+                let label_color = if self.state.disabled {
+                    theme.colors.typography.muted
+                } else {
+                    theme.colors.typography.primary
+                };
+                if let Some(clip) = label_clip {
+                    cx.scene.begin_clip(clip, None);
+                }
+                cx.text_engine.draw(
+                    &run,
+                    label_x,
+                    label_y,
+                    label_color,
+                    SPIN_BOX_TEXT_LAYER,
+                    cx.scene,
+                );
+                if label_clip.is_some() {
+                    cx.scene.end_clip();
+                }
+            }
         }
 
         // Focus ring on the value field area only, not full widget
@@ -1449,5 +1465,95 @@ impl Widget for SpinBox {
 
     fn debug_type_name(&self) -> &'static str {
         "SpinBox"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::app::RetainedSceneTestHarness;
+    use crate::core::layout::EdgeInsets;
+    use crate::core::scene::SceneNode;
+    use crate::core::text_engine::TextEngine;
+    use crate::core::theme::Theme;
+    use crate::core::widget_tree::WidgetTree;
+    use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+    use crate::widgets::flex::Flex;
+
+    #[test]
+    fn spin_box_owned_caption_obeys_allocated_trailing_slot() {
+        const CAPTION: &str = "Target px";
+        let theme = Theme::light();
+        let icons = crate::core::icons::builtin_registry();
+        let mut text = FontManagerTextEngine::new();
+        let caption_width = text.measure(CAPTION, theme.typography.font_size).0;
+        let padding = 7.0;
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(
+            Box::new(Flex::column().with_padding(EdgeInsets::all(padding))),
+            None,
+            0,
+        );
+        let spin = tree.add_child(
+            root,
+            Box::new(
+                SpinBox::new()
+                    .with_min(16)
+                    .with_max(16384)
+                    .with_value(2048)
+                    .with_label(CAPTION),
+            ),
+            None,
+            0,
+        );
+        let owner = tree.widget_id_for_node(spin).unwrap();
+        let mut harness = RetainedSceneTestHarness::new();
+        let frame = |harness: &mut RetainedSceneTestHarness,
+                     tree: &mut WidgetTree,
+                     text: &mut FontManagerTextEngine,
+                     width: f32| {
+            harness.frame(tree, root, Constraints::tight(Size::new(width, 70.0)), &theme, text, &icons);
+        };
+        let geometry = |tree: &WidgetTree| {
+            let widget = tree.node(spin).unwrap().widget.as_any().downcast_ref::<SpinBox>().unwrap();
+            assert_eq!(widget.value(), 2048);
+            assert!(widget.hit_region(widget.cached_control_width + theme.geometry.spin_box.label_gap).is_none());
+            (widget.cached_control_width, widget.cached_button_width, widget.cached_value_width)
+        };
+        let caption = |harness: &RetainedSceneTestHarness| {
+            let fragment = harness.local_fragment(owner).unwrap();
+            assert!(!fragment.iter().any(|node| matches!(node, SceneNode::Text(label) if label.text == CAPTION)));
+            fragment.iter().find_map(|node| {
+                let SceneNode::Clip(clip) = node else { return None };
+                clip.children.iter().find_map(|node| match node {
+                    SceneNode::Text(label) if label.text == CAPTION => {
+                        assert!(clip.rounded.is_none());
+                        Some((clip.rect, label.position))
+                    }
+                    _ => None,
+                })
+            })
+        };
+
+        frame(&mut harness, &mut tree, &mut text, 280.0);
+        let original = geometry(&tree);
+        let caption_start = original.0 + theme.geometry.spin_box.label_gap;
+        let bounds = tree.get_absolute_paint_rect(spin).unwrap();
+        let (full_clip, position) = caption(&harness).expect("ordinary caption");
+        assert_eq!(position.x, bounds.x + caption_start);
+        assert_eq!(full_clip.x, position.x);
+        assert!(full_clip.width + 0.001 >= caption_width);
+
+        frame(&mut harness, &mut tree, &mut text, 2.0 * padding + caption_start + 0.5 * caption_width);
+        assert_eq!(geometry(&tree), original);
+        let bounds = tree.get_absolute_paint_rect(spin).unwrap();
+        let (partial_clip, partial_position) = caption(&harness).expect("constrained caption");
+        assert_eq!(partial_position, position);
+        assert_eq!(partial_clip.right(), bounds.right());
+        assert!(partial_clip.width > 0.0 && partial_clip.width < caption_width);
+
+        frame(&mut harness, &mut tree, &mut text, 2.0 * padding + original.0);
+        assert_eq!(geometry(&tree), original);
+        assert!(caption(&harness).is_none(), "empty trailing slot must emit no caption");
     }
 }

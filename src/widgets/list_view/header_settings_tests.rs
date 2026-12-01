@@ -219,7 +219,7 @@ impl HeaderFixture {
             WindowId::PRIMARY,
         )
     }
-    fn scroll_to(&mut self, x: f32) {
+    fn scroll_to(&mut self, x: f32) -> RetainedSceneTestFrame {
         {
             let _update = UpdateAuthorityGuard::enter();
             self.tree
@@ -231,7 +231,7 @@ impl HeaderFixture {
                 .unwrap()
                 .scroll_to(x, 0.0);
         }
-        self.frame();
+        self.frame()
     }
     fn route(&mut self, event: FusedInputEvent) {
         self.router.route_input_event(
@@ -290,11 +290,11 @@ fn intersect(a: RectF, b: RectF) -> RectF {
 }
 
 // Inspect actual retained header commands and their complete clip ancestry.
-fn assert_column_commands_exclude_settings(
-    nodes: &[SceneNode],
+fn assert_column_commands_exclude_settings<'a>(
+    nodes: &'a [SceneNode],
     clip: RectF,
     width: f32,
-    texts: &mut usize,
+    texts: &mut Vec<&'a str>,
 ) {
     let header = RectF::new(0.0, 0.0, width, DEFAULT_HEADER_HEIGHT);
     let column_right = width - 28.0;
@@ -322,7 +322,7 @@ fn assert_column_commands_exclude_settings(
                     && (text.z_index == HEADER_TEXT_LAYER
                         || text.z_index == DRAG_GHOST_TEXT_LAYER) =>
             {
-                *texts += 1;
+                texts.push(text.text.as_str());
                 // Text ink may exceed its cell; the effective clip must still reserve settings.
                 assert!(
                     clip.width == 0.0 || clip.right() <= column_right,
@@ -355,6 +355,52 @@ fn assert_column_commands_exclude_settings(
 
 #[test]
 fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
+    let mut narrow = HeaderFixture::new(136.0, false);
+    let progress = ColumnId::from_raw(2);
+    narrow
+        .list()
+        .core
+        .borrow_mut()
+        .column_titles
+        .insert(progress, "Progress".into());
+    narrow.tree.mark_paint_dirty(narrow.root);
+
+    let theme = Theme::light();
+    let title_width = narrow
+        .text
+        .shape_styled(
+            "Progress",
+            theme.data_view_title_style().as_ref(),
+            theme.typography.font_size,
+        )
+        .unwrap()
+        .width;
+    for (offset, readable) in [(0.0, false), (60.0, true)] {
+        let frame = narrow.scroll_to(offset);
+        assert!(frame.scene_built);
+        let rect = narrow.tree.get_absolute_paint_rect(narrow.root).unwrap();
+        let viewport = narrow.list().header_columns_rect(rect);
+        let (slot, scroll_x) = {
+            let core = narrow.list().core.borrow();
+            let slot = core
+                .cms
+                .hts()
+                .column_layout()
+                .scrollable_slots()
+                .find(|slot| slot.column_id == progress)
+                .unwrap();
+            (slot, core.horizontal_scroll_link.as_ref().unwrap().get())
+        };
+        let cell_left = rect.x + slot.x - scroll_x;
+        let title_left = cell_left + theme.list_geom.padding_x;
+        assert!(title_left < viewport.right(), "the viewport exposes part of the title");
+        assert!(cell_left + slot.width > viewport.right(), "the slot is clipped in both cases");
+        assert_eq!(title_left + title_width <= viewport.right(), readable);
+        let mut texts = Vec::new();
+        assert_column_commands_exclude_settings(&frame.scene_root, rect, narrow.width, &mut texts);
+        assert_eq!(texts.contains(&"Progress"), readable);
+    }
+
     for width in [320.0, 640.0, 1120.0] {
         for pinned in [false, true] {
             let mut fixture = HeaderFixture::new(width, pinned);
@@ -376,14 +422,14 @@ fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
                     }
                     fixture.tree.mark_paint_dirty(fixture.root);
                     let frame = fixture.frame();
-                    let mut texts = 0;
+                    let mut texts = Vec::new();
                     assert_column_commands_exclude_settings(
                         &frame.scene_root,
                         RectF::new(0.0, 0.0, width, 192.0),
                         width,
                         &mut texts,
                     );
-                    assert!(texts > 0, "real title/sort text must be present");
+                    assert!(!texts.is_empty(), "real title/sort text must be present");
                     fixture.list_mut().drag_state = ColumnDragState::Idle;
                 }
             }
@@ -440,7 +486,7 @@ fn listview_header_settings_owns_pointer_and_preserves_column_actions() {
         ColumnDragState::Active { .. }
     ));
     let frame = fixture.frame();
-    let mut texts = 0;
+    let mut texts = Vec::new();
     assert_column_commands_exclude_settings(
         &frame.scene_root,
         RectF::new(0.0, 0.0, 320.0, 192.0),

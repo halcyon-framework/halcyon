@@ -304,6 +304,13 @@ impl Widget for SegmentedControl {
         let recipe = cx.theme.segmented_control_recipe(self.segments[self.selected].enabled);
         let mechanical = recipe.is_some();
 
+        // Intrinsic segments can retain their geometry when Flex shrinks the
+        // ordinary bar. Explicit fill-width overflow is owned by the parent.
+        let clip_to_allocation = !self.fill_width && self.total_width > rect.width;
+        if clip_to_allocation {
+            cx.scene.begin_clip(rect, None);
+        }
+
         // Widget background
         if let Some(recipe) = &recipe {
             cx.scene.push_gradient_rect(rect, radius, &recipe.face, LAYER_CONTENT, None);
@@ -465,6 +472,12 @@ impl Widget for SegmentedControl {
             let seg_x = rect.x + self.segment_x_offsets[i];
             let seg_w = self.segment_widths[i];
             let text_x = seg_x + (seg_w - run.width) * 0.5;
+            if clip_to_allocation {
+                let admitted_right = rect.right().min(seg_x + seg_w);
+                if text_x < rect.x || text_x + run.width > admitted_right {
+                    continue;
+                }
+            }
 
             cx.scene.push_text_with_backgrounds(
                 &run,
@@ -475,6 +488,9 @@ impl Widget for SegmentedControl {
                 LAYER_CONTENT + 2 + 4 * u32::from(mechanical),
                 None,
             );
+        }
+        if clip_to_allocation {
+            cx.scene.end_clip();
         }
     }
 
@@ -856,6 +872,55 @@ mod tests {
             .unwrap();
         assert!((mounted.total_width - control_rect.width).abs() < 0.001);
         assert!(mounted.segment_widths.iter().all(|width| *width >= widest));
+
+        use crate::core::app::RetainedSceneTestHarness;
+        use crate::core::layout::FlexParams;
+        use crate::core::scene::SceneNode;
+        use crate::widgets::label::Label;
+
+        let spacing = 8.0;
+        let summary_width = 80.0;
+        let partial_width = measured[0] + geom.separator_width + measured[1] * 0.5;
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::row().with_spacing(spacing)), None, 0);
+        let tip = tree.add_child(root, Box::new(TooltipHost::new("Filter jobs")), None, 0);
+        let control = tree.add_child(tip, Box::new(make()), None, 0);
+        let summary = tree.add_child(root, Box::new(Label::new("Jobs status")), None, 1);
+        tree.set_flex(summary, FlexParams::fixed(summary_width));
+        let mut harness = RetainedSceneTestHarness::new();
+        harness.frame(
+            &mut tree,
+            root,
+            Constraints::tight(Size::new(partial_width + spacing + summary_width, geom.height)),
+            &theme,
+            &mut text,
+            &crate::core::icons::builtin_registry(),
+        );
+        let bounds = tree.get_absolute_paint_rect(control).unwrap();
+        let summary = tree.get_absolute_paint_rect(summary).unwrap();
+        assert!((bounds.width - partial_width).abs() < 0.001);
+        assert!((summary.x - bounds.right() - spacing).abs() < 0.001);
+        let mounted = tree.node(control).unwrap().widget.as_any()
+            .downcast_ref::<SegmentedControl>().unwrap();
+        assert_eq!(mounted.segment_widths, measured);
+        assert_eq!(mounted.selected(), 1);
+        let owner = tree.widget_id_for_node(control).unwrap();
+        let exposed_segment = bounds.right() - geom.separator_width;
+        assert_eq!(mounted.index_at_x(exposed_segment - bounds.x), Some(1));
+        assert_eq!(tree.hit_test(exposed_segment, bounds.center().y).unwrap().widget_id, owner);
+        assert_ne!(tree.hit_test(summary.x, bounds.center().y).map(|hit| hit.widget_id), Some(owner));
+
+        let paint = harness.local_fragment(owner).unwrap();
+        let [SceneNode::Clip(clip)] = paint.as_ref() else { panic!("ordinary bar must clip its allocation") };
+        assert_eq!(clip.rect, bounds);
+        assert!(clip.children.iter().any(|node| matches!(
+            node, SceneNode::BorderRect(border) if border.rect.right() > bounds.right()
+        )));
+        let labels: Vec<_> = clip.children.iter().filter_map(|node| match node {
+            SceneNode::Text(label) => Some(label.text.as_str()),
+            _ => None,
+        }).collect();
+        assert_eq!(labels, ["Live"]);
     }
 
     #[test]

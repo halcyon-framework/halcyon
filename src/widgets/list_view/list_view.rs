@@ -2098,7 +2098,8 @@ impl<S: DataSource> ListView<S> {
             .as_ref()
             .map_or(0.0, |l| l.get());
 
-        cx.scene.begin_clip(self.header_columns_rect(rect), None);
+        let column_viewport = self.header_columns_rect(rect);
+        cx.scene.begin_clip(column_viewport, None);
 
         let sf = cx.scene.scale_factor();
         let phys_px = 1.0 / sf;
@@ -2133,6 +2134,7 @@ impl<S: DataSource> ListView<S> {
                 scrollable_clip_w,
                 self.header_height,
             );
+            let scrollable_viewport = column_viewport.intersection(&scrollable_clip);
             cx.scene.begin_clip(scrollable_clip, None);
 
             for slot in scrollable_slots {
@@ -2183,6 +2185,7 @@ impl<S: DataSource> ListView<S> {
                         slot.column_id,
                         cell_rect,
                         clip,
+                        scrollable_viewport,
                         header_visuals.get(&slot.column_id).copied(),
                         font_size,
                         text_padding,
@@ -2273,6 +2276,7 @@ impl<S: DataSource> ListView<S> {
                         slot.column_id,
                         cell_rect,
                         clip,
+                        Some(column_viewport),
                         header_visuals.get(&slot.column_id).copied(),
                         font_size,
                         text_padding,
@@ -2395,6 +2399,7 @@ impl<S: DataSource> ListView<S> {
         column_id: ColumnId,
         cell_rect: RectF,
         clip: RectF,
+        viewport: Option<RectF>,
         visual: Option<(f32, f32)>,
         font_size: f32,
         text_padding: f32,
@@ -2417,24 +2422,34 @@ impl<S: DataSource> ListView<S> {
         let title_clip = RectF::new(clip.x, clip.y, (title_right - clip.x).max(0.0), clip.height);
 
         cx.scene.begin_clip(clip, None);
-        if title_clip.width > 0.0 {
-            cx.scene.begin_clip(title_clip, None);
+        let visible_slot = viewport.and_then(|viewport| cell_rect.intersection(&viewport));
+        if let Some(visible_slot) = visible_slot.filter(|_| title_clip.width > 0.0) {
             let (run, text_y) = self.shape_header_title(cx.text_engine, &title);
-            let color = if self.header_title_style.is_some() {
-                cx.theme.colors.typography.primary
-            } else {
-                cx.theme.colors.typography.secondary
-            };
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                cell_rect.x + text_padding,
-                cell_rect.y + text_y,
-                color,
-                Vec::new(),
-                HEADER_TEXT_LAYER,
-                None,
-            );
-            cx.scene.end_clip();
+            let title_x = cell_rect.x + text_padding;
+            // Preserve the cell's own clipping, including sort and drag-ghost
+            // occlusion. Suppress the title only if the viewport crops its span.
+            let cut_left = visible_slot.x > cell_rect.x
+                && title_x.max(title_clip.x) < visible_slot.x;
+            let cut_right = visible_slot.right() < cell_rect.right()
+                && (title_x + run.width).min(title_clip.right()) > visible_slot.right();
+            if !cut_left && !cut_right {
+                let color = if self.header_title_style.is_some() {
+                    cx.theme.colors.typography.primary
+                } else {
+                    cx.theme.colors.typography.secondary
+                };
+                cx.scene.begin_clip(title_clip, None);
+                cx.scene.push_text_with_backgrounds(
+                    &run,
+                    title_x,
+                    cell_rect.y + text_y,
+                    color,
+                    Vec::new(),
+                    HEADER_TEXT_LAYER,
+                    None,
+                );
+                cx.scene.end_clip();
+            }
         }
         if let (Some((_, active)), Some(run), Some(x)) =
             (indicator, indicator_run.as_ref(), indicator_x)

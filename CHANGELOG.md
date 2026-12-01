@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Showcase control containment** — Keep captions inside constrained controls, reflow narrow Workbench panels, and make Target node a selection-only field.
 - **TreeView column alignment** — Align data column titles with the leading text inset of their cells.
 - **Scrollbar settling** — Keep the default scrollbar's visibility timer running without repainting during its unchanged hold. Reveal, fade and interaction still update the scrollbar when its presentation changes.
 - **Light date and data surfaces** — Refine the DateTimePicker popup, align title and band materials across ListView, TreeView and PropertyEditor, and refresh the existing disclosure and intrinsic cell-editor surfaces. Give the selected tab a shallow raised face, bring neighboring tab faces together and use the same caption style across selections.
