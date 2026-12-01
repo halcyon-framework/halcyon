@@ -4,8 +4,13 @@ version = "0.273.0-beta"
 edition = "2024"
 license = "MIT"
 description = "A retained-mode, GPU-accelerated UI framework for building feature-rich applications in Rust."
+authors = ["Andrey Gubarev"]
+homepage = "https://halcyon-framework.org"
+documentation = "https://github.com/halcyon-framework/halcyon/blob/master/docs/guide/index.md"
 repository = "https://github.com/halcyon-framework/halcyon"
 readme = "README.md"
+keywords = ["gui", "retained-mode", "wgpu", "webgpu", "cross-platform"]
+categories = ["gui", "graphics", "rendering", "visualization", "wasm"]
 exclude = [
     "assets/fonts/Onest/fonts/otf/**",
     "assets/fonts/Onest/fonts/ttf/**",
@@ -17,10 +22,6 @@ exclude = [
 
 [lib]
 name = "halcyon"
-
-[[bin]]
-name = "halcyon"
-path = "src/main.rs"
 
 [features]
 default = []
