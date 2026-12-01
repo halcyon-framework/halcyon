@@ -2893,7 +2893,7 @@ impl ComboBox {
                     snap_to_physical(rect.x + padding, scale),
                     snap_to_physical(rect.y + centered_top + offset, scale),
                     size,
-                    t.colors.typography.primary,
+                    chrome.content_color,
                     (layer_offset + LAYER_CONTENT) + 2,
                 );
             }
@@ -2924,7 +2924,7 @@ impl ComboBox {
                     &run,
                     text_viewport.x,
                     text_y,
-                    t.colors.typography.primary,
+                    chrome.content_color,
                     (layer_offset + LAYER_CONTENT) + 2,
                     cx.scene,
                 );
@@ -2988,7 +2988,6 @@ impl ComboBox {
             width: aw,
             height: rect.height,
         };
-        let indicator_color = t.colors.typography.primary;
         let center_x = aff_rect.x + aff_rect.width * 0.5;
         let center_y = aff_rect.y + aff_rect.height * 0.5;
         let direction = if self.popup_open.get() { -1.0 } else { 1.0 };
@@ -3032,7 +3031,7 @@ impl ComboBox {
         cx.scene.push_stroked_path(
             arrow,
             stroke,
-            indicator_color,
+            chrome.content_color,
             affordance_layer,
             None,
         );

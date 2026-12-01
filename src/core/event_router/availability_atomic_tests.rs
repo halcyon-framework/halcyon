@@ -124,6 +124,12 @@ impl Fixture {
         self.tree.node(node).unwrap().id
     }
     fn frame(&mut self) -> crate::core::app::RetainedSceneTestFrame {
+        self.frame_with_theme(&crate::core::theme::Theme::light())
+    }
+    fn frame_with_theme(
+        &mut self,
+        theme: &crate::core::theme::Theme,
+    ) -> crate::core::app::RetainedSceneTestFrame {
         crate::core::app::test_begin_frame_layout_tracking();
         let time = FrameTime {
             now: Instant::now(),
@@ -135,7 +141,7 @@ impl Fixture {
             &mut self.tree,
             self.root,
             Constraints::tight(Size::new(500.0, 450.0)),
-            &crate::core::theme::Theme::light(),
+            theme,
             &mut self.text,
             &crate::core::icons::builtin_registry(),
             &time,

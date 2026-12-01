@@ -2863,6 +2863,7 @@ impl TextField {
             ControlChromeState::Idle
         };
         let style = t.input_chrome(chrome_state);
+        let content_color = style.chrome.content_color;
 
         // Paint background + border (skip when embedded in host control like ComboBox)
         if !self.embedded {
@@ -2905,7 +2906,7 @@ impl TextField {
                 snap_to_physical(rect.x + self.padding_x, cx.scale_factor),
                 snap_to_physical(rect.y + centered_top + offset, cx.scale_factor),
                 size,
-                t.colors.typography.primary,
+                content_color,
                 LAYER_CONTENT + 2,
             );
             cx.scene.end_clip();
@@ -3001,7 +3002,7 @@ impl TextField {
                             &mask_run,
                             fresh_text_x + index as f32 * mask_advance,
                             fresh_text_top_y,
-                            t.colors.typography.primary,
+                            content_color,
                             TEXT_FIELD_TEXT_LAYER,
                             cx.scene,
                         );
@@ -3010,7 +3011,7 @@ impl TextField {
                     // HAL049 §18: ephemeral preparation keeps the defensive
                     // stale-cache presentation registered without publishing
                     // geometry or canonical editor state from Paint.
-                    let mut fresh = TextLayoutCache::new(font_size, t.colors.typography.primary);
+                    let mut fresh = TextLayoutCache::new(font_size, content_color);
                     fresh.rebuild(text, self.state.document.version(), Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
                     let text_x = align_x_for(fresh.content_width() - fresh.caret_thickness());
                     let mut line_y = 0.0;
@@ -3020,7 +3021,7 @@ impl TextField {
                             let run = fresh.shape_run(text, face_run, cx.text_engine)
                                 .expect("UI-TYPOGRAPHY-INPUT: TextField stale paint binding failed");
                             cx.text_engine.draw(&run, run_x, fresh_baseline_y + line_y - run.ascent,
-                                t.colors.typography.primary, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                                content_color, TEXT_FIELD_TEXT_LAYER, cx.scene);
                             run_x += face_run.width;
                         }
                         line_y += line.height;
@@ -3076,7 +3077,7 @@ impl TextField {
                             &mask_run,
                             text_x + index as f32 * mask_advance,
                             text_top_y,
-                            t.colors.typography.primary,
+                            content_color,
                             LAYER_CONTENT + 3,
                             cx.scene,
                         );
@@ -3165,7 +3166,7 @@ impl TextField {
                                 background.y_offset -= run_y - text_top_y;
                             }
                             cx.text_engine.draw_with_backgrounds(&run, run_x, run_y,
-                                t.colors.typography.primary, run_backgrounds, TEXT_FIELD_TEXT_LAYER, cx.scene);
+                                content_color, run_backgrounds, TEXT_FIELD_TEXT_LAYER, cx.scene);
                             run_x += face_run.width;
                         }
                         line_y += line.height;
@@ -6447,6 +6448,63 @@ mod smooth_caret_tests {
             }
         }
         leaves
+    }
+
+    #[test]
+    fn text_field_value_foreground_covers_cached_and_stale_text() {
+        use crate::core::animation::Timeline;
+        use crate::core::event::KeyboardAuthorityMode;
+        use crate::core::rect_authority::PaintAuthorityGuard;
+        use crate::core::scene::SceneBuilder;
+
+        for enabled in [false, true] {
+            for password in [false, true] {
+                let field = TextField::new().with_text("abc").with_enabled(enabled)
+                    .with_read_only(enabled).with_password(password);
+                let mut f = Fixture::unfocused_widget_and_text(Box::new(field), FontManagerTextEngine::new());
+                let fg = if enabled {
+                    f.theme.colors.typography.primary
+                } else {
+                    f.theme.colors.typography.muted
+                };
+                let check = |nodes: &[SceneNode], plain: &str| {
+                    let expected = if password { PASSWORD_MASK_TEXT } else { plain };
+                    let mut visible_runs = 0;
+                    for node in input_surface_leaves(nodes) {
+                        if let SceneNode::Text(run) = node
+                            && !run.text.is_empty()
+                        {
+                            assert_eq!(run.text, expected);
+                            assert_eq!(run.color, fg.into());
+                            visible_runs += 1;
+                        }
+                    }
+                    assert_eq!(visible_runs, if password { 3 } else { 1 });
+                };
+                assert!(!f.field().layout_dirty.get());
+                check(&f.harness.local_fragment(f.owner).unwrap(), "abc");
+
+                // Observe the defensive Paint immediately after a property change, before Layout.
+                f.field_mut().set_text("xyz");
+                assert!(f.field().layout_dirty.get());
+                let rect = f.tree.get_absolute_paint_rect(f.field).unwrap();
+                let mut scene = SceneBuilder::new();
+                let icons = builtin_registry();
+                let timeline = Timeline::new();
+                let interpolated = Default::default();
+                let mut hits = Vec::new();
+                let mut tooltips = Vec::new();
+                let mut cx = PaintContext::new(
+                    &f.tree, &mut scene, &f.theme, &mut f.text, &icons, 0, &timeline,
+                    &interpolated, &mut hits, &mut tooltips, 1.0, None,
+                    KeyboardAuthorityMode::Navigation,
+                );
+                cx.set_current_node(f.field);
+                let _paint = PaintAuthorityGuard::enter();
+                f.tree.node(f.field).unwrap().widget.paint(&mut cx, rect, &[]);
+                check(&scene.build().root, "xyz");
+            }
+        }
     }
 
     #[test]

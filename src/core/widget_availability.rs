@@ -216,6 +216,22 @@ pub(crate) fn apply_pending_widget_availability(
             }
         }
         publish(tree.node_mut(node).unwrap().widget.as_mut(), next);
+        // An editable ComboBox displays its mounted child even without a text session.
+        if let Some(combo) = tree.node(node).unwrap().widget.as_any().downcast_ref::<ComboBox>()
+            && combo.composite_visible()
+            && let Some(child) = combo.composite_id().and_then(|id| tree.composite_child(id))
+        {
+            let policy = combo.composite_policy();
+            let child_policy = EffectiveWidgetAvailability {
+                enabled: policy.enabled,
+                read_only: Some(policy.read_only),
+            };
+            let widget = tree.node_mut(child).unwrap().widget.as_mut();
+            if effective(widget) != Some(child_policy) {
+                publish(widget, child_policy);
+                tree.mark_paint_dirty(child);
+            }
+        }
         tree.mark_paint_dirty(node);
         result.changed.push(request.owner);
     }

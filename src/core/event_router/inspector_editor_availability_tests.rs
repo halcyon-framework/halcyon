@@ -94,6 +94,110 @@ fn availability(f: &mut Fixture, node: NodeId, enabled: bool) {
 }
 
 #[test]
+fn disabled_input_foreground_tracks_effective_availability() {
+    use crate::core::icon::IconId;
+    use crate::core::theme::{ControlChromeState, Theme};
+    use crate::widgets::combo_box::ComboBox;
+
+    let icon = IconId::GLOBE;
+    let icon_layers = crate::core::icons::builtin_registry().get(icon).unwrap().layers.len();
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut f = Fixture::new(UiInteractionPolicy::NavigationAndCapture, false);
+        let field = f.tree.add_child(
+            f.root,
+            Box::new(TextField::new().with_text("Name").with_leading_icon(icon).with_enabled(false)),
+            None,
+            0,
+        );
+        let mut add_combo = |value: &str, editable| {
+            let mut combo = ComboBox::simple_with_values(vec![(value.into(), value.into())])
+                .with_leading_icon(icon);
+            combo.set_text_input_enabled(editable);
+            combo.set_input_text(value.into()).unwrap();
+            f.tree.add_child(f.root, Box::new(combo), None, 0)
+        };
+        let editable = add_combo("Project", true);
+        let choice = add_combo("Priority", false);
+        for node in [editable, choice] {
+            f.tree.request_widget_enabled(node, false).unwrap();
+        }
+        assert_eq!(f.settle(), [f.owner(editable), f.owner(choice)]);
+        let editor = mounted::<ComboBox>(&f, editable).composite_id().unwrap();
+        let child = f.tree.composite_child(editor).unwrap();
+        f.frame_with_theme(&theme);
+
+        let owners = [field, editable, child, choice];
+        let mounted_geometry = |f: &Fixture| {
+            owners.map(|node| {
+                let owner = f.owner(node);
+                (f.tree.concrete_mount(owner).unwrap(), f.tree.get_absolute_paint_rect(node).unwrap())
+            })
+        };
+        let initial_geometry = mounted_geometry(&f);
+        let check = |f: &Fixture, enabled| {
+            let (state, expected_color) = if enabled {
+                (ControlChromeState::Idle, theme.colors.typography.primary)
+            } else {
+                (ControlChromeState::Disabled, theme.colors.typography.muted)
+            };
+            let color = theme.input_chrome(state).chrome.content_color;
+            assert_eq!(color, expected_color);
+            assert_eq!(mounted_geometry(f), initial_geometry);
+            for node in owners {
+                let widget = f.tree.node(node).unwrap().widget.as_ref();
+                assert_eq!(
+                    effective(widget).unwrap().enabled,
+                    enabled,
+                    "{} availability",
+                    widget.debug_type_name(),
+                );
+            }
+            assert_eq!(mounted::<TextField>(f, field).text(), "Name");
+            assert_eq!(mounted::<TextField>(f, child).text(), "Project");
+            assert_eq!(mounted::<ComboBox>(f, editable).input_text(), "Project");
+            assert_eq!(mounted::<ComboBox>(f, choice).input_text(), "Priority");
+            for (node, value, icons, chevrons) in [
+                (field, Some("Name"), icon_layers, 0),
+                (editable, None, icon_layers, 1),
+                (child, Some("Project"), 0, 0),
+                (choice, Some("Priority"), icon_layers, 1),
+            ] {
+                let (mut text, mut filled, mut stroked) = (0, 0, 0);
+                visit(&f.retained.local_fragment(f.owner(node)).unwrap(), &mut |node| match node {
+                    SceneNode::Text(run) if !run.text.is_empty() => {
+                        assert_eq!(Some(run.text.as_str()), value);
+                        assert_eq!(run.color, color.into(), "value color: {:?}", run.text);
+                        text += 1;
+                    }
+                    SceneNode::Path(path) => {
+                        assert_eq!(path.color, color.into(), "icon or chevron color for {value:?}");
+                        if path.is_stroke {
+                            stroked += 1;
+                        } else {
+                            filled += 1;
+                        }
+                    }
+                    _ => {}
+                });
+                assert_eq!(
+                    (text, filled, stroked),
+                    (usize::from(value.is_some()), icons, chevrons),
+                );
+            }
+        };
+        check(&f, false);
+        for enabled in [true, false, true] {
+            for node in [field, editable, choice] {
+                f.tree.request_widget_enabled(node, enabled).unwrap();
+            }
+            assert_eq!(f.settle(), [f.owner(field), f.owner(editable), f.owner(choice)]);
+            f.frame_with_theme(&theme);
+            check(&f, enabled);
+        }
+    }
+}
+
+#[test]
 fn inspector_spin_box_availability_retires_delegation_and_touch() {
     for policy in POLICIES {
         let mut f = Fixture::new(policy, false);
