@@ -229,8 +229,9 @@ pub struct TreeView {
     font_size: f32,
     /// Header shaping style published by the same layout pass as its metrics.
     header_title_style: Option<TextStyle>,
-    /// Cached text_padding from theme (for auto-size calculation).
-    text_padding: f32,
+    /// Leading insets resolved from the theme for title paint and auto-size.
+    tree_title_padding: f32,
+    data_title_padding: f32,
     /// Cached body height from last layout (for page size calculation).
     body_height: f32,
     /// Cached body width from last layout (for probe geometry).
@@ -295,7 +296,8 @@ impl TreeView {
             resize_state: ResizeState::Idle,
             font_size: 14.0,
             header_title_style: None,
-            text_padding: 6.0,
+            tree_title_padding: 6.0,
+            data_title_padding: 6.0,
             body_height: 0.0,
             body_width: 0.0,
         }
@@ -792,8 +794,9 @@ impl TreeView {
             }
         }
 
-        // Add padding on both sides.
-        max_width + self.text_padding * 2.0
+        // Reserve the same inset used to paint this column's title.
+        let padding = if is_tree_col { self.tree_title_padding } else { self.data_title_padding };
+        max_width + padding * 2.0
     }
 
     // =========================================================================
@@ -1212,7 +1215,9 @@ impl Widget for TreeView {
         // Cache theme values for event-path use (auto-size measurement).
         self.font_size = cx.theme.typography.font_size;
         self.header_title_style = cx.theme.data_view_title_style();
-        self.text_padding = cx.theme.list_geom.padding_x;
+        self.tree_title_padding = cx.theme.list_geom.padding_x;
+        // CellMechanicsSubstrate uses this same inset for data values and editors.
+        self.data_title_padding = cx.theme.geometry.text_field.padding_x;
 
         // Resolve column geometry at composite level — before child layout.
         // Body (TreeViewBody) is a pure consumer; resolution happens exactly once here.
@@ -1290,10 +1295,10 @@ impl Widget for TreeView {
             .map_or(0.0, |l| l.get());
         let hovered_sep = core.hovered_separator;
         let active_sep = core.active_resize_separator;
+        let tree_col_id = core.tree_column_id;
         drop(core);
 
         let font_size = theme.typography.font_size;
-        let text_padding = theme.list_geom.padding_x;
         let title_style = theme.data_view_title_style();
         let header_text_color = if title_style.is_some() {
             theme.colors.typography.primary
@@ -1341,7 +1346,12 @@ impl Widget for TreeView {
                 } else {
                     run
                 };
-                let text_x = visual_x + text_padding;
+                let padding = if tree_col_id == Some(slot.column_id) {
+                    self.tree_title_padding
+                } else {
+                    self.data_title_padding
+                };
+                let text_x = visual_x + padding;
                 cx.text_engine.draw(
                     &run,
                     text_x,

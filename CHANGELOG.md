@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TreeView column alignment** — Align data column titles with the leading text inset of their cells.
+- **Scrollbar settling** — Keep the default scrollbar's visibility timer running without repainting during its unchanged hold. Reveal, fade and interaction still update the scrollbar when its presentation changes.
 - **Light date and data surfaces** — Refine the DateTimePicker popup, align title and band materials across ListView, TreeView and PropertyEditor, and refresh the existing disclosure and intrinsic cell-editor surfaces. Give the selected tab a shallow raised face, bring neighboring tab faces together and use the same caption style across selections.
 - **Light control details** — Add graphite lower-rim authority cues to ordinary binary selectors and round tracks, match the enabled RangeSlider to the scalar Track material, refine tooltips and tab faces with square lower corners, and align leading captions within local control groups.
 - **Control material and feedback** — Lighten LightV3 buttons, give ordinary Light inputs and Slider value fields a shared surface and neutral Focus/Capture cues, unify the SpinBox body, and match color swatch height to the active density. Scalar Track sliders keep their resting material and hide the mouse cursor during a captured drag. Refine Light Checkbox, RadioButton, Switch and TagInput values, and clarify selection in SegmentedControl, TabBar and Breadcrumbs.

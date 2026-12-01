@@ -2478,6 +2478,8 @@ impl Widget for ScrollArea {
                             self.finish_scrollbar_drag();
                             if self.auto_hides_scrollbars() {
                                 self.observe_scrollbar_rail(cx, pe);
+                            } else {
+                                cx.invalidate_paint();
                             }
                             return true;
                         }
@@ -2573,6 +2575,9 @@ impl Widget for ScrollArea {
                             "[SCROLLAREA] Target phase Down: calling handle_scrollbar_down"
                         );
                         if self.handle_scrollbar_down(cx, pe) {
+                            if !self.auto_hides_scrollbars() {
+                                cx.invalidate_paint();
+                            }
                             #[cfg(debug_assertions)]
                             tracing::debug!(
                                 "[SCROLLAREA] handle_scrollbar_down returned true, v_drag={}",
@@ -2650,11 +2655,13 @@ impl Widget for ScrollArea {
                             if matches!(phase, EventPhase::Capture | EventPhase::Target) {
                                 self.observe_scrollbar_rail(cx, pe);
                             }
-                        } else if self.show_scrollbars {
-                            self.update_scrollbar_hover(
+                        } else if self.show_scrollbars
+                            && self.update_scrollbar_hover(
                                 Point::new(pe.local_pos.0, pe.local_pos.1),
                                 self.container_size,
-                            );
+                            )
+                        {
+                            cx.invalidate_paint();
                         }
                         if cx.has_pointer_capture() {
                             // During capture, only update local scrollbar hover, do not bubble.
@@ -2712,47 +2719,36 @@ impl Widget for ScrollArea {
             return;
         }
 
-        // Reset timer on activity.
-        if self.scrollbar_activity {
-            self.scrollbar_activity = false;
-            self.scrollbar_hide_timer = OVERLAY_SCROLLBAR_HIDE_DELAY_SECS;
-            self.scrollbar_fade_alpha = 1.0;
-            return;
-        }
-
-        // Scrollbar hovered or dragged — stay fully visible, reset timer.
-        if self.scrollbar_v.state != ScrollbarState::Normal
+        let previous_alpha = self.scrollbar_fade_alpha;
+        // Keep the existing timing while the scrollbar is revealed, hovered or dragged.
+        if std::mem::take(&mut self.scrollbar_activity)
+            || self.scrollbar_v.state != ScrollbarState::Normal
             || self.scrollbar_h.state != ScrollbarState::Normal
             || self.scrollbar_v.dragging
             || self.scrollbar_h.dragging
         {
             self.scrollbar_hide_timer = OVERLAY_SCROLLBAR_HIDE_DELAY_SECS;
             self.scrollbar_fade_alpha = 1.0;
-            return;
-        }
-
-        // Count down.
-        if self.scrollbar_hide_timer > 0.0 {
+        } else if self.scrollbar_hide_timer > 0.0 {
             self.scrollbar_hide_timer -= dt;
-            return;
-        }
-
-        // Fade out.
-        if self.scrollbar_fade_alpha > 0.0 {
+        } else if self.scrollbar_fade_alpha > 0.0 {
             self.scrollbar_fade_alpha =
                 (self.scrollbar_fade_alpha - dt / SCROLLBAR_FADE_SECS).max(0.0);
         }
-    }
-
-    fn needs_animation(&self) -> bool {
-        // Need continuous frames while timer is running or fade is in progress.
-        !self.auto_hides_scrollbars()
-            && (self.scrollbar_hide_timer > 0.0 || self.scrollbar_fade_alpha > 0.001)
+        if self.scrollbar_fade_alpha != previous_alpha {
+            let (vertical, horizontal) = self.overflowing_scrollbar_axes();
+            if vertical || horizontal {
+                cx.invalidate_paint();
+            }
+        }
     }
 
     fn needs_update(&self) -> bool {
         if !self.auto_hides_scrollbars() {
-            return false;
+            // An unchanged hold still counts down without invalidating the scene.
+            return self.scrollbar_activity
+                || self.scrollbar_hide_timer > 0.0
+                || self.scrollbar_fade_alpha > 0.0;
         }
         let axes = self.overflowing_scrollbar_axes();
         (axes.0 || axes.1)
@@ -3712,7 +3708,8 @@ mod tests {
             } else {
                 (root, None)
             };
-            let area_parent = if nested {
+            let bounded = nested || policy == DefaultLegacy;
+            let area_parent = if bounded {
                 tree.add_child(
                     parent,
                     Box::new(Container::empty().with_width(220.0).with_height(150.0)),
@@ -3722,26 +3719,24 @@ mod tests {
             } else {
                 parent
             };
-            let area = tree.add_child(
-                area_parent,
-                Box::new(
-                    ScrollArea::new_unwired()
-                        .with_viewport_size(220.0, 150.0)
-                        .enable_horizontal_scrollbar(false)
-                        .with_scrollbar_reveal_policy(policy),
-                ),
-                None,
-                0,
-            );
-            if nested {
-                // This bounded host gives the inner ScrollArea its tight
-                // settlement pass within the unbounded outer scroll content.
+            let mut scroller = ScrollArea::new_unwired()
+                .enable_horizontal_scrollbar(false)
+                .with_scrollbar_reveal_policy(policy);
+            if policy != DefaultLegacy {
+                scroller = scroller.with_viewport_size(220.0, 150.0);
+            }
+            let area = tree.add_child(area_parent, Box::new(scroller), None, 0);
+            if bounded {
+                // Give the non-configured legacy viewport and the nested
+                // reveal fixture the tight allocation their input uses.
                 crate::replace_widget!(
                     tree,
                     area_parent,
                     Container::new(area, 0.0).with_width(220.0).with_height(150.0)
                 );
-                tree.add_child(parent, Box::new(Container::empty().with_height(260.0)), None, 0);
+                if nested {
+                    tree.add_child(parent, Box::new(Container::empty().with_height(260.0)), None, 0);
+                }
             }
             let content = tree.add_child(
                 area,
@@ -3863,10 +3858,35 @@ mod tests {
             if policy == DefaultLegacy {
                 assert_paint(&harness, initial.translated(rect.x, rect.y), 1.0_f32);
                 assert_eq!(tree.hit_test(gutter.x, gutter.y).unwrap().widget_id, owner);
-                frame!(1.5);
+                let thumb = initial.thumb.translate(rect.x, rect.y).center();
+                assert_eq!(rect.size(), scroll_area!().container_size);
+                assert_eq!(tree.hit_test(thumb.x, thumb.y).unwrap().widget_id, owner);
+                route!(move_pointer(thumb, false));
+                frame!(0.0);
+                assert_eq!(bars(&overlay(&harness))[0].color, theme.colors.scrollbars.thumb_hover.into());
+                assert!(!frame!(0.5).scene_built, "an unchanged hover should reuse the scene");
+                route!(down(thumb));
+                frame!(0.0);
+                assert!(scroll_area!().scrollbar_v.dragging);
+                assert_eq!(bars(&overlay(&harness))[0].color, theme.colors.scrollbars.thumb_hover.into());
+                route!(up(thumb));
+                frame!(0.0);
+                assert!(!scroll_area!().scrollbar_v.dragging);
+                assert_eq!(bars(&overlay(&harness))[0].color, theme.colors.scrollbars.thumb.into());
+
+                let held = overlay(&harness);
+                assert!(scroll_area!().needs_update());
+                assert!(!scroll_area!().needs_animation());
+                assert!(!frame!(1.5).scene_built, "the visibility hold should reuse the scene");
+                assert!(Arc::ptr_eq(&held, &overlay(&harness)));
                 assert_paint(&harness, initial.translated(rect.x, rect.y), 1.0_f32);
-                frame!(0.15);
+                assert!(frame!(0.15).scene_built);
                 assert_paint(&harness, initial.translated(rect.x, rect.y), 0.5_f32);
+                assert!(frame!(0.15).scene_built, "the end of the fade must remove the hit region");
+                assert_paint(&harness, initial.translated(rect.x, rect.y), 0.0_f32);
+                assert_eq!(tree.hit_test(gutter.x, gutter.y).unwrap().widget_id, content_owner);
+                assert!(!scroll_area!().needs_update());
+                assert!(!frame!(0.2).scene_built);
                 continue;
             }
             assert!(bars(&overlay(&harness)).is_empty());
