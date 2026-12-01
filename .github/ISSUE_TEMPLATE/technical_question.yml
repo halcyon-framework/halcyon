@@ -1,0 +1,22 @@
+name: Technical question
+description: Ask about using Halcyon, its architecture, design decisions, or implementation.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Technical questions and constructive criticism are welcome.
+        Please check the [documentation](https://github.com/halcyon-framework/halcyon/blob/master/docs/guide/index.md) and existing issues.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What would you like to understand?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Relevant code, documentation references, version, or environment, if applicable.
+    validations:
+      required: false

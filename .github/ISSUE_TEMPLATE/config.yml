@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/halcyon-framework/halcyon/blob/master/SECURITY.md
+    about: Follow the security policy. Do not post sensitive vulnerability details publicly.

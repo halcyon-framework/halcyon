@@ -1,0 +1,50 @@
+name: Bug report
+description: Report a crash, unexpected behavior, rendering defect, or performance issue.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check existing issues before submitting a report.
+        For security-sensitive reports, follow the [security policy](https://github.com/halcyon-framework/halcyon/blob/master/SECURITY.md) instead of posting vulnerability details here.
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened instead?
+    validations:
+      required: false
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: If possible, provide reproduction steps or a minimal Rust example.
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Halcyon version
+      description: Crate version or Git revision, if known.
+    validations:
+      required: false
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Relevant operating system, device, GPU, browser, Rust version, or native/WASM target.
+    validations:
+      required: false
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Relevant logs, screenshots, recordings, or other details. Remove private and sensitive information.
+    validations:
+      required: false
