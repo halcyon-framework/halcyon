@@ -87,14 +87,19 @@ impl Widget for PropertyEditorFooter {
 
         let theme = cx.theme;
 
-        // Footer background at LAYER_CONTENT (must not be occluded by
-        // outer's background).
-        cx.scene.push_rect(
-            rect,
-            theme.colors.list.header_background,
-            LAYER_CONTENT,
-            None,
-        );
+        // Keep the stock gradient below the existing separator and caption ink.
+        let bands = theme.data_view_band_recipe();
+        let chrome_layer = LAYER_CONTENT + u32::from(bands.is_some());
+        if let Some(recipe) = &bands {
+            cx.scene.push_gradient_rect(rect, 0.0, &recipe.footer, LAYER_CONTENT, None);
+        } else {
+            cx.scene.push_rect(
+                rect,
+                theme.colors.list.header_background,
+                LAYER_CONTENT,
+                None,
+            );
+        }
 
         // Single short borrow gathers everything paint needs.
         let core = self.core.borrow();
@@ -132,13 +137,13 @@ impl Widget for PropertyEditorFooter {
             let sep_x = snap_to_physical(visual_x + slot.width - 1.0, sf);
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
             cx.scene
-                .push_rect(sep_rect, separator_color, LAYER_CONTENT, None);
+                .push_rect(sep_rect, separator_color, chrome_layer, None);
         }
 
         // Footer top border (full width).
         let border_rect = RectF::new(rect.x, rect.y, rect.width, 1.0);
         cx.scene
-            .push_rect(border_rect, separator_color, LAYER_CONTENT, None);
+            .push_rect(border_rect, separator_color, chrome_layer, None);
 
         // ---- Pass 2: hovered/active separators (above the border) ----
         for slot in inter_column_slots {
@@ -159,7 +164,7 @@ impl Widget for PropertyEditorFooter {
                 (2.0, theme.colors.borders.default)
             };
             let sep_rect = RectF::new(sep_x, rect.y, sep_w, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, LAYER_CONTENT, None);
+            cx.scene.push_rect(sep_rect, sep_color, chrome_layer, None);
         }
 
         // ---- Optional "N selected" label ----
@@ -179,7 +184,7 @@ impl Widget for PropertyEditorFooter {
                 text_x,
                 text_y,
                 text_color,
-                LAYER_CONTENT + 1,
+                chrome_layer + 1,
                 cx.scene,
             );
         }

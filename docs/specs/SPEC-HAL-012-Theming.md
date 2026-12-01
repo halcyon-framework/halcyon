@@ -1529,35 +1529,53 @@ D, and the inset rim of the fourth image, sample C. The images
 are optical inspiration, not measured raster targets, prescribed
 widget dimensions or a request for independent SDF Buttons.
 
-Retain the actual connected rail and current geometry/scroll,
-selection and typography contract. Every inactive tab now has
-its own restrained low-relief face within its allocation, not
-merely unstructured words on the rail. Use the current neutral
-rail, one-physical-pixel inter-cell clearance and the existing
-inset face bounds, with radius 3 logical bounded by its face.
-Round only the upper-left and upper-right corners; both lower
-corners remain square in every material layer and state. Reduce
-upper radii for the inner insets, preserving zero lower radii.
-Use existing asymmetric rounded geometry and bounded gradient
-clipping; do not extend the face or change the rail or allocation.
+Retain the actual connected rail and current geometry/scroll and
+selection contract. Every inactive tab has its own restrained
+low-relief face within its allocation. The maintainer's direct
+correction of 2026-12-01 at 18:12 UTC removes the previous
+one-physical-pixel inter-cell clearance. Neighboring faces meet
+at the common snapped allocation boundary; the terminal face
+likewise ends at its snapped allocation edge. Keep existing
+face height/inset, radius 3 logical bounded by the face, and
+unchanged allocations. Round only the upper-left and upper-right
+corners; both lower corners remain square in every material
+layer and state. Reduce upper radii for the inner insets,
+preserving zero lower radii. Use existing asymmetric rounded
+geometry and bounded gradient clipping. Do not change the rail,
+logical allocations or hit/scroll geometry. Each face retains
+its actual fine perimeter; adjacent edges meet without an
+additional independent separator or artificial clearance.
 The normal inactive exterior is #B7BABD, inner band #FFFFFF
 to #D1D3D5, face #F5F6F6 to #E1E3E4. The enabled inactive hover
 exterior is #A3A6A8 and face #FCFCFC to #E9EBEC with the same
-bounded inner band. The actual externally selected tab has the
-slightly inset mechanical lip: exterior #929598, inner band
-#A6A9AB to #FAFAFA, face #F7F7F7 to #E5E7E8. One physical
-outer and inner-band pixel each; no full-height doubled dark
-seam, heavy detached button shadow or new rail geometry.
-The existing narrow #3299DE active selection indicator and actual
-Medium caption remain, while other enabled captions remain
-Regular/primary. Preserve disabled muted foreground and no active
-hover on unavailable items, actual independent roving focus and
-its existing admitted cue, max Regular/Medium measurement, explicit
-product colors and Dark. Do not conflate active selection with
-keyboard focus, add navigation capability, new layout state, or
-modify SDF Button material. The new individual shallow faces and
-inset selected lip supersede the preceding separator-only
-inactive treatment, not HAL-219/HAL-404's semantic contracts.
+bounded inner band. The actual externally selected tab reads
+as optically raised toward the viewer, not displaced upward.
+Its exterior is #929598, inner band #FFFFFF to #C2C6C9, and
+face #FDFEFE to #E0E4E6. Ordinary rest outer and inner-band
+widths are one physical pixel each. No detached shadow or
+change to face placement. Remove the blue selection indicator
+from the stock Light presentation. The selected material is
+the selection indication.
+The maintainer's 18:06 and 18:07 UTC corrections require the
+keyboard cue to follow the same tab silhouette and the text
+not to change apparent size on selection. All stock Light tab
+captions use the same Regular shaping, existing font size,
+primary enabled foreground and existing centered placement.
+Preserve the established selection-independent maximum
+Regular/Medium measurement reservation. Preserve disabled
+muted foreground and no active hover on unavailable items.
+The actual qualified current roving-focus cue uses the
+existing configured focus color and width as the exterior
+edge of that same upper-rounded, lower-square material, with
+the inner band and face inset accordingly. No independent
+square focus enclosure. The cue follows actual keyboard
+ownership, not active selection. Preserve explicit product
+colors and Dark. These scoped appearance decisions supersede
+the earlier Light tab clearance, selected inset lip, selected
+Medium caption, blue selection accent and separate rectangular
+focus projection, not HAL-219/HAL-404's semantic contracts.
+Do not add navigation capability, new layout state, or modify
+SDF Button material.
 
 Qualification: actual ordinary native Showcase and TODO, nearest
 existing focused selector, Slider/RangeSlider, navigation and
@@ -1573,3 +1591,247 @@ face and text with intact dismissal/pass-through, and actual tab
 active/inactive/hover rendering and scrolling. Keep proof focused
 on changed paths and retain source-valid earlier evidence. The
 maintainer owns subjective appearance acceptance.
+
+## Light DateTimePicker overlay and dense data surfaces (2026-12-01)
+
+**Status: Adopted / Binding, scoped HAL-404 appearance refinement.**
+The maintainer requests the same coherent mechanical visual quality
+for the actual DateTimePicker popup, PropertyEditor, ListView and
+TreeView. The accepted standalone controls, navigation, semantic
+states and underlying data/interaction contracts remain in force.
+This is a stock Light appearance correction, not a redesign of the
+date/time model, tabular geometry, editor residency or public API.
+
+### DateTimePicker popup
+
+Treat the existing popup as a single instrument-like selection
+surface, not a collection of unrelated controls. The current closed
+field remains unchanged. Preserve actual popup placement, window
+clip, join outline, column/row/header/footer geometry, density,
+scrollbars and hit regions. The window overlay remains the same
+owner, including a popup opened from an integrated cell. Use the
+existing clipped popup interior and qualified single joined outline;
+never cast a second shadow across a joined attachment or restore
+the trigger's suppressed cell frame. For an independently enclosed
+integrated popup, retain its existing outer boundary and radius.
+The ordinary stock Light popup body remains opaque #FAFAFA.
+Use a restrained vertical #F4F5F5 to #E8EAEB material inside each
+existing column header, and #F4F5F5 to #E7E9EA across the existing
+footer. Keep the existing separator and perimeter positions. No
+additional enclosing shells or margins, no geometry change.
+
+Use ordinary primary text for enabled column captions at the same
+font size and weight. The actual keyboard-active column retains
+its existing authoritative qualification and underline geometry;
+use the ordinary neutral Capture cue (#55585B), not the bright
+blue stock border. Calendar cursor and selected date remain
+independent. The existing actual keyboard cursor outline within
+the current day cell uses the same graphite cue, snapped and
+bounded by that cell. Do not remove the only keyboard indication
+or paint a cursor based on selected value alone. Keep the existing
+caption and day grid measurement, baselines, date order and
+weekday presentation. Unavailable text and actual day strike
+marks remain distinguishable.
+
+Reuse the accepted selected SegmentedControl palette for enabled
+selected year/month/hour/minute/period rows, day endpoints and
+current Start/End selector: #A2D1F1 to #79B5E4, edge #4598D0, with
+ordinary primary dark text. Paint within the actual existing
+selection rect, radius at most 3 logical units, one physical
+perimeter pixel. A bounded decorative inset of 1 logical unit
+is allowed for date grid endpoints and list rows, without
+changing the hit rect. A date-range interior is a quiet #E3F1FB
+fill within the actual range-cell projection; contiguous interior
+cells read as a continuous range, not a row of individual action
+buttons. Preserve the existing endpoint and range-membership
+semantics, including unavailable or invalid working values.
+A selected but unavailable value keeps a muted neutral selected
+surface and muted text, not the available blue face. Hover uses
+a restrained neutral or pale blue tint, never implies selection,
+and cannot make a forbidden target look available. Preserve
+existing target_editable/target_available distinctions and
+working-value/status/error visibility.
+
+The existing footer Cancel and Apply operation regions use
+small crafted neutral raised faces, with one physical exterior
+rim, one physical inner band and the current bounded radius
+(up to 3 logical units). Cancel: face #FAFAFA to #E8E9EA, edge
+#AEB1B3. Apply when admitted: face #E7E8E8 to #CDCDCD, edge
+#96989B. Inner highlight #FFFFFF to #D5D7D8. Hover modestly
+lightens the face, pressed reverses the relief and darkens
+the face by the existing operation feedback; the unavailable
+Apply uses the quiet disabled material and muted foreground.
+Retain existing real armed/hover/available facts, precise
+hit targets and ordinary caption measurement. These are existing
+DateTimePicker-local operation regions, not Button children,
+a new SDF producer, a second event route or a new default
+action policy. Paint the footer surface behind those faces.
+Keep the actual status caption, error, Apply and Cancel
+semantics and current geometry unchanged. Existing scrollbar
+thumbs retain their size, track geometry, hit/drag and visibility;
+a bounded neutral gradient derived from the actual stock
+resolved thumb color may give them the same restrained relief.
+Preserve configured scrollbar values. No global scrollbar
+restyle.
+
+Resolve stock role admission and all new optical values in the
+existing Theme owner; reuse the current local paint primitives,
+explicit Z and asymmetric/joined clipping. Do not add a generic
+popup material service. Explicit input, semantic, accent,
+typography, shadow and other configured appearance values
+continue to govern their actual roles. Preserve Dark and
+nonstock appearance paths. The actual Date, Time, DateTime,
+DateRange and DateTimeRange modes, H12/24, exact values, bounds,
+off-grid time, unavailable components, range validation, input
+capture, popup lifetime, no-fit/scroll placement, Cancel,
+Apply and callback behavior are unchanged. The separate
+legacy DatePicker contract is not adopted or altered.
+
+### Shared data-view material
+
+The ordinary Light ListView, TreeView and PropertyEditor must
+read as one professional dense data-view family. The common
+material is Theme-owned; the existing actual view paint owners
+consume it on their current header, body and footer allocations.
+The geometry/topology substrates stay sealed and remain
+presentation-independent.
+
+For the stock Light column header, use one continuous square
+band, face #F5F6F6 to #E1E3E5, with a restrained one-physical-pixel
+upper highlight #FFFFFF within its bounds where the extent
+permits. The footer uses #F1F2F3 to #E5E7E8 within its existing
+band. Keep the actual shared bottom/header-body, footer/body,
+column and exterior boundary strokes; do not add a second
+stroke, blank seam, gutter, independent cell button, rounded
+table corners or shadow across a neighboring panel. All three
+views use the same rest header recipe so aligned headers
+continue to meet without a material discontinuity. Respect
+the existing optional header and footer, pinned/scrollable
+domains, viewport and owner-specific clipping. The existing
+ListView column hover/press/sort feedback and drag ghost use
+the same material with existing current feedback samples,
+rather than replacing an active header with a stale flat
+background. Preserve actual sort indicator, settings area,
+resize affordance and all interactions. Do not add sort or
+click affordances to PropertyEditor or TreeView headers that
+do not possess those operations.
+
+Use ordinary primary foreground and genuine Medium (500)
+for stock Light column titles at the existing font size,
+with the existing text inset and canonical baseline. Retain
+the existing fixed column widths, heights, density and clips.
+Where the current view has title-dependent autosize, measure
+the actual new styled title in its existing measurement path,
+including existing indicator/clip reservation. Existing
+layout-published font metrics may carry the resolved
+measurement style; do not add a second geometry owner, font
+bootstrap or scan rows outside the existing visible-row
+autosize contract. Explicit typography overrides and Dark
+retain their existing presentation.
+
+Keep the data body calm and flat, without repeated rounded
+cards or gradients across rows. The ordinary ListView's
+existing alternating-row path uses stock #FFFFFF / #F6F7F8,
+including its current row ghost projection. Preserve the
+ordinary TreeView and PropertyEditor continuous row background;
+do not introduce zebra striping where it does not exist.
+Retain existing selected/hovered/contextual/inactive/focused
+row and cell precedence, severity and subdued projections,
+read-only/disabled affordances, text colors and prepared cell
+edges. These are real semantic surfaces, not decorative
+selection. For the existing stock pinned tint, use the same
+#8090A8 tint with alpha .12 instead of .26 throughout the
+actual tabular header/body/footer/ghost path. Explicitly
+configured list palette values retain their own values.
+Resolve these optical refinements through the existing Theme
+role owner, only for the affected data-view presentation;
+do not change global list or accent tokens used by unrelated
+menus, dropdowns, standalone controls or other consumers.
+
+PropertyEditor Section and SubSection remain continuous
+nonselectable full-width bands under HAL-260A. Stock Light
+Section face #ECEEEF to #DDE0E2; SubSection face #F3F4F4
+to #E7E9EA. The actual band caption uses real Medium at the
+existing size and indentation/baseline. Preserve current
+band hover and focus overlay modulation and complete
+band-width label clip. Retain the single existing archetype
+fork, uniform per-cell kind dispatch, band separator
+segmentation, data focus cue, edit lifecycle and validation.
+Do not invent per-column special cases or nested GroupBoxes.
+
+For TreeView and PropertyEditor the existing actual
+DisclosureToggle receives a compact neutral mechanical
+plate: #FAFAFA to #E8E9EA, one-physical-pixel #96989B
+perimeter and bounded inner highlight where its natural
+extent permits; radius 1.5 logical bounded by the actual
+box. Preserve the existing +/- glyph, actual expanded
+state, geometry and legibility, hover/press sampling and
+callback. The current plus/minus sign uses the existing
+foreground, no resize or replacement with another toggle.
+Retain guide-line geometry, content-anchored dot phase,
+mesh batching, indentation, actual icons, expand/collapse
+and ownership; stock Light TreeView guide ink #C6CACD
+instead of the existing darker blend. Explicit custom row
+or guide-affecting colors preserve their prior projection.
+No new child creation or topology mechanism.
+
+### Cell-integrated material continuation
+
+The companion HAL-391 amendment qualifies material changes
+only within already admitted cell editors. Keep the single
+prepared cell-edge authority and all actual geometry,
+identity, focus/capture, row/column semantics and edit
+lifetime. No independently framed whole-surface input
+inside a cell.
+
+The ordinary stock Light natural-size integrated Checkbox
+uses the existing refined Checkbox material (including
+rounded indicator, fine rim, blue checked face and natural
+mark) inside its actual intrinsic square. Its cell supplies
+the focus indication. Omit an exterior shadow or independent
+focus rim for this embedding. Preserve the separately
+qualified full-surface ListView Bool presentation under
+HAL-391 sections 15/18/18.1 exactly, including TODO's
+completion column and actual authored theme colors. Preserve
+custom/nonstock and Dark paths.
+
+In the actual qualified integrated ComboBox and SpinBox,
+retain the square semantic field fill. Only the existing
+neutral internal disclosure/step compartment at ordinary
+enabled rest may use the accepted input affordance gradient.
+Keep its current rect, one lawful seam, label/icon/text
+geometry and clip; no standalone shadow, outer border,
+inner field frame, new hit target or padded gap. Actual
+row-hover, selected/hovered semantic appearance, browsing,
+custom/no-match/loading, pressed, disabled, open/joined,
+error and explicit product overrides remain controlling.
+Do not apply a neutral idle gradient over a required
+semantic state. Other integrated inputs retain their
+existing semantic fill and text/edit/edge authority; actual
+ColorPicker swatches retain their exact selected color and
+natural geometry. No factory/role change or new mounting
+capability is admitted.
+
+### Qualification
+
+The acceptance subject is the ordinary actual Light Showcase
+DateTimePicker popup (including its range presentation),
+PropertyEditor, TreeView and ListView, plus the real
+assembled TODO inspector/date cell and shared header/seam
+continuity. Verify actual rendered output and local state
+transitions, not new demo-only widgets or a mock table.
+Use nearest existing focused owner and actual Metal tests
+at normal/fractional scales. Prove real current cell
+allocation, natural Bool vs separately qualified full-cell
+Bool, selection/focus/hover/read-only, header/body/footer
+continuity, clipped/pinned/scroll/resize and existing sort
+and disclosure behavior, retained identity and settlement.
+The DateTimePicker proof covers valid and unavailable
+selection, working range, real Capture/Apply/Cancel,
+scroll/clip placement and current overlay ownership.
+Preserve source-valid earlier proofs; do not replay unrelated
+button/font/selector qualification or broad test campaigns.
+Build ordinary native Showcase and TODO and check ordinary
+locked WASM for both changed consumers. No new rendering,
+layout, data, input or release mechanism. The maintainer
+owns subjective visual acceptance.

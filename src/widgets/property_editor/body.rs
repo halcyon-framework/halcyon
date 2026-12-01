@@ -432,6 +432,7 @@ impl Widget for PropertyEditorBody {
         let theme = cx.theme;
         let font_size = theme.typography.font_size;
         let sf = cx.scale_factor;
+        let bands = theme.data_view_band_recipe();
 
         // Full content width for row backgrounds — spans the entire
         // scrollable extent (not just the viewport). Resolved before the
@@ -452,7 +453,7 @@ impl Widget for PropertyEditorBody {
                 self.content_height.max(rect.height),
             ),
             theme.colors.list.row_background,
-            LAYER_CONTENT - 1,
+            LAYER_CONTENT - 1 - u32::from(bands.is_some()),
             None,
         );
 
@@ -504,6 +505,7 @@ impl Widget for PropertyEditorBody {
         let row_y_abs = |vi: usize| -> f32 { snapped_y + (first_sorted + vi) as f32 * row_height };
 
         let list_colors = &theme.colors.list;
+        let band_title_style = theme.data_view_title_style();
         let tree_slot = slots
             .iter()
             .find(|s| Some(s.column_id) == tree_col_id)
@@ -517,16 +519,13 @@ impl Widget for PropertyEditorBody {
         // selection background here; their tree-cell label and Data-cell
         // content live in pass 4.
         //
-        //  - Section    → `header_background` (prominent band) +
-        //                 band label (full-band-width clip).
-        //  - SubSection → `subheader_background` (subordinate band) +
-        //                 band label (full-band-width clip).
+        //  - Section / SubSection → distinct band surfaces and captions
+        //    with a full-band-width text clip.
         //  - Data       → `row_selected[_inactive]` when selected;
         //                 otherwise no paint (default row_background
         //                 from pass 1 shows through).
         //
-        // Band overlays layered on top of the base band color at the
-        // same Z (LAYER_CONTENT - 1), insertion order:
+        // Band feedback applies in this order:
         //
         //  - `band_hover_overlay` when the pointer hovers the band
         //    (whole-band hover keyed by `core.hovered_row`, T6).
@@ -548,52 +547,86 @@ impl Widget for PropertyEditorBody {
             let row_id = vr.node_id;
 
             match kind {
-                PropertyNodeKind::Section => {
-                    cx.scene.push_rect(
-                        row_rect,
-                        list_colors.header_background,
-                        LAYER_CONTENT - 1,
-                        None,
-                    );
-                    if hovered_row == Some(row_id) {
-                        cx.scene.push_rect(
-                            row_rect,
-                            list_colors.band_hover_overlay,
-                            LAYER_CONTENT - 1,
-                            None,
-                        );
+                PropertyNodeKind::Section | PropertyNodeKind::SubSection => {
+                    let is_section = kind == PropertyNodeKind::Section;
+                    let hover = (hovered_row == Some(row_id))
+                        .then_some(list_colors.band_hover_overlay);
+                    let focus = (is_focused_row && focused)
+                        .then_some(list_colors.band_focused_overlay);
+                    if let Some(recipe) = &bands {
+                        let gradient = if is_section {
+                            &recipe.section
+                        } else {
+                            &recipe.subsection
+                        };
+                        if hover.is_none() && focus.is_none() {
+                            cx.scene.push_gradient_rect(
+                                row_rect, 0.0, gradient, LAYER_CONTENT - 1, None,
+                            );
+                        } else {
+                            // Composite the existing hover then focus over the opaque stops.
+                            let mut gradient = gradient.clone();
+                            for overlay in [hover, focus].into_iter().flatten() {
+                                for stop in &mut gradient.stops {
+                                    stop.color = stop.color.lerp(overlay.with_alpha(1.0), overlay.a);
+                                }
+                            }
+                            cx.scene.push_gradient_rect(
+                                row_rect, 0.0, &gradient, LAYER_CONTENT - 1, None,
+                            );
+                        }
+                    } else {
+                        let background = if is_section {
+                            list_colors.header_background
+                        } else {
+                            list_colors.subheader_background
+                        };
+                        cx.scene.push_rect(row_rect, background, LAYER_CONTENT - 1, None);
+                        for overlay in [hover, focus].into_iter().flatten() {
+                            cx.scene.push_rect(row_rect, overlay, LAYER_CONTENT - 1, None);
+                        }
                     }
-                    if is_focused_row && focused {
-                        cx.scene.push_rect(
-                            row_rect,
-                            list_colors.band_focused_overlay,
-                            LAYER_CONTENT - 1,
-                            None,
-                        );
-                    }
-                }
-                PropertyNodeKind::SubSection => {
-                    cx.scene.push_rect(
-                        row_rect,
-                        list_colors.subheader_background,
-                        LAYER_CONTENT - 1,
-                        None,
-                    );
-                    if hovered_row == Some(row_id) {
-                        cx.scene.push_rect(
-                            row_rect,
-                            list_colors.band_hover_overlay,
-                            LAYER_CONTENT - 1,
-                            None,
-                        );
-                    }
-                    if is_focused_row && focused {
-                        cx.scene.push_rect(
-                            row_rect,
-                            list_colors.band_focused_overlay,
-                            LAYER_CONTENT - 1,
-                            None,
-                        );
+
+                    // The caption belongs to the whole band, including across column separators.
+                    if let Some(ts) = tree_slot {
+                        let tree_col_x = snap_to_physical(base_x + ts.x, sf);
+                        let label_clip_w = (row_bg_width - (tree_col_x - base_x)).max(0.0);
+                        let label_rect = RectF::new(tree_col_x, row_y, label_clip_w, row_height);
+                        cx.scene.begin_clip(label_rect, None);
+                        let indent = vr.depth as f32 * TREE_INDENT_STEP;
+                        let text_x =
+                            tree_col_x + indent + TREE_CONTROL_WIDTH + theme.list_geom.padding_x;
+                        let max_w =
+                            label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
+                        if max_w > 0.0 && !vr.label.is_empty() {
+                            let run = band_title_style.as_ref()
+                                .and_then(|style| {
+                                    cx.text_engine.shape_styled(&vr.label, Some(style), font_size).ok()
+                                })
+                                .unwrap_or_else(|| cx.text_engine.shape(&vr.label, font_size));
+                            let metrics = cx.text_engine.font_metrics(font_size);
+                            let baseline_y = row_y
+                                + compute_control_text_baseline_y(
+                                    row_height,
+                                    metrics.ascent,
+                                    metrics.descent,
+                                    theme.typography.baseline_offset,
+                                );
+                            let ascent = if band_title_style.is_some() {
+                                run.ascent
+                            } else {
+                                metrics.ascent
+                            };
+                            cx.text_engine.draw(
+                                &run,
+                                text_x,
+                                baseline_y - ascent,
+                                list_colors.text,
+                                LAYER_CONTENT,
+                                cx.scene,
+                            );
+                        }
+                        cx.scene.end_clip();
                     }
                 }
                 PropertyNodeKind::Data => {
@@ -627,50 +660,6 @@ impl Widget for PropertyEditorBody {
                 }
             }
 
-            // SPEC-HAL-260A §14.3 pass 2: band label. Folded into the
-            // same iteration as background + overlays so Section /
-            // SubSection rows are fully painted in pass 2 and skip
-            // pass 4 entirely. Full-band-width clip — the band reads
-            // as a continuous strip with no truncation at the
-            // tree-column edge. Bands are not selectable per §5.5.1,
-            // so the label color is always `list_colors.text`.
-            if matches!(
-                kind,
-                PropertyNodeKind::Section | PropertyNodeKind::SubSection
-            ) {
-                if let Some(ts) = tree_slot {
-                    let tree_col_x = snap_to_physical(base_x + ts.x, sf);
-                    let label_clip_w = (row_bg_width - (tree_col_x - base_x)).max(0.0);
-                    let label_rect = RectF::new(tree_col_x, row_y, label_clip_w, row_height);
-                    cx.scene.begin_clip(label_rect, None);
-                    let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                    let text_x =
-                        tree_col_x + indent + TREE_CONTROL_WIDTH + theme.list_geom.padding_x;
-                    let max_w =
-                        label_clip_w - indent - TREE_CONTROL_WIDTH - theme.list_geom.padding_x;
-                    if max_w > 0.0 && !vr.label.is_empty() {
-                        let run = cx.text_engine.shape(&vr.label, font_size);
-                        let metrics = cx.text_engine.font_metrics(font_size);
-                        let baseline_y = row_y
-                            + compute_control_text_baseline_y(
-                                row_height,
-                                metrics.ascent,
-                                metrics.descent,
-                                theme.typography.baseline_offset,
-                            );
-                        let text_y = baseline_y - metrics.ascent;
-                        cx.text_engine.draw(
-                            &run,
-                            text_x,
-                            text_y,
-                            list_colors.text,
-                            LAYER_CONTENT,
-                            cx.scene,
-                        );
-                    }
-                    cx.scene.end_clip();
-                }
-            }
         }
 
         // ====================================================================
@@ -1549,10 +1538,12 @@ mod text_z_order_tests {
     use super::*;
     use crate::core::app::RetainedSceneTestHarness;
     use crate::core::icon::IconRegistry;
-    use crate::core::scene::{RectNode, SceneNode, TextNode};
+    use crate::core::paint::Color;
+    use crate::core::scene::{GradientRectNode, SceneNode, TextNode};
     use crate::core::theme::Theme;
     use crate::core::widget_tree::WidgetTree;
     use crate::engines::cell_source::{CellSource, PropertyValue};
+    use crate::platform::font_manager::FontWeight;
     use crate::platform::font_manager_text_engine::FontManagerTextEngine;
     use crate::widgets::property_editor::{PropertyDataSource, PropertyEditor, PropertyNode};
     use crate::widgets::scroll_area::ScrollArea;
@@ -1580,28 +1571,36 @@ mod text_z_order_tests {
 
     impl PropertyDataSource for SectionSource {
         fn nodes(&self) -> Vec<PropertyNode> {
-            vec![PropertyNode {
-                node_id: 1,
-                label: "Section".to_string(),
-                parent_id: None,
-                kind: PropertyNodeKind::Section,
-            }]
+            vec![
+                PropertyNode {
+                    node_id: 1,
+                    label: "Section".into(),
+                    parent_id: None,
+                    kind: PropertyNodeKind::Section,
+                },
+                PropertyNode {
+                    node_id: 2,
+                    label: "SubSection".into(),
+                    parent_id: Some(1),
+                    kind: PropertyNodeKind::SubSection,
+                },
+            ]
         }
     }
 
     fn collect<'a>(
         nodes: &'a [SceneNode],
         texts: &mut Vec<&'a TextNode>,
-        rects: &mut Vec<&'a RectNode>,
+        bands: &mut Vec<&'a GradientRectNode>,
     ) {
         for node in nodes {
             match node {
                 SceneNode::Text(text) => texts.push(text),
-                SceneNode::Rect(rect) => rects.push(rect),
-                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, texts, rects),
-                SceneNode::Clip(clip) => collect(&clip.children, texts, rects),
-                SceneNode::Layer(layer) => collect(&layer.children, texts, rects),
-                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, rects),
+                SceneNode::GradientRect(band) => bands.push(band),
+                SceneNode::RetainedFragment(fragment) => collect(&fragment.children, texts, bands),
+                SceneNode::Clip(clip) => collect(&clip.children, texts, bands),
+                SceneNode::Layer(layer) => collect(&layer.children, texts, bands),
+                SceneNode::Scroll(scroll) => collect(&scroll.children, texts, bands),
                 _ => {}
             }
         }
@@ -1612,6 +1611,7 @@ mod text_z_order_tests {
         let mut editor = PropertyEditor::new();
         editor.add_name_column("Property");
         editor.set_data_source(Rc::new(RefCell::new(SectionSource)));
+        editor.hts_handle().borrow_mut().expand_by_id(1);
         let body = editor.create_body_widget();
 
         let mut tree = WidgetTree::new();
@@ -1643,14 +1643,23 @@ mod text_z_order_tests {
         );
 
         let mut texts = Vec::new();
-        let mut rects = Vec::new();
-        collect(&frame.scene_root, &mut texts, &mut rects);
-        let section = texts
-            .iter()
-            .find(|text| text.text == "Section")
-            .expect("property editor body must paint the section label");
-        assert_eq!(section.z_index, LAYER_CONTENT);
-        assert!(rects.iter().any(|rect| rect.z_index == LAYER_CONTENT - 1));
-        assert!(LAYER_CONTENT - 1 < section.z_index);
+        let mut bands = Vec::new();
+        collect(&frame.scene_root, &mut texts, &mut bands);
+        for (caption, top, bottom, layer) in [
+            ("Property", 0xf5f6f6, 0xe1e3e5, LAYER_CONTENT),
+            ("Section", 0xeceeef, 0xdde0e2, LAYER_CONTENT - 1),
+            ("SubSection", 0xf3f4f4, 0xe7e9ea, LAYER_CONTENT - 1),
+        ] {
+            let text = texts.iter().find(|text| text.text == caption).unwrap();
+            assert_eq!(text.binding.as_ref().unwrap().face().weight(), FontWeight::Medium);
+            let band = bands.iter().find(|band| {
+                band.z_index == layer
+                    && band.gradient.stops[0].color == Color::from_hex(top)
+                    && band.gradient.stops[1].color == Color::from_hex(bottom)
+            }).unwrap();
+            assert_eq!(band.rect.width, 360.0);
+            assert_eq!(band.radius, 0.0);
+            assert!(band.z_index < text.z_index);
+        }
     }
 }

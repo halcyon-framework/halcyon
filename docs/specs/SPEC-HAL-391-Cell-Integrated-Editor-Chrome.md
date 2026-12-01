@@ -491,3 +491,36 @@ Acceptance is the real assembled TODO on native and the ordinary Website route: 
 Publish the exact Priority and Due policy/presentation invalidations on completion transitions, including retained identities leaving and reentering the filtered projection. Use the existing HAL-188 capability and HAL-391 resident Choice admission/retirement path. The completed Priority cell retains its actual readable value as a subdued ordinary read-only caption, using the existing integrated Choice text inset, baseline and theme metrics, without an active popup affordance or manufactured editor. TODO's installed custom CellPainter owns this display-only projection when the actual resident editor is absent. Preserve existing row/grid/selection composition and ordinary open-task Choice presentation. Reopen restores the genuine Choice editor for the unchanged priority value. No new public API, separate policy owner, direct application child access, duplicated input path or framework-wide disabled-row policy is admitted.
 
 Verify initial completed and open rows, actual completion/reopen by existing controls and command settlement, withdrawal of a live Priority popup and its input/commit authority when the task becomes completed, stale commit refusal, restored genuine Choice operation, filtering/sorting/scroll, preserved task identity/drafts and the existing inspector completion policy. Adapt only assertions directly superseded by this requirement. Qualify actual routed input and representative native output, plus ordinary WASM source compilation; reuse unchanged owner evidence. No unrelated appearance, tour or Website change.
+
+## 23. Intrinsic Light cell-editor material continuation (2026-12-01)
+
+**Status: Adopted / Binding, scoped HAL-404 appearance correction.**
+The maintainer requires PropertyEditor and its structural peers to
+participate in the refined Light material family. The intrinsic
+Checkbox indication in a qualified integrated embedding other than
+the explicitly admitted full-surface ListView Bool presentation
+may now use the ordinary stock Light mechanical Checkbox recipe,
+without a separate external shadow or independent focus cue.
+The intrinsic indicator is not an exterior frame for the cell.
+The already prepared current cell edge remains the only exterior
+cell boundary and focus/capture authority.
+
+Qualified integrated ComboBox and SpinBox may use the ordinary
+Light neutral internal-affordance gradient within their existing
+actual internal rectangles at enabled neutral rest. HAL-012's
+dated dense-data refinement specifies the appearance and semantic
+admission; preserve every actual non-neutral state and explicit
+override. Whole-surface allocation, semantic square fill, existing
+shared seams, text/child geometry, capture and popup custody,
+availability and all value transactions remain unchanged. No
+new editor family, mount, mode, factory or public API.
+
+The independently enclosed DateTimePicker popup from an integrated
+cell participates in the new popup appearance, with its current
+anchor, outer boundary, overlay lifetime and input authority.
+The trigger remains integrated and does not regain a standalone
+frame. This does not change HAL-391 sections 13–22's current
+prepared-edge, full-cell Bool, TODO completion/availability and
+abutting-pane requirements; the common stock Light header
+material is the new shared rest background under section 21.1.
+Explicit product palettes and Dark remain authoritative.

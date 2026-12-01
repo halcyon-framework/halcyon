@@ -99,12 +99,16 @@ impl Widget for TreeViewFooter {
 
         // Footer is a separate structural child; match ListView footer's local
         // paint ladder so clipped separators never share the background layer.
-        cx.scene.push_rect(
-            rect,
-            theme.colors.list.header_background,
-            FOOTER_BACKGROUND_LAYER,
-            None,
-        );
+        if let Some(recipe) = theme.data_view_band_recipe() {
+            cx.scene.push_gradient_rect(rect, 0.0, &recipe.footer, FOOTER_BACKGROUND_LAYER, None);
+        } else {
+            cx.scene.push_rect(
+                rect,
+                theme.colors.list.header_background,
+                FOOTER_BACKGROUND_LAYER,
+                None,
+            );
+        }
 
         // Scroll-domain: footer is outside ScrollArea (same as header).
         // For scrollable columns: visual_x = rect.x + slot.x - scroll_x

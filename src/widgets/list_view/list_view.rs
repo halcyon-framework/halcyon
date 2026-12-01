@@ -28,8 +28,9 @@ use crate::core::icon::{IconId, IconSize};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
 use crate::core::paint::{LAYER_OVERLAY, LAYER_SCROLLBAR, RoundedCorners, ZIndex};
+use crate::core::paragraph::TextStyle;
 use crate::core::scroll_container::HorizontalScrollLink;
-use crate::core::text_engine::compute_control_text_baseline_y;
+use crate::core::text_engine::{GlyphRun, TextEngine, compute_control_text_baseline_y};
 use crate::core::theme::{ControlChromeCategory, ControlChromeState, ControlValidationState};
 use crate::core::widget::{
     EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast,
@@ -182,7 +183,10 @@ const DRAG_GHOST_CHROME_LAYER: ZIndex = LAYER_OVERLAY + 3;
 const DRAG_GHOST_TEXT_LAYER: ZIndex = LAYER_OVERLAY + 4;
 const DRAG_GHOST_BORDER_LAYER: ZIndex = LAYER_OVERLAY + 5;
 const HEADER_CHROME_LAYER: ZIndex = LAYER_SCROLLBAR + 1;
-const HEADER_TEXT_LAYER: ZIndex = HEADER_CHROME_LAYER + 1;
+const HEADER_HIGHLIGHT_LAYER: ZIndex = HEADER_CHROME_LAYER + 1;
+const HEADER_TINT_LAYER: ZIndex = HEADER_HIGHLIGHT_LAYER + 1;
+const HEADER_FEEDBACK_LAYER: ZIndex = HEADER_TINT_LAYER + 1;
+const HEADER_TEXT_LAYER: ZIndex = HEADER_FEEDBACK_LAYER + 1;
 const HEADER_SEPARATOR_LAYER: ZIndex = HEADER_TEXT_LAYER + 1;
 const HEADER_INTERACTION_LAYER: ZIndex = HEADER_SEPARATOR_LAYER + 1;
 
@@ -212,6 +216,7 @@ pub struct ListView<S: DataSource> {
 
     /// Cached font_size from theme (for auto-size text measurement).
     font_size: f32,
+    header_title_style: Option<TextStyle>,
 
     /// Cached text_padding from theme (for auto-size calculation).
     text_padding: f32,
@@ -287,6 +292,7 @@ impl<S: DataSource> ListView<S> {
             body_taken: false,
             footer_taken: false,
             font_size: 14.0,   // Default; updated from theme in layout
+            header_title_style: None,
             text_padding: 6.0, // Default; updated from theme in layout
             resize_state: ResizeState::Idle,
             drag_state: ColumnDragState::Idle,
@@ -1475,7 +1481,7 @@ impl<S: DataSource> ListView<S> {
         // Start with header text width.
         let mut max_width: f32 = 0.0;
         if let Some(title) = core.column_titles.get(&column_id) {
-            let run = text_engine.shape(title, self.font_size);
+            let (run, _) = self.shape_header_title(text_engine, title);
             max_width = run.width;
         }
 
@@ -1506,6 +1512,18 @@ impl<S: DataSource> ListView<S> {
 
         // Add padding on both sides.
         max_width + self.text_padding * 2.0
+    }
+
+    fn shape_header_title(&self, text_engine: &mut dyn TextEngine, title: &str) -> (GlyphRun, f32) {
+        let regular = text_engine.shape(title, self.font_size);
+        let text_y = (self.header_height - regular.height) * 0.5;
+        if let Some(style) = &self.header_title_style
+            && let Ok(run) = text_engine.shape_styled(title, Some(style), self.font_size)
+        {
+            let baseline_offset = regular.ascent - run.ascent;
+            return (run, text_y + baseline_offset);
+        }
+        (regular, text_y)
     }
 
     // =========================================================================
@@ -2054,12 +2072,26 @@ impl<S: DataSource> ListView<S> {
         let font_size = cx.theme.typography.font_size;
         let text_padding = cx.theme.list_geom.padding_x;
         let header_background = cx.theme.colors.list.header_background;
-        let pinned_tint = cx.theme.colors.list.pinned_tint;
+        let pinned_tint = cx.theme.data_view_pinned_tint();
+        let bands = cx.theme.data_view_band_recipe();
+        let mechanical = bands.is_some();
 
         let header_y = rect.y;
         let header_rect = RectF::new(rect.x, header_y, rect.width, self.header_height);
-        cx.scene
-            .push_rect(header_rect, header_background, HEADER_CHROME_LAYER, None);
+        if let Some(recipe) = &bands {
+            cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, HEADER_CHROME_LAYER, None);
+            let px = cx.one_px();
+            if self.header_height > px {
+                cx.scene.push_rect(
+                    RectF::new(rect.x, rect.y, rect.width, px),
+                    recipe.header_highlight,
+                    HEADER_HIGHLIGHT_LAYER,
+                    None,
+                );
+            }
+        } else {
+            cx.scene.push_rect(header_rect, header_background, HEADER_CHROME_LAYER, None);
+        }
 
         let scroll_x = core
             .horizontal_scroll_link
@@ -2121,6 +2153,7 @@ impl<S: DataSource> ListView<S> {
                     cell_rect,
                     header_visuals.get(&slot.column_id).copied(),
                     header_background,
+                    mechanical,
                 );
 
                 let text_clip = if let Some((gs, ge)) = ghost_occlude {
@@ -2187,8 +2220,9 @@ impl<S: DataSource> ListView<S> {
         {
             if pinned_width > 0.0 {
                 let pinned_bg = RectF::new(rect.x, header_y, pinned_width, self.header_height);
+                let layer = if mechanical { HEADER_TINT_LAYER } else { HEADER_CHROME_LAYER };
                 cx.scene
-                    .push_rect(pinned_bg, pinned_tint, HEADER_CHROME_LAYER, None);
+                    .push_rect(pinned_bg, pinned_tint, layer, None);
             }
 
             for slot in pinned_slots {
@@ -2209,6 +2243,7 @@ impl<S: DataSource> ListView<S> {
                     cell_rect,
                     header_visuals.get(&slot.column_id).copied(),
                     pinned_tint,
+                    mechanical,
                 );
 
                 let text_clip = if let Some((gs, ge)) = ghost_occlude {
@@ -2281,7 +2316,7 @@ impl<S: DataSource> ListView<S> {
             cx.scene.push_rect(
                 btn_rect,
                 cx.theme.colors.surfaces.level3,
-                HEADER_CHROME_LAYER,
+                if mechanical { HEADER_FEEDBACK_LAYER } else { HEADER_CHROME_LAYER },
                 None,
             );
             cx.scene.push_border_rect(
@@ -2316,6 +2351,7 @@ impl<S: DataSource> ListView<S> {
         rect: RectF,
         visual: Option<(f32, f32)>,
         base: crate::core::paint::Color,
+        mechanical: bool,
     ) {
         let Some((hover_t, pressed_t)) = visual else {
             return;
@@ -2335,6 +2371,16 @@ impl<S: DataSource> ListView<S> {
         );
         let hover_fill = hovered.fill.unwrap_or(base);
         let pressed_fill = pressed.fill.unwrap_or(hover_fill);
+        if mechanical {
+            let pressed = pressed_t.clamp(0.0, 1.0) * 0.8 * pressed_fill.a;
+            let hover = hover_t.clamp(0.0, 1.0) * 0.55 * hover_fill.a * (1.0 - pressed);
+            let alpha = hover + pressed;
+            if alpha > 0.0 {
+                let overlay = hover_fill.lerp(pressed_fill, pressed / alpha).with_alpha(alpha);
+                cx.scene.push_rect(rect, overlay, HEADER_FEEDBACK_LAYER, None);
+            }
+            return;
+        }
         let fill = base
             .lerp(hover_fill, hover_t.clamp(0.0, 1.0) * 0.55)
             .lerp(pressed_fill, pressed_t.clamp(0.0, 1.0) * 0.8);
@@ -2373,13 +2419,17 @@ impl<S: DataSource> ListView<S> {
         cx.scene.begin_clip(clip, None);
         if title_clip.width > 0.0 {
             cx.scene.begin_clip(title_clip, None);
-            let run = cx.text_engine.shape(&title, font_size);
-            let text_y = cell_rect.y + (self.header_height - run.height) / 2.0;
+            let (run, text_y) = self.shape_header_title(cx.text_engine, &title);
+            let color = if self.header_title_style.is_some() {
+                cx.theme.colors.typography.primary
+            } else {
+                cx.theme.colors.typography.secondary
+            };
             cx.scene.push_text_with_backgrounds(
                 &run,
                 cell_rect.x + text_padding,
-                text_y,
-                cx.theme.colors.typography.secondary,
+                cell_rect.y + text_y,
+                color,
                 Vec::new(),
                 HEADER_TEXT_LAYER,
                 None,
@@ -2505,6 +2555,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
         // Cache theme values for event handling (auto-size uses these).
         self.font_size = cx.theme.typography.font_size;
+        self.header_title_style = cx.theme.data_view_title_style();
         self.text_padding = cx.theme.list_geom.padding_x;
         // Geometry uses the engine's current allocation scale before body
         // layout and edge preparation, never a previous Paint's cached DPR.
@@ -2767,22 +2818,49 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                 cx.scene.begin_clip(self.header_columns_rect(rect), None);
                 let ghost_header_rect =
                     RectF::new(ghost_x, ghost_y, ghost_width, self.header_height);
-                cx.scene.push_rect(
-                    ghost_header_rect,
-                    cx.theme.colors.surfaces.level2,
-                    DRAG_GHOST_ROW_LAYER,
-                    None,
-                );
+                let mut bands = cx.theme.data_view_band_recipe();
+                let pinned_tint = (bands.is_some() && scroll_domain != ColumnScrollDomain::Scrollable)
+                    .then(|| cx.theme.data_view_pinned_tint());
+                if let Some(recipe) = &mut bands {
+                    if let Some(tint) = pinned_tint {
+                        for gradient in [&mut recipe.header, &mut recipe.footer] {
+                            for stop in &mut gradient.stops {
+                                stop.color = stop.color.lerp(tint.with_alpha(1.0), tint.a);
+                            }
+                        }
+                    }
+                    cx.scene.push_gradient_rect(
+                        ghost_header_rect, 0.0, &recipe.header, DRAG_GHOST_ROW_LAYER, None,
+                    );
+                    let px = cx.one_px();
+                    if ghost_header_rect.height > px {
+                        let highlight = pinned_tint.map_or(recipe.header_highlight, |tint| {
+                            recipe.header_highlight.lerp(tint.with_alpha(1.0), tint.a)
+                        });
+                        cx.scene.push_rect(
+                            RectF::new(ghost_x, ghost_y, ghost_width, px),
+                            highlight,
+                            DRAG_GHOST_CHROME_LAYER,
+                            None,
+                        );
+                    }
+                } else {
+                    cx.scene.push_rect(
+                        ghost_header_rect,
+                        cx.theme.colors.surfaces.level2,
+                        DRAG_GHOST_ROW_LAYER,
+                        None,
+                    );
+                }
 
                 // Ghost header text.
                 if let Some(title) = core.column_titles.get(column_id) {
                     cx.scene.begin_clip(ghost_header_rect, None);
-                    let run = cx.text_engine.shape(title, font_size);
-                    let text_y = ghost_y + (self.header_height - run.height) / 2.0;
+                    let (run, text_y) = self.shape_header_title(cx.text_engine, title);
                     cx.text_engine.draw(
                         &run,
                         ghost_x + text_padding,
-                        text_y,
+                        ghost_y + text_y,
                         cx.theme.colors.typography.primary,
                         DRAG_GHOST_TEXT_LAYER,
                         cx.scene,
@@ -2793,11 +2871,16 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
                 // Ghost body: row backgrounds + cell text (same pipeline as ListViewBody).
                 let body_global_y = rect.y + self.header_height;
+                if self.footer_height > 0.0 && let Some(recipe) = &bands {
+                    let footer = RectF::new(ghost_x, body_global_y + body_height, ghost_width, self.footer_height);
+                    cx.scene.push_gradient_rect(footer, 0.0, &recipe.footer, DRAG_GHOST_ROW_LAYER, None);
+                }
                 let body_clip = RectF::new(ghost_x, body_global_y, ghost_width, body_height);
                 cx.scene.begin_clip(body_clip, None);
 
                 let realized_rows = core.visible_row_projections();
                 let list_colors = &cx.theme.colors.list;
+                let alternate_background = cx.theme.list_view_alternate_background();
                 let list_focused = core.focused;
                 for row_projection in &realized_rows {
                     let row_viewport_y = body_global_y + row_projection.y_offset - scroll_y;
@@ -2821,10 +2904,13 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                             list_colors.row_selected_inactive
                         }
                     } else if row_projection.row_index % 2 == 1 {
-                        list_colors.row_background_alt
+                        alternate_background
                     } else {
                         list_colors.row_background
                     };
+                    let bg_color = pinned_tint.map_or(bg_color, |tint| {
+                        bg_color.lerp(tint.with_alpha(1.0), tint.a)
+                    });
                     let row_rect = RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);
                     cx.scene
                         .push_rect(row_rect, bg_color, DRAG_GHOST_ROW_LAYER, None);

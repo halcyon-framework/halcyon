@@ -696,15 +696,17 @@ impl Widget for Checkbox {
         } else { snapped_box };
         let press_val = self.press_t.get();
         let mut composed_fill = bg_color;
-        let mechanical = !integrated && theme.ordinary_light_checkbox();
+        let mechanical = !full_surface && theme.ordinary_light_checkbox();
         let glyph_layer = if mechanical { LAYER_CONTENT + 5 } else { LAYER_CONTENT + 2 };
         if mechanical {
             let radius = 2.0_f32.min(bw.min(bh).max(0.0) * 0.5);
             let recipe = theme.light_checkbox_recipe(check_t, hover_t, press_val, self.state.disabled);
-            let (offset, blur, color) = theme.light_control_shadow();
-            cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
+            if !integrated {
+                let (offset, blur, color) = theme.light_control_shadow();
+                cx.paint_drop_shadow_spread(surface, radius, offset, 0.0, blur, color, LAYER_CONTENT);
+            }
             paint_binary_indicator(cx, surface, radius, &recipe, LAYER_CONTENT + 1);
-            if !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
+            if !integrated && !self.state.disabled && cx.has_focus_cue() && !cx.has_capture()
                 && theme.ordinary_light_authority_rim()
             {
                 let clearance = geom.checkmark_inset - geom.checkmark_thickness * 0.5;

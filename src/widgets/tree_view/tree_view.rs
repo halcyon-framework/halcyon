@@ -28,6 +28,7 @@ use crate::core::ordered_selection::{
     reduce_ordered_selection,
 };
 use crate::core::paint::LAYER_CONTENT;
+use crate::core::paragraph::TextStyle;
 use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget};
 use crate::engines::cell_mechanics::CellMechanicsSubstrate;
@@ -226,6 +227,8 @@ pub struct TreeView {
     resize_state: ResizeState,
     /// Cached font_size from theme (for auto-size text measurement).
     font_size: f32,
+    /// Header shaping style published by the same layout pass as its metrics.
+    header_title_style: Option<TextStyle>,
     /// Cached text_padding from theme (for auto-size calculation).
     text_padding: f32,
     /// Cached body height from last layout (for page size calculation).
@@ -291,6 +294,7 @@ impl TreeView {
             footer_taken: false,
             resize_state: ResizeState::Idle,
             font_size: 14.0,
+            header_title_style: None,
             text_padding: 6.0,
             body_height: 0.0,
             body_width: 0.0,
@@ -762,7 +766,9 @@ impl TreeView {
         // Start with header text width.
         let mut max_width: f32 = 0.0;
         if let Some(title) = core.column_titles.get(&column_id) {
-            let run = text_engine.shape(title, self.font_size);
+            let run = self.header_title_style.as_ref()
+                .and_then(|style| text_engine.shape_styled(title, Some(style), self.font_size).ok())
+                .unwrap_or_else(|| text_engine.shape(title, self.font_size));
             max_width = run.width;
         }
 
@@ -1205,6 +1211,7 @@ impl Widget for TreeView {
 
         // Cache theme values for event-path use (auto-size measurement).
         self.font_size = cx.theme.typography.font_size;
+        self.header_title_style = cx.theme.data_view_title_style();
         self.text_padding = cx.theme.list_geom.padding_x;
 
         // Resolve column geometry at composite level — before child layout.
@@ -1249,12 +1256,26 @@ impl Widget for TreeView {
 
         // --- Header ---
         let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
-        cx.scene.push_rect(
-            header_rect,
-            theme.colors.list.header_background,
-            LAYER_CONTENT,
-            None,
-        );
+        let bands = theme.data_view_band_recipe();
+        if let Some(recipe) = &bands {
+            cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, LAYER_CONTENT, None);
+            let px = cx.one_px();
+            if header_h > px {
+                cx.scene.push_rect(
+                    RectF::new(rect.x, rect.y, rect.width, px),
+                    recipe.header_highlight,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+        } else {
+            cx.scene.push_rect(
+                header_rect,
+                theme.colors.list.header_background,
+                LAYER_CONTENT,
+                None,
+            );
+        }
 
         // Collect column slots, titles, scroll_x, and separator state in a single borrow.
         let core = self.core.borrow();
@@ -1273,7 +1294,12 @@ impl Widget for TreeView {
 
         let font_size = theme.typography.font_size;
         let text_padding = theme.list_geom.padding_x;
-        let header_text_color = theme.colors.typography.secondary;
+        let title_style = theme.data_view_title_style();
+        let header_text_color = if title_style.is_some() {
+            theme.colors.typography.primary
+        } else {
+            theme.colors.typography.secondary
+        };
         let separator_color = theme.colors.borders.default;
 
         // Clip header content (matches ListView header clip).
@@ -1306,7 +1332,15 @@ impl Widget for TreeView {
             // Column title text.
             if let Some(title) = title {
                 let run = cx.text_engine.shape(title, font_size);
-                let text_y = rect.y + (header_h - run.height) / 2.0;
+                let mut text_y = rect.y + (header_h - run.height) / 2.0;
+                let run = if let Some(style) = &title_style
+                    && let Ok(styled) = cx.text_engine.shape_styled(title, Some(style), font_size)
+                {
+                    text_y += run.ascent - styled.ascent;
+                    styled
+                } else {
+                    run
+                };
                 let text_x = visual_x + text_padding;
                 cx.text_engine.draw(
                     &run,

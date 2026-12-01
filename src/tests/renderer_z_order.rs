@@ -3338,7 +3338,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
         for node in nodes {
             match node {
                 SceneNode::Path(path) if path.is_stroke
-                    && [LAYER_CONTENT + 1, LAYER_OVERLAY + 3].contains(&path.z_index) =>
+                    && [LAYER_CONTENT + 1, LAYER_OVERLAY + 3, LAYER_OVERLAY + 4].contains(&path.z_index) =>
                 {
                     assert_eq!(path.color, border.into(), "both joined fragments use idle input chrome");
                     let outline_left = path.path.flatten().iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
@@ -3349,7 +3349,8 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                     counts[0] += 1;
                 }
                 SceneNode::Rect(rect) if rect.z_index == LAYER_CONTENT + 3 && rect.color == accent.into() => {
-                    assert_eq!(rect.rect.height, 1.0, "retain the theme's captured underline width");
+                    let width = crate::core::math::snap_to_physical(1.0, scale).max(1.0 / scale);
+                    assert!((rect.rect.height - width).abs() < 0.001, "retain the theme's captured underline width");
                     counts[1] += 1;
                 }
                 SceneNode::Clip(node) => check_chrome(&node.children, border, accent, scale, counts),
@@ -3361,6 +3362,31 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
         }
     }
 
+    fn find_node<'a>(nodes: &'a [SceneNode], matches: &impl Fn(&SceneNode) -> bool) -> Option<&'a SceneNode> {
+        for node in nodes {
+            if matches(node) {
+                return Some(node);
+            }
+            if let SceneNode::Clip(clip) = node
+                && let Some(found) = find_node(&clip.children, matches)
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn gradient_rect(nodes: &[SceneNode], top: u32, bottom: u32) -> RectF {
+        let top = crate::core::paint::Color::from_hex(top);
+        let bottom = crate::core::paint::Color::from_hex(bottom);
+        let Some(SceneNode::GradientRect(gradient)) = find_node(nodes, &|node| {
+            matches!(node, SceneNode::GradientRect(g)
+                if g.gradient.stops.len() == 2 && g.gradient.stops[0].color == top
+                    && g.gradient.stops[1].color == bottom)
+        }) else { panic!("expected a gradient with stops {top:?}, {bottom:?}"); };
+        gradient.rect
+    }
+
     let date = |day| DateValue::new(2026, 11, day).unwrap();
     let point = |hour, minute| DateTimeValue::new(date(2), TimeValue::new(hour, minute, None)).unwrap();
     let values = [
@@ -3369,18 +3395,27 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
         ("date-time", DateTimeSelection::DateTime(point(9, 7))),
         ("date-range", DateTimeSelection::DateRange { start: date(2), end: date(6) }),
         ("date-time-range", DateTimeSelection::DateTimeRange { start: point(9, 7), end: point(11, 30) }),
+        ("unavailable-date", DateTimeSelection::Date(date(2))),
     ];
     let output = std::path::Path::new("target/datetime-window-popup-proof");
     std::fs::create_dir_all(output).unwrap();
     let mut captures = 0;
     for (theme_name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
-        for scale in [1.0_f32, 2.0] {
+        for scale in [1.0_f32, 1.25, 2.0] {
+            if scale == 1.25 && theme_name == "dark" {
+                continue;
+            }
             let (width, height) = (1100, 900);
             let (mut renderer, compositor, surface) =
                 setup_with_size_and_scale(width, height, scale).expect("DateTimePicker proof requires Metal");
             assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
             renderer.text_engine_mut().set_scale(scale);
             for (mode, value) in values {
+                if (scale == 1.25 && mode != "date-range")
+                    || (mode == "unavailable-date" && (theme_name != "light" || scale != 2.0))
+                {
+                    continue;
+                }
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(Flex::column().with_padding(EdgeInsets {
                     left: 4.0, top: 99.0, right: 4.0, bottom: 0.0,
@@ -3391,7 +3426,11 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                     left: 16.0, top: 770.4834, right: 0.0, bottom: 600.0,
                 })), None, 0);
                 tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(content);
-                let control = tree.add_child(content, Box::new(DateTimePicker::new(value).unwrap().with_width(519.0)), None, 0);
+                let mut picker = DateTimePicker::new(value).unwrap().with_width(519.0);
+                if mode == "unavailable-date" {
+                    picker = picker.with_date_availability(|date| date.day != 2);
+                }
+                let control = tree.add_child(content, Box::new(picker), None, 0);
                 let owner = tree.node(control).unwrap().id;
                 let mut domains = InteractionDomains::new();
                 let mut harness = RetainedSceneTestHarness::new();
@@ -3440,13 +3479,66 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
                     assert!(popup.bottom() <= anchor.y - offset.1 + 1.0 / scale);
                 }
                 let mut counts = [0, 0];
+                let trigger_cue = if theme.is_dark() {
+                    theme.colors.accents.primary
+                } else {
+                    theme.ordinary_input_chrome(ControlChromeState::Captured).chrome.focus_color
+                };
                 check_chrome(&opened.scene_root, theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
-                    theme.colors.accents.primary, scale, &mut counts);
+                    trigger_cue, scale, &mut counts);
                 assert_eq!(counts, [2, 1], "{theme_name} {mode} {scale}x: exterior fragments and actual capture cue");
                 let mut scene = SceneBuilder::new();
                 scene.push_retained_fragment(opened.scene_root.into());
                 let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene.build(), scale);
                 assert!(rgba.chunks_exact(4).filter(|p| p[..3] != [0, 0, 0]).count() > 1000);
+                if theme_name == "light" && matches!(mode, "date-range" | "unavailable-date") {
+                    let nodes = &clip.children;
+                    let header = gradient_rect(nodes, 0xf4f5f5, 0xe8eaeb);
+                    let footer = gradient_rect(nodes, 0xf4f5f5, 0xe7e9ea);
+                    let selected = gradient_rect(nodes, 0xa2d1f1, 0x79b5e4);
+                    let pixel = |x: f32, y: f32| {
+                        let index = (((y * scale).floor() as usize * (width as f32 * scale) as usize)
+                            + (x * scale).floor() as usize) * 4;
+                        &rgba[index..index + 4]
+                    };
+                    for band in [header, footer, selected] {
+                        let x = band.x + 4.0;
+                        let high = pixel(x, band.y + band.height * 0.18);
+                        let low = pixel(x, band.y + band.height * 0.82);
+                        assert!(high[0] > low[0] && high[3] == 255 && low[3] == 255,
+                            "real material ramp {band:?}: {high:?}, {low:?}");
+                    }
+                    let capture = Color::from_hex(0x55585b);
+                    assert!(find_node(nodes, &|node| matches!(node, SceneNode::Rect(rect)
+                        if rect.color == capture && (rect.rect.height * scale - 1.0).abs() < 0.001)).is_some());
+                    assert!(find_node(nodes, &|node| matches!(node, SceneNode::BorderRect(rect)
+                        if rect.border_color == capture && (rect.border_width * scale - 1.0).abs() < 0.001)).is_some());
+                    let apply_color: Color = if mode == "unavailable-date" {
+                        theme.colors.typography.muted.into()
+                    } else {
+                        theme.colors.typography.primary.into()
+                    };
+                    let apply = find_node(nodes, &|node| matches!(node, SceneNode::Text(label)
+                        if label.text == "Apply" && label.color == apply_color));
+                    assert!(apply.is_some());
+                    if mode == "date-range" {
+                        let range = Color::from_hex(0xe3f1fb);
+                        let Some(SceneNode::Rect(cell)) = find_node(nodes, &|node| {
+                            matches!(node, SceneNode::Rect(rect) if rect.color == range)
+                        }) else { panic!("continuous range fill"); };
+                        assert_eq!(pixel(cell.rect.x + 4.0, cell.rect.bottom() - 3.0), [227, 241, 251, 255]);
+                        gradient_rect(nodes, 0xe7e8e8, 0xcdcdcd);
+                    } else {
+                        let muted: Color = theme.date_time_popup_recipe().unwrap().unavailable.into();
+                        let Some(SceneNode::RoundedRect(cell)) = find_node(nodes, &|node| {
+                            matches!(node, SceneNode::RoundedRect(rect) if rect.color == muted)
+                        }) else { panic!("selected unavailable day has a neutral plate"); };
+                        assert!(find_node(nodes, &|node| matches!(node, SceneNode::Text(label)
+                            if label.text == "2" && cell.rect.contains(label.position)
+                                && label.color == theme.colors.typography.muted.into())).is_some());
+                    }
+                    gradient_rect(nodes, 0xfafafa, 0xe8e9ea);
+                }
                 let mut ppm = format!("P6\n{} {}\n255\n", (width as f32 * scale) as u32, (height as f32 * scale) as u32).into_bytes();
                 for pixel in rgba.chunks_exact(4) { ppm.extend_from_slice(&pixel[..3]); }
                 let placement = if below { "-below" } else { "" };
@@ -3456,7 +3548,7 @@ fn date_time_picker_open_shells_are_contained_and_idle_on_metal() {
             }
         }
     }
-    assert_eq!(captures, 40);
+    assert_eq!(captures, 44);
 }
 
 #[cfg(target_os="macos")]
@@ -7837,6 +7929,8 @@ mod cell_integrated_chrome_tests {
             // exterior shell. Test the actual surface spanning both regions.
             SceneNode::RoundedRect(r) if r.radius > 0.0
                 && r.rect.x <= rect.x + padding && r.rect.right() >= rect.right() - padding => 1,
+            SceneNode::GradientRect(r) if r.radius > 0.0
+                && r.rect.x <= rect.x + padding && r.rect.right() >= rect.right() - padding => 1,
             SceneNode::RetainedFragment(f) => rounded_shell_count(&f.children, rect),
             SceneNode::Clip(c) => rounded_shell_count(&c.children, rect),
             SceneNode::Scroll(s) => rounded_shell_count(&s.children, rect),
@@ -7903,29 +7997,53 @@ mod cell_integrated_chrome_tests {
     struct PropertySource {
         column: ColumnId,
         value: crate::engines::cell_source::PropertyValue,
+        bool_value: Option<bool>,
         revision: u64,
     }
     impl crate::engines::cell_source::CellSource for PropertySource {
         fn cell(&self, row: u64, column: ColumnId) -> Option<crate::engines::cell_source::Cell> {
-            (row == 1 && column == self.column)
-                .then(|| crate::engines::cell_source::Cell::new(self.value.clone(), true))
+            use crate::engines::cell_source::{Cell, PropertyValue};
+            if column != self.column { return None; }
+            let value = match row {
+                1 => self.value.clone(),
+                2 => PropertyValue::Bool(self.bool_value?),
+                _ => return None,
+            };
+            Some(Cell::new(value, true))
         }
         fn commit_cell(&mut self, row: u64, column: ColumnId, value: crate::engines::cell_source::PropertyValue) -> bool {
-            if row != 1 || column != self.column { return false; }
-            self.value = value; self.revision += 1; true
+            use crate::engines::cell_source::PropertyValue;
+            if column != self.column { return false; }
+            match (row, value) {
+                (1, value) => self.value = value,
+                (2, PropertyValue::Bool(value)) if self.bool_value.is_some() => {
+                    self.bool_value = Some(value);
+                }
+                _ => return false,
+            }
+            self.revision += 1;
+            true
         }
         fn revision(&self) -> u64 { self.revision }
     }
     impl crate::widgets::property_editor::PropertyDataSource for PropertySource {
         fn nodes(&self) -> Vec<crate::widgets::property_editor::PropertyNode> {
-            vec![crate::widgets::property_editor::PropertyNode {
+            use crate::widgets::property_editor::{PropertyNode, PropertyNodeKind};
+            let mut rows = vec![PropertyNode {
                 node_id: 1, parent_id: None, label: "Property".into(),
-                kind: crate::widgets::property_editor::PropertyNodeKind::Data,
-            }]
+                kind: PropertyNodeKind::Data,
+            }];
+            if self.bool_value.is_some() {
+                rows.push(PropertyNode {
+                    node_id: 2, parent_id: None, label: "Boolean".into(),
+                    kind: PropertyNodeKind::Data,
+                });
+            }
+            rows
         }
     }
 
-    fn mount_session_consumer(tree: &mut WidgetTree, root: NodeId, hierarchical: bool)
+    fn mount_session_consumer(tree: &mut WidgetTree, root: NodeId, hierarchical: bool, include_bool: bool)
         -> (NodeId, NodeId, ColumnId, Rc<std::cell::RefCell<PropertySource>>) {
         use crate::engines::cell_source::PropertyValue;
         use crate::widgets::property_editor::PropertyEditor;
@@ -7949,7 +8067,7 @@ mod cell_integrated_chrome_tests {
                 },
             ]);
             let source = Rc::new(std::cell::RefCell::new(PropertySource {
-                column, value: PropertyValue::String("Hello мир".into()), revision: 0,
+                column, value: PropertyValue::String("Hello мир".into()), bool_value: None, revision: 0,
             }));
             view.set_cell_source(Some(source.clone()));
             let body: Box<dyn Widget> = Box::new(view.create_body_widget());
@@ -7960,7 +8078,8 @@ mod cell_integrated_chrome_tests {
             view.add_name_column("Name");
             let column = view.add_value_column("Value");
             let source = Rc::new(std::cell::RefCell::new(PropertySource {
-                column, value: PropertyValue::String("Hello мир".into()), revision: 0,
+                column, value: PropertyValue::String("Hello мир".into()),
+                bool_value: include_bool.then_some(true), revision: 0,
             }));
             view.set_data_source(source.clone());
             let body: Box<dyn Widget> = Box::new(view.create_body_widget());
@@ -8007,23 +8126,61 @@ mod cell_integrated_chrome_tests {
 
     #[test]
     fn cell_integrated_property_and_tree_sessions_real_metal() {
+        use crate::widgets::checkbox::Checkbox;
         use crate::widgets::property_editor::PropertyEditor;
         use crate::widgets::tree_view::TreeView;
         use crate::widgets::text_field::TextField;
         let directory = std::path::PathBuf::from(format!("target/evidence/hal391/sessions-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut receipts = Vec::new();
-        for scale in [1.0_f32, 2.0, 1.5] {
+        for scale in [1.0_f32, 2.0, 1.5, 1.25] {
             for hierarchical in [false, true] {
+                if scale == 1.25 && hierarchical { continue; }
                 let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 240, scale).expect("actual Metal");
                 assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(Flex::column()), None, 0);
-                let (view, body, column, _) = mount_session_consumer(&mut tree, root, hierarchical);
+                let (view, body, column, _) = mount_session_consumer(&mut tree, root, hierarchical, true);
                 let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])), None, 0);
                 let mut domains = InteractionDomains::new(); let mut router = EventRouter::new();
                 let mut h = RetainedSceneTestHarness::new();
-                frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                let initial = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+                if !hierarchical {
+                    let node = tree.children(body).into_iter().find(|id| {
+                        tree.node(*id).unwrap().widget.as_any().is::<Checkbox>()
+                    }).expect("PropertyEditor mounts a resident Bool");
+                    let widget = tree.node(node).unwrap();
+                    let checkbox = widget.widget.as_any().downcast_ref::<Checkbox>().unwrap();
+                    assert!(checkbox.is_checked() && !checkbox.list_view_full_surface());
+                    assert_eq!(widget.cell_editor_presentation, CellEditorPresentation::CellIntegrated);
+                    let cell = tree.get_absolute_paint_rect(node).unwrap();
+                    let mut indicator = None;
+                    let mut gradient_count = 0;
+                    visit_scene_nodes(&h.local_fragment(widget.id).unwrap(), &mut |node| match node {
+                        SceneNode::RoundedRect(edge) if edge.radius > 0.0 => indicator = Some(edge.rect),
+                        SceneNode::GradientRect(_) => gradient_count += 1,
+                        SceneNode::Shadow(_) | SceneNode::BorderRect(_) => {
+                            panic!("the intrinsic Bool does not paint a cell frame or shadow")
+                        }
+                        _ => {}
+                    });
+                    let indicator = indicator.expect("rounded intrinsic Bool edge");
+                    assert_eq!(gradient_count, 2);
+                    let size = Theme::light().geometry.checkbox.size;
+                    assert_eq!((cell.width, cell.height), (size, size), "existing intrinsic PE allocation");
+                    let snap = |value| crate::core::math::snap_to_physical(value, scale);
+                    assert_eq!(indicator, RectF::new(snap(cell.x), snap(cell.y),
+                        snap(cell.right()) - snap(cell.x), snap(cell.bottom()) - snap(cell.y)));
+                    let rgba = pixels(&mut renderer, &compositor, surface, &initial, scale);
+                    let y = ((indicator.y + 2.5 / scale) * scale).floor() as u32;
+                    let color_at = |x: f32| pixel_at(&rgba, (360.0 * scale) as u32, (x * scale).floor() as u32, y);
+                    let inside = color_at(indicator.center().x);
+                    let outside = color_at(indicator.x - 2.0 / scale);
+                    assert!(u16::from(inside[2]) > u16::from(inside[0]) + 30,
+                        "real stock Light checked face: {inside:?}");
+                    assert!(outside[2].abs_diff(outside[0]) <= 4, "neutral cell outside the intrinsic face");
+                    save(&directory, "property-editor-bool", &rgba, scale);
+                }
                 let hts = if hierarchical {
                     tree.node(view).unwrap().widget.as_any().downcast_ref::<TreeView>().unwrap().hts_handle()
                 } else {
@@ -8139,7 +8296,7 @@ mod cell_integrated_chrome_tests {
         let directory = std::path::PathBuf::from(format!("target/evidence/hal391/metal-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let mut receipts = Vec::new();
-        for scale in [1.0_f32, 2.0, 1.5] {
+        for scale in [1.0_f32, 2.0, 1.5, 1.25] {
             let (mut renderer, compositor, surface) = setup_with_size_and_scale(360, 240, scale).expect("actual native GPU");
             assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
             let source = ChoiceSource::new();
@@ -8195,6 +8352,27 @@ mod cell_integrated_chrome_tests {
             assert_eq!(rounded_shell_count(&peer_local, tree.get_absolute_paint_rect(peer).unwrap()), expected,
                 "standalone retains the original component's exact positive-radius shell paths");
             assert_eq!(tree.cell_edges[&tree.node(body).unwrap().id].len(), 4);
+            let editor_owner = tree.node(editors[0]).unwrap().id;
+            let affordance_gradient = theme.integrated_input_affordance(
+                &theme.input_chrome(crate::core::theme::ControlChromeState::Idle),
+            ).unwrap();
+            let local_affordance = |h: &RetainedSceneTestHarness| {
+                let mut rectangles = Vec::new();
+                visit_scene_nodes(&h.local_fragment(editor_owner).unwrap(), &mut |node| {
+                    if let SceneNode::GradientRect(gradient) = node
+                        && gradient.gradient == affordance_gradient
+                    {
+                        assert_eq!(gradient.radius, 0.0);
+                        rectangles.push(gradient.rect);
+                    }
+                });
+                rectangles
+            };
+            let snap = |value| crate::core::math::snap_to_physical(value, scale);
+            let left = snap(rect.right() - theme.geometry.combo_box.affordance_width);
+            let top = snap(rect.y);
+            assert_eq!(local_affordance(&h), [RectF::new(left, top,
+                snap(rect.right()) - left, snap(rect.bottom()) - top)]);
             let initial_pixels = pixels(&mut renderer, &compositor, surface, &first, scale);
             let at = |pixels: &[u8], x: f32, y: f32| {
                 let index = ((y * scale).floor() as usize * (360.0 * scale) as usize + (x * scale).floor() as usize) * 4;
@@ -8207,9 +8385,22 @@ mod cell_integrated_chrome_tests {
                 "the old column separator must not double the cell's left edge");
             assert_ne!(at(&initial_pixels, rect.x, mid_y), at(&initial_pixels, rect.x + 1.0 / scale, mid_y),
                 "one physical neutral edge, then the semantic fill");
+            let affordance_x = rect.right() - 4.0;
+            let lighter = at(&initial_pixels, affordance_x, rect.y + 3.0);
+            let darker = at(&initial_pixels, affordance_x, rect.bottom() - 3.0);
+            assert!(lighter[..3].iter().zip(&darker[..3]).all(|(top, bottom)| top > bottom),
+                "the square neutral disclosure compartment has genuine relief: {lighter:?}, {darker:?}");
             save(&directory, "listview-neutral", &initial_pixels, scale);
+            route(&mut tree, root, &mut renderer, &mut domains, &mut router, FusedInputEvent::PointerMove {
+                window_id: WindowId::PRIMARY, time: Instant::now(), pos: Point::new(rect.x - 10.0, mid_y),
+                delta: (0.0, 0.0), device: PointerDevice::Mouse, buttons: PointerButtonsState::default(),
+            });
+            frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
+            assert!(local_affordance(&h).is_empty(), "the shared row hover remains controlling");
             click(&mut tree, root, &mut renderer, &mut domains, &mut router,
                 Point::new(rect.right() - 8.0, rect.y + rect.height * 0.5));
+            // This frame starts the ordinary reveal at the current clock.
+            frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
             h.advance_transition_time(0.1);
             let opened = frame(&mut renderer, surface, &mut tree, root, &mut h, &mut domains, &mut router);
             assert_eq!(domains.primary_state().focus_manager.focused(), Some(tree.node(editors[0]).unwrap().id));
@@ -8218,7 +8409,13 @@ mod cell_integrated_chrome_tests {
             assert!(popup.height > 0.0, "real arrow click opens original overlay");
             assert_eq!(rounded_shell_count(&h.local_fragment(tree.node(editors[0]).unwrap().id).unwrap(), rect), 0,
                 "joined-popup host shell also suppressed");
+            assert!(local_affordance(&h).is_empty(), "open/captured Choice has no idle relief");
             assert!(Arc::ptr_eq(&peer_local, &h.local_fragment(tree.node(peer).unwrap().id).unwrap()));
+            let mut beta_painted = false;
+            visit_scene_nodes(&h.overlay_fragment(editor_owner).unwrap(), &mut |node| {
+                beta_painted |= matches!(node, SceneNode::Text(label) if label.text == "Beta");
+            });
+            assert!(beta_painted, "the ordinary reveal has published the option before routing to it");
             let opened_pixels = pixels(&mut renderer, &compositor, surface, &opened, scale);
             save(&directory, "listview-popup", &opened_pixels, scale);
             let beta = Point::new(rect.x + popup.x + popup.width * 0.5, rect.y + popup.y + 24.0 * 1.5);
@@ -8407,7 +8604,7 @@ mod cell_integrated_chrome_tests {
             assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
             let mut tree = WidgetTree::new();
             let root = tree.create_root(Box::new(Flex::column()),None,0);
-            let (view,body,column,source) = mount_session_consumer(&mut tree,root,hierarchical);
+            let (view,body,column,source) = mount_session_consumer(&mut tree,root,hierarchical,false);
             let peer = tree.add_child(root, Box::new(ComboBox::simple(vec!["Standalone".into()])),None,0);
             let mut domains = InteractionDomains::new(); let mut router = EventRouter::new();
             let mut h = RetainedSceneTestHarness::new();

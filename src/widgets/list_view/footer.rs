@@ -137,8 +137,14 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         let core = self.core.borrow();
 
         // Paint footer background.
-        cx.scene
-            .push_rect(rect, cx.theme.colors.list.header_background, 0, None);
+        let bands = cx.theme.data_view_band_recipe();
+        let tint_layer = u32::from(bands.is_some());
+        let separator_layer = tint_layer + 1;
+        if let Some(recipe) = &bands {
+            cx.scene.push_gradient_rect(rect, 0.0, &recipe.footer, 0, None);
+        } else {
+            cx.scene.push_rect(rect, cx.theme.colors.list.header_background, 0, None);
+        }
 
         // INV-PAINT-HSCROLL-1: Read scroll_x for footer alignment with body.
         let scroll_x = core
@@ -170,7 +176,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
         if pinned_width > 0.0 {
             let pinned_bg = RectF::new(rect.x, rect.y, pinned_width, rect.height);
             cx.scene
-                .push_rect(pinned_bg, cx.theme.colors.list.pinned_tint, 0, None);
+                .push_rect(pinned_bg, cx.theme.data_view_pinned_tint(), tint_layer, None);
         }
 
         // INV-SEPARATOR-PLACEMENT: Only between adjacent columns, not after last.
@@ -216,7 +222,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 let sep_x = snap_to_physical(base_x + slot.x + slot.width, sf) - 1.0 - scroll_x;
                 let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
                 cx.scene
-                    .push_rect(sep_rect, cx.theme.colors.borders.default, 1, None);
+                    .push_rect(sep_rect, cx.theme.colors.borders.default, separator_layer, None);
             }
 
             cx.scene.end_clip(); // End scrollable clip
@@ -241,13 +247,13 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 cx.theme.colors.borders.default
             };
             let sep_rect = RectF::new(sep_x, rect.y, 1.0, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, 1, None);
+            cx.scene.push_rect(sep_rect, sep_color, separator_layer, None);
         }
 
         // Phase 2: Footer top border (above normal separators).
         let border_rect = RectF::new(rect.x, rect.y, rect.width, 1.0);
         cx.scene
-            .push_rect(border_rect, cx.theme.colors.borders.default, 1, None);
+            .push_rect(border_rect, cx.theme.colors.borders.default, separator_layer, None);
         if core.exterior_edges {
             cx.paint_list_view_fixed_side_edges(
                 RectF::new(rect.x, border_rect.bottom(), rect.width, rect.height - border_rect.height), 1,
@@ -279,7 +285,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                     (2.0, cx.theme.colors.borders.default)
                 };
                 let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
-                cx.scene.push_rect(sep_rect, sep_color, 2, None);
+                cx.scene.push_rect(sep_rect, sep_color, separator_layer + 1, None);
             }
 
             cx.scene.end_clip();
@@ -302,7 +308,7 @@ impl<S: DataSource + 'static> Widget for ListViewFooter<S> {
                 (2.0, cx.theme.colors.borders.default)
             };
             let sep_rect = RectF::new(sep_x, rect.y, sep_width, rect.height);
-            cx.scene.push_rect(sep_rect, sep_color, 2, None);
+            cx.scene.push_rect(sep_rect, sep_color, separator_layer + 1, None);
         }
 
         cx.scene.end_clip();

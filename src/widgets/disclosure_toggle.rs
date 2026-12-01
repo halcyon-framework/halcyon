@@ -20,7 +20,7 @@ use crate::core::animation::{Animation, Easing, TransitionHandle};
 use crate::core::event::{Event, EventPhase, PointerButton, PointerEventKind};
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, LAYER_CONTENT};
+use crate::core::paint::{Color, LAYER_CONTENT, RoundedCorners};
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::utils::id::WidgetInternalId;
 
@@ -146,62 +146,53 @@ impl Widget for DisclosureToggle {
         let bx = snap_to_physical(rect.x + (rect.width - box_size) * 0.5, sf);
         let by = snap_to_physical(rect.y + (rect.height - box_size) * 0.5, sf);
 
-        // --- Background fill (sharp rectangle, masks guide lines behind box) ---
-        let bg_color = cx.theme.colors.list.row_background;
-        cx.scene.push_rect(
-            RectF::new(bx, by, box_size, box_size),
-            bg_color,
-            LAYER_CONTENT,
-            None,
-        );
-
-        // --- Sharp border (4 full edges, 1px) ---
-        let bw = 1.0;
-        // Top edge.
-        cx.scene
-            .push_rect(RectF::new(bx, by, box_size, bw), color, LAYER_CONTENT, None);
-        // Bottom edge.
-        cx.scene.push_rect(
-            RectF::new(bx, by + box_size - bw, box_size, bw),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
-        // Left edge.
-        cx.scene
-            .push_rect(RectF::new(bx, by, bw, box_size), color, LAYER_CONTENT, None);
-        // Right edge.
-        cx.scene.push_rect(
-            RectF::new(bx + box_size - bw, by, bw, box_size),
-            color,
-            LAYER_CONTENT,
-            None,
-        );
-
-        // --- Pressed overlay (full box) ---
-        let pressed_alpha = self.pressed_t.get();
-        if pressed_alpha > 0.001 {
-            let alpha = pressed_alpha * pressed_alpha * cx.theme.styles.pressed.max_alpha;
-            let oc = Color::from_srgb(0.0, 0.0, 0.0, alpha);
-            cx.scene.push_rect(
-                RectF::new(bx, by, box_size, box_size),
-                oc,
-                LAYER_CONTENT,
-                None,
+        // Cover the guides inside the current disclosure box.
+        let plate = RectF::new(bx, by, box_size, box_size);
+        let recipe = cx.theme.data_view_disclosure_recipe();
+        let mechanical = recipe.is_some();
+        let radius = 1.5_f32.min(box_size * 0.5);
+        if let Some(recipe) = recipe {
+            cx.scene.push_rounded_rect(
+                plate, recipe.edge, RoundedCorners::uniform(radius), LAYER_CONTENT, None,
             );
+            let px = cx.one_px();
+            for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
+                let inset = px * (index as f32 + 1.0);
+                if box_size > 2.0 * inset {
+                    cx.scene.push_gradient_rect(
+                        plate.expand(-inset), (radius - inset).max(0.0), gradient,
+                        LAYER_CONTENT + index as u32 + 1, None,
+                    );
+                }
+            }
+        } else {
+            cx.scene.push_rect(plate, bg, LAYER_CONTENT, None);
+            let bw = 1.0;
+            for edge in [
+                RectF::new(bx, by, box_size, bw),
+                RectF::new(bx, by + box_size - bw, box_size, bw),
+                RectF::new(bx, by, bw, box_size),
+                RectF::new(bx + box_size - bw, by, bw, box_size),
+            ] {
+                cx.scene.push_rect(edge, color, LAYER_CONTENT, None);
+            }
         }
 
-        // --- Hover overlay (full box, suppressed during Pressed) ---
-        let hover_alpha = self.hover_t.get();
-        if hover_alpha > 0.001 && self.state != ToggleState::Pressed {
-            let alpha = hover_alpha * hover_alpha * cx.theme.styles.hover.max_alpha;
-            let oc = Color::from_srgb(1.0, 1.0, 1.0, alpha);
-            cx.scene.push_rect(
-                RectF::new(bx, by, box_size, box_size),
-                oc,
-                LAYER_CONTENT,
-                None,
-            );
+        let hover_alpha = if self.state == ToggleState::Pressed { 0.0 } else { self.hover_t.get() };
+        for (index, (progress, tint, max_alpha)) in [
+            (self.pressed_t.get(), Color::BLACK, cx.theme.styles.pressed.max_alpha),
+            (hover_alpha, Color::WHITE, cx.theme.styles.hover.max_alpha),
+        ].into_iter().enumerate() {
+            if progress > 0.001 {
+                let color = tint.with_alpha(progress * progress * max_alpha);
+                if mechanical {
+                    cx.scene.push_rounded_rect(
+                        plate, color, RoundedCorners::uniform(radius), LAYER_CONTENT + 3 + index as u32, None,
+                    );
+                } else {
+                    cx.scene.push_rect(plate, color, LAYER_CONTENT, None);
+                }
+            }
         }
 
         // --- Horizontal bar (both states: minus sign). Pixel-snapped centering. ---
@@ -209,8 +200,9 @@ impl Widget for DisclosureToggle {
         let h_x = bx + SIGN_INSET;
         let h_y = snap_to_physical(by + center, sf);
         let h_w = box_size - SIGN_INSET * 2.0;
+        let glyph_layer = LAYER_CONTENT + if mechanical { 5 } else { 0 };
         cx.scene
-            .push_rect(RectF::new(h_x, h_y, h_w, 1.0), color, LAYER_CONTENT, None);
+            .push_rect(RectF::new(h_x, h_y, h_w, 1.0), color, glyph_layer, None);
 
         // --- Vertical bar (collapsed only: plus sign). Pixel-snapped centering. ---
         if !self.expanded {
@@ -218,7 +210,7 @@ impl Widget for DisclosureToggle {
             let v_y = by + SIGN_INSET;
             let v_h = box_size - SIGN_INSET * 2.0;
             cx.scene
-                .push_rect(RectF::new(v_x, v_y, 1.0, v_h), color, LAYER_CONTENT, None);
+                .push_rect(RectF::new(v_x, v_y, 1.0, v_h), color, glyph_layer, None);
         }
     }
 

@@ -9,7 +9,7 @@ use crate::core::event::{
 use crate::core::icon::IconId;
 use crate::core::layout::{Constraints, LayoutResult};
 use crate::core::math::{RectF, Size, snap_to_physical};
-use crate::core::paint::{Color, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners};
+use crate::core::paint::{Color, GradientDef, LAYER_CONTENT, LAYER_OVERLAY, RoundedCorners};
 use crate::core::popup::compute_popup_rect;
 use crate::core::text_engine::compute_control_text_baseline_y;
 use crate::core::theme::{ControlChromeCategory, ControlChromeState};
@@ -1154,6 +1154,74 @@ impl DateTimePicker {
             .push_text_with_backgrounds(&run, x, y, color, vec![], z, None);
     }
 
+    fn popup_cell_radius(cell: RectF, radius: f32) -> f32 {
+        radius.min(3.0).min(cell.width.min(cell.height) * 0.5)
+    }
+
+    fn snap_inside_popup_cell(cell: RectF, scale: f32) -> RectF {
+        let x = (cell.x * scale).ceil() / scale;
+        let y = (cell.y * scale).ceil() / scale;
+        let right = (cell.right() * scale).floor() / scale;
+        let bottom = (cell.bottom() * scale).floor() / scale;
+        RectF::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+    }
+
+    fn paint_popup_plate(
+        cx: &mut PaintContext,
+        cell: RectF,
+        radius: f32,
+        rim: Color,
+        inner_band: Option<&GradientDef>,
+        face: &GradientDef,
+        z: u32,
+    ) {
+        let cell = Self::snap_inside_popup_cell(cell, cx.scale_factor);
+        let extent = cell.width.min(cell.height);
+        if extent <= 0.0 {
+            return;
+        }
+        let radius = Self::popup_cell_radius(cell, radius);
+        let pixel = cx.one_px();
+        cx.scene
+            .push_rounded_rect(cell, rim, RoundedCorners::uniform(radius), z, None);
+        if let Some(inner_band) = inner_band.filter(|_| extent > 2.0 * pixel) {
+            cx.scene.push_gradient_rect(
+                cell.expand(-pixel),
+                (radius - pixel).max(0.0),
+                inner_band,
+                z + 1,
+                None,
+            );
+        }
+        let inset = if inner_band.is_some() { 2.0 * pixel } else { pixel };
+        if extent > 2.0 * inset {
+            cx.scene.push_gradient_rect(
+                cell.expand(-inset),
+                (radius - inset).max(0.0),
+                face,
+                z + 1 + u32::from(inner_band.is_some()),
+                None,
+            );
+        }
+    }
+
+    fn paint_popup_choice(
+        cx: &mut PaintContext,
+        cell: RectF,
+        radius: f32,
+        selected: Option<&crate::core::theme::SegmentedControlRecipe>,
+        fill: Color,
+        z: u32,
+    ) {
+        if let Some(selected) = selected {
+            Self::paint_popup_plate(
+                cx, cell, radius, selected.selected_edge, None, &selected.selected, z,
+            );
+        } else {
+            cx.scene.push_rounded_rect(cell, fill, RoundedCorners::uniform(radius), z, None);
+        }
+    }
+
     pub(crate) fn window_popup_open(&self) -> bool {
         self.popup_open
     }
@@ -1664,6 +1732,8 @@ impl Widget for DateTimePicker {
             });
         }
         let theme = cx.theme;
+        let material = theme.date_time_popup_recipe();
+        let material = material.as_ref();
         let style = theme.input_chrome(if cx.has_capture() {
             ControlChromeState::Captured
         } else {
@@ -1704,21 +1774,36 @@ impl Widget for DateTimePicker {
         // A separate popup shadow would cross the joined attachment. The
         // existing overlay scope carries only this part of the shared shell.
         cx.scene.begin_clip(geometry.popup, Some(corners));
+        let background = material.map_or_else(
+            || chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
+            |recipe| recipe.body,
+        );
         if integrated {
-            cx.scene.push_rounded_rect(popup,
-                chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
-                corners, LAYER_OVERLAY + 1, None);
+            cx.scene.push_rounded_rect(popup, background, corners, LAYER_OVERLAY + 1, None);
         } else {
             cx.scene.push_path(
                 geometry.fill_outline(chrome_radius, edge),
-                chrome_style.chrome.fill.unwrap_or(theme.colors.surfaces.content),
+                background,
                 LAYER_OVERLAY + 1,
                 None,
             );
         }
-        let fill_z = LAYER_OVERLAY + 2;
-        let text_z = LAYER_OVERLAY + 4;
+        let band_z = LAYER_OVERLAY + 2;
+        let fill_z = band_z + u32::from(material.is_some());
+        let text_z = fill_z + 2 + u32::from(material.is_some());
+        let selection = material.and_then(|recipe| recipe.selection.as_ref());
         let padding = theme.geometry.time_picker.popup_padding;
+        if let Some(recipe) = material {
+            let footer = RectF::new(
+                popup.x,
+                popup.y + self.geometry.footer_top,
+                popup.width,
+                (popup.height - self.geometry.footer_top).max(0.0),
+            );
+            if footer.width > 0.0 && footer.height > 0.0 {
+                cx.scene.push_gradient_rect(footer, 0.0, &recipe.footer, band_z, None);
+            }
+        }
         for pair in self.geometry.columns.windows(2) {
             let x = (pair[0].body.right() + pair[1].body.x) * 0.5;
             cx.scene.push_rect(
@@ -1751,19 +1836,23 @@ impl Widget for DateTimePicker {
             ] {
                 let target = Target::Endpoint(endpoint);
                 let cell = Self::translated(local, popup);
-                let fill = if self.selected(target) {
+                let selected = self.selected(target);
+                let fill = if selected {
                     style.affordance
+                } else if let Some(recipe) = material.filter(|_| self.hovered == Some(target)) {
+                    recipe.hover
                 } else {
                     style.browsing
                 };
-                cx.scene.push_rounded_rect(
+                Self::paint_popup_choice(
+                    cx,
                     cell,
+                    radius,
+                    selection.filter(|_| selected),
                     fill,
-                    RoundedCorners::uniform(radius),
                     fill_z,
-                    None,
                 );
-                if self.selected(target) {
+                if selected && selection.is_none() {
                     cx.scene.push_border_rounded_rect(
                         cell,
                         style.chrome.border_color,
@@ -1818,11 +1907,16 @@ impl Widget for DateTimePicker {
                 Column::Period => "AM/PM".into(),
             };
             cx.scene.begin_clip(header, None);
+            if let Some(recipe) = material {
+                cx.scene.push_gradient_rect(header, 0.0, &recipe.header, band_z, None);
+            }
             Self::paint_label(
                 cx,
                 &title,
                 header,
-                if active {
+                if material.is_some() {
+                    theme.colors.typography.primary
+                } else if active {
                     style.chrome.border_color
                 } else {
                     theme.colors.typography.secondary
@@ -1838,7 +1932,7 @@ impl Widget for DateTimePicker {
                         header.width,
                         cx.one_px(),
                     ),
-                    style.chrome.border_color,
+                    material.map_or(style.chrome.border_color, |recipe| recipe.capture),
                     fill_z + 1,
                     None,
                 );
@@ -1872,34 +1966,60 @@ impl Widget for DateTimePicker {
                             && self.working().date(DateTimeEndpoint::End) == Some(*date));
                     let available = self.target_available(target);
                     let hovered = self.hovered == Some(target) && available;
-                    if selected || self.day_in_range(*date) || hovered {
-                        let fill = if selected {
-                            style.affordance
-                        } else if hovered {
-                            theme.colors.list.row_hover
+                    let in_range = self.day_in_range(*date);
+                    if selected {
+                        let muted = material.filter(|_| !available && selection.is_some());
+                        let radius = if muted.is_some() {
+                            Self::popup_cell_radius(cell, radius)
+                        } else {
+                            radius
+                        };
+                        Self::paint_popup_choice(
+                            cx,
+                            cell,
+                            radius,
+                            selection.filter(|_| available),
+                            muted.map_or(style.affordance, |recipe| recipe.unavailable),
+                            fill_z,
+                        );
+                    } else if let Some(fill) = material.filter(|_| in_range).and_then(|recipe| {
+                        recipe.range.map(|range| if hovered { recipe.hover } else { range })
+                    }) {
+                        // The working range continues up to the shared day-cell edge.
+                        cx.scene.push_rect(cell, fill, fill_z, None);
+                    } else if in_range || hovered {
+                        let fill = if hovered {
+                            material.map_or(theme.colors.list.row_hover, |recipe| recipe.hover)
                         } else {
                             style.browsing
                         };
-                        cx.scene.push_rounded_rect(
-                            cell,
-                            fill,
-                            RoundedCorners::uniform(radius),
-                            fill_z,
-                            None,
-                        );
+                        Self::paint_popup_choice(cx, cell, radius, None, fill, fill_z);
                     }
                     if cx.has_capture()
                         && self.column == Column::Calendar
                         && self.cursor == Some(*date)
                     {
-                        cx.scene.push_border_rounded_rect(
-                            cell,
-                            theme.colors.borders.strong,
-                            cx.one_px(),
-                            RoundedCorners::uniform(radius),
-                            fill_z + 1,
-                            None,
-                        );
+                        let (outline, outline_radius, color, z) = if let Some(recipe) = material {
+                            let outline = Self::snap_inside_popup_cell(cell, cx.scale_factor);
+                            (
+                                outline,
+                                Self::popup_cell_radius(outline, radius),
+                                recipe.capture,
+                                fill_z + 2,
+                            )
+                        } else {
+                            (cell, radius, theme.colors.borders.strong, fill_z + 1)
+                        };
+                        if outline.width > 0.0 && outline.height > 0.0 {
+                            cx.scene.push_border_rounded_rect(
+                                outline,
+                                color,
+                                edge.min(outline.width.min(outline.height)),
+                                RoundedCorners::uniform(outline_radius),
+                                z,
+                                None,
+                            );
+                        }
                     }
                     Self::paint_label(
                         cx,
@@ -1953,19 +2073,27 @@ impl Widget for DateTimePicker {
                 for row in &column.rows {
                     let cell = Self::translated(row.rect, popup);
                     let available = self.target_available(row.target);
-                    if self.selected(row.target)
-                        || (self.hovered == Some(row.target) && self.target_editable(row.target))
-                    {
-                        cx.scene.push_rounded_rect(
+                    let selected = self.selected(row.target);
+                    let hovered = self.hovered == Some(row.target) && self.target_editable(row.target);
+                    if selected || hovered {
+                        let muted = material.filter(|_| selected && !available && selection.is_some());
+                        let radius = if muted.is_some() {
+                            Self::popup_cell_radius(cell, radius)
+                        } else {
+                            radius
+                        };
+                        let fill = if selected {
+                            muted.map_or(style.affordance, |recipe| recipe.unavailable)
+                        } else {
+                            material.map_or(theme.colors.list.row_hover, |recipe| recipe.hover)
+                        };
+                        Self::paint_popup_choice(
+                            cx,
                             cell,
-                            if self.selected(row.target) {
-                                style.affordance
-                            } else {
-                                theme.colors.list.row_hover
-                            },
-                            RoundedCorners::uniform(radius),
+                            radius,
+                            selection.filter(|_| selected && available),
+                            fill,
                             fill_z,
-                            None,
                         );
                     }
                     let label_rect = if column.kind == Column::Month {
@@ -2000,13 +2128,14 @@ impl Widget for DateTimePicker {
                         body.height,
                         column.scroll,
                     );
-                    cx.scene.push_rounded_rect(
-                        Self::translated(layout.thumb, body),
-                        bar.thumb_color(&theme.colors),
-                        RoundedCorners::uniform(bar.config.thickness * 0.5),
-                        fill_z + 1,
-                        None,
-                    );
+                    let thumb = Self::translated(layout.thumb, body);
+                    let color = bar.thumb_color(&theme.colors);
+                    let radius = bar.config.thickness * 0.5;
+                    if let Some(gradient) = material.and_then(|_| theme.date_time_popup_thumb_gradient(color)) {
+                        cx.scene.push_gradient_rect(thumb, radius, &gradient, fill_z + 1, None);
+                    } else {
+                        cx.scene.push_rounded_rect(thumb, color, RoundedCorners::uniform(radius), fill_z + 1, None);
+                    }
                 }
             }
             cx.scene.end_clip();
@@ -2042,23 +2171,39 @@ impl Widget for DateTimePicker {
         ] {
             let cell = Self::translated(local, popup);
             let available = self.target_available(target);
-            let fill = if self.armed == Some(target) {
-                theme.colors.controls.background_pressed
-            } else if self.hovered == Some(target) && available {
-                theme.colors.controls.background_hover
+            if material.is_some() {
+                let state = if !available {
+                    ControlChromeState::Disabled
+                } else if self.armed == Some(target) {
+                    ControlChromeState::Pressed
+                } else if self.hovered == Some(target) {
+                    ControlChromeState::Hovered
+                } else {
+                    ControlChromeState::Idle
+                };
+                let operation = theme.date_time_popup_operation_recipe(target == Target::Apply, state);
+                Self::paint_popup_plate(
+                    cx, cell, radius, operation.edge, Some(&operation.inner_edge), &operation.face, fill_z,
+                );
             } else {
-                style.affordance
-            };
-            cx.scene
-                .push_rounded_rect(cell, fill, RoundedCorners::uniform(radius), fill_z, None);
-            cx.scene.push_border_rounded_rect(
-                cell,
-                theme.colors.borders.subtle,
-                cx.one_px(),
-                RoundedCorners::uniform(radius),
-                fill_z + 1,
-                None,
-            );
+                let fill = if self.armed == Some(target) {
+                    theme.colors.controls.background_pressed
+                } else if self.hovered == Some(target) && available {
+                    theme.colors.controls.background_hover
+                } else {
+                    style.affordance
+                };
+                cx.scene
+                    .push_rounded_rect(cell, fill, RoundedCorners::uniform(radius), fill_z, None);
+                cx.scene.push_border_rounded_rect(
+                    cell,
+                    theme.colors.borders.subtle,
+                    cx.one_px(),
+                    RoundedCorners::uniform(radius),
+                    fill_z + 1,
+                    None,
+                );
+            }
             Self::paint_label(
                 cx,
                 label,
@@ -2077,7 +2222,7 @@ impl Widget for DateTimePicker {
         if integrated {
             cx.scene.push_border_rounded_rect(popup,
                 theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
-                edge.min(popup.height), corners, LAYER_OVERLAY + 3, None);
+                edge.min(popup.height), corners, fill_z + 1, None);
         } else {
             cx.scene.push_stroked_path(
                 geometry.outline(chrome_radius, edge),
@@ -2086,7 +2231,7 @@ impl Widget for DateTimePicker {
                     ..Default::default()
                 },
                 theme.input_chrome(ControlChromeState::Idle).chrome.border_color,
-                LAYER_OVERLAY + 3,
+                fill_z + 1,
                 None,
             );
         }
@@ -3446,8 +3591,7 @@ mod tests {
         fn day_point(nodes: &[SceneNode], scroll: (f32, f32)) -> Option<Point> {
             for node in nodes {
                 let found = match node {
-                    SceneNode::Text(text)
-                        if text.text == "3" && text.z_index == LAYER_OVERLAY + 4 =>
+                    SceneNode::Text(text) if text.text == "3" && text.z_index > LAYER_OVERLAY =>
                     {
                         Some(Point::new(
                             text.position.x - scroll.0 + text.font_size * 0.25,

@@ -39,7 +39,7 @@ fn paint_tab_face(
     recipe: &TabBarRecipe,
     active: bool,
     hovered: bool,
-    enabled: bool,
+    focus_width: Option<f32>,
 ) {
     let extent = face.width.min(face.height);
     if extent <= 0.0 {
@@ -49,12 +49,18 @@ fn paint_tab_face(
     let layer = LAYER_CONTENT + 2;
     let surface = if active { &recipe.selected } else if hovered { &recipe.hovered } else { &recipe.inactive };
     let pixel = cx.one_px();
+    let edge_width = focus_width.unwrap_or(pixel);
+    let edge_color = if focus_width.is_some() {
+        cx.theme.colors.borders.focus
+    } else {
+        surface.edge
+    };
     // The asymmetric clip preserves all four radii through scene lowering.
     cx.scene.begin_clip(face, Some(RoundedCorners::new(radius, radius, 0.0, 0.0)));
-    cx.scene.push_rect(face, surface.edge, layer, None);
+    cx.scene.push_rect(face, edge_color, layer, None);
     cx.scene.end_clip();
     for (i, gradient) in [&surface.inner_edge, &surface.face].into_iter().enumerate() {
-        let inset = pixel * (i as f32 + 1.0);
+        let inset = edge_width + pixel * i as f32;
         if extent > 2.0 * inset {
             let bounds = face.expand(-inset);
             let upper = (radius - inset).max(0.0);
@@ -62,17 +68,6 @@ fn paint_tab_face(
             cx.scene.push_gradient_rect(bounds, 0.0, gradient, layer + i as u32 + 1, None);
             cx.scene.end_clip();
         }
-    }
-
-    let accent_left = snap_to_physical(face.x + 4.0, cx.scale_factor);
-    let accent_right = snap_to_physical(face.right() - 4.0, cx.scale_factor);
-    if active && accent_right > accent_left && face.height > pixel * 4.0 {
-        cx.scene.push_rect(
-            RectF::new(accent_left, face.bottom() - pixel * 3.0, accent_right - accent_left, pixel * 2.0),
-            if enabled { recipe.active_indicator } else { recipe.disabled_indicator },
-            layer + 3,
-            None,
-        );
     }
 }
 
@@ -247,6 +242,7 @@ impl Widget for TabBar {
 
         for (_, label, _) in &self.tabs {
             let run = cx.text_engine.shape(label, font_size);
+            // Preserve the established tab widths with the common caption style.
             let width = if mechanical {
                 cx.text_engine.shape_styled(label, Some(&medium), font_size)
                     .map_or(run.width, |medium_run| run.width.max(medium_run.width))
@@ -286,7 +282,7 @@ impl Widget for TabBar {
         let controls = &cx.theme.colors.controls;
         let recipe = cx.theme.tab_bar_recipe();
         let mechanical = recipe.is_some();
-        let medium = TextStyle { font_size, weight: FontWeight::Medium, ..TextStyle::default() };
+        let stroke = cx.theme.focus_ring.focused_width;
 
         // Clip to widget bounds; tabs are translated left by scroll_x (scroll
         // overflow policy). Content outside the viewport is clipped.
@@ -314,6 +310,20 @@ impl Widget for TabBar {
                 tab_rect.height,
             );
 
+            // Current keyboard ownership is distinct from selected content.
+            let focused = !self.disabled
+                && *enabled
+                && i == self.focus_index
+                && cx.has_focus_cue()
+                && stroke > 0.0
+                && stroke.is_finite()
+                && abs_rect.x.is_finite()
+                && abs_rect.y.is_finite()
+                && abs_rect.width > 0.0
+                && abs_rect.width.is_finite()
+                && abs_rect.height > 0.0
+                && abs_rect.height.is_finite();
+
             // Background
             let is_active = self.active_tab == Some(*id);
             let is_hovered = self.hovered_index == Some(i) && *enabled && (!mechanical || !self.disabled);
@@ -321,15 +331,22 @@ impl Widget for TabBar {
                 let scale = cx.scale_factor;
                 let inset = if abs_rect.width.min(abs_rect.height) > 2.0 { 1.0 } else { 0.0 };
                 let left = snap_to_physical(abs_rect.x, scale);
-                // Use the same allocation boundary on both sides of each clearance.
+                // Neighboring faces meet at the same snapped allocation edge.
                 let boundary = self.tab_rects.get(i + 1).map_or(abs_rect.right(), |next| {
                     rect.x + next.x - self.scroll_x
                 });
-                let right = snap_to_physical(boundary, scale) - cx.one_px();
+                let right = snap_to_physical(boundary, scale);
                 let top = snap_to_physical(abs_rect.y + inset, scale);
                 let bottom = snap_to_physical(abs_rect.bottom() - inset, scale);
                 let face = RectF::new(left, top, right - left, bottom - top);
-                paint_tab_face(cx, face, recipe, is_active, is_hovered, *enabled && !self.disabled);
+                paint_tab_face(
+                    cx,
+                    face,
+                    recipe,
+                    is_active,
+                    is_hovered,
+                    focused.then_some(stroke),
+                );
             } else {
                 let bg = if is_active {
                     controls.background_pressed
@@ -361,14 +378,8 @@ impl Widget for TabBar {
             } else {
                 controls.text
             };
-            let mut run = cx.text_engine.shape(label, font_size);
-            let mut text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
-            if mechanical && is_active {
-                if let Ok(styled) = cx.text_engine.shape_styled(label, Some(&medium), font_size) {
-                    text_y += run.ascent - styled.ascent;
-                    run = styled;
-                }
-            }
+            let run = cx.text_engine.shape(label, font_size);
+            let text_y = abs_rect.y + (abs_rect.height - run.height) * 0.5;
             let text_x = abs_rect.x + (abs_rect.width - run.width) * 0.5;
             cx.scene.push_text_with_backgrounds(
                 &run,
@@ -380,26 +391,12 @@ impl Widget for TabBar {
                 None,
             );
 
-            // Current keyboard ownership is distinct from selected content.
-            let stroke = cx.theme.focus_ring.focused_width;
-            if !self.disabled
-                && *enabled
-                && i == self.focus_index
-                && cx.has_focus_cue()
-                && stroke > 0.0
-                && stroke.is_finite()
-                && abs_rect.x.is_finite()
-                && abs_rect.y.is_finite()
-                && abs_rect.width > 0.0
-                && abs_rect.width.is_finite()
-                && abs_rect.height > 0.0
-                && abs_rect.height.is_finite()
-            {
+            if focused && !mechanical {
                 cx.scene.push_border_rect(
                     abs_rect,
                     cx.theme.colors.borders.focus,
                     stroke,
-                    LAYER_FOCUS + u32::from(mechanical) * 4,
+                    LAYER_FOCUS,
                     None,
                 );
             }

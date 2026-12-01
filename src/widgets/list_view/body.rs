@@ -801,6 +801,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         let core = self.core.borrow();
 
         let list_colors = &cx.theme.colors.list;
+        let alternate_background = cx.theme.list_view_alternate_background();
         let realized_rows = &self.realized_rows;
 
         // Whether the ListView has keyboard focus (affects selection appearance).
@@ -891,7 +892,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
                 use crate::engines::cell_source::Severity;
                 use crate::widgets::tabular_view::data_adapter::ListViewRowPresentation;
                 let base = if row_projection.row_index % 2 == 1 {
-                    list_colors.row_background_alt
+                    alternate_background
                 } else { list_colors.row_background };
                 match core.realized_row_presentation(row_projection.row_id) {
                     Some(ListViewRowPresentation::Subdued { strength }) => base.lerp(cx.theme.colors.typography.secondary, strength),
@@ -1064,7 +1065,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // pinned area. Scrollable clip already prevents scrollable content
         // from appearing in the pinned area.
         // =====================================================================
-        let pinned_tint = cx.theme.colors.list.pinned_tint;
+        let pinned_tint = cx.theme.data_view_pinned_tint();
         let prepared_pinned_edges = cx.list_view_cell_edge_allocations(true);
         let has_prepared_pinned_edges = prepared_pinned_edges.is_some();
         let mut pinned_cell_edges = prepared_pinned_edges.unwrap_or_default();

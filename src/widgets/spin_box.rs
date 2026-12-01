@@ -799,18 +799,26 @@ impl Widget for SpinBox {
                 2,
                 None,
             );
-            cx.scene.push_rect(
+            let affordance = (field_state == ControlChromeState::Idle
+                && !cx.is_focused()
+                && cx.appearance_facts().is_none_or(|facts| !facts.pointer_captured())
+                && !self.editing
+                && !self.cell_hovered
+                && self.pressed_region.is_none())
+                .then(|| theme.integrated_input_affordance(&field_style))
+                .flatten();
+            for compartment in [
                 RectF::new(bx + one_px, by + one_px, dec_w - one_px, bh - 2.0 * one_px),
-                button_bg,
-                LAYER_CONTENT,
-                None,
-            );
-            cx.scene.push_rect(
                 RectF::new(inc_x, by + one_px, inc_w - one_px, bh - 2.0 * one_px),
-                button_bg,
-                LAYER_CONTENT,
-                None,
-            );
+            ] {
+                if let Some(gradient) = &affordance
+                    && compartment.width > 0.0 && compartment.height > 0.0
+                {
+                    cx.scene.push_gradient_rect(compartment, 0.0, gradient, LAYER_CONTENT + 1, None);
+                } else {
+                    cx.scene.push_rect(compartment, button_bg, LAYER_CONTENT, None);
+                }
+            }
         } else if let Some(recipe) = &recipe {
             let (face, radius) = crate::widgets::text_field::paint_bounded_input_surface(
                 cx, RectF::new(rect.x, rect.y, control_width, rect.height), &shell_style, false, Some(recipe),

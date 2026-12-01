@@ -709,12 +709,26 @@ impl Widget for PropertyEditor {
 
         // Header background — full strip width.
         let header_rect = RectF::new(rect.x, rect.y, rect.width, header_h);
-        cx.scene.push_rect(
-            header_rect,
-            theme.colors.list.header_background,
-            LAYER_CONTENT,
-            None,
-        );
+        let bands = theme.data_view_band_recipe();
+        if let Some(recipe) = &bands {
+            cx.scene.push_gradient_rect(header_rect, 0.0, &recipe.header, LAYER_CONTENT, None);
+            let px = cx.one_px();
+            if header_h > px {
+                cx.scene.push_rect(
+                    RectF::new(rect.x, rect.y, rect.width, px),
+                    recipe.header_highlight,
+                    LAYER_CONTENT + 1,
+                    None,
+                );
+            }
+        } else {
+            cx.scene.push_rect(
+                header_rect,
+                theme.colors.list.header_background,
+                LAYER_CONTENT,
+                None,
+            );
+        }
 
         // Collect slots, titles, scroll_x, and separator state in a
         // single core borrow.
@@ -739,7 +753,13 @@ impl Widget for PropertyEditor {
         // (matches editor children); header mirrors. See body.rs:910
         // comment for rationale.
         let text_padding = theme.geometry.text_field.padding_x;
-        let header_text_color = theme.colors.typography.secondary;
+        let title_style = theme.data_view_title_style();
+        let header_text_color = if title_style.is_some() {
+            theme.colors.typography.primary
+        } else {
+            theme.colors.typography.secondary
+        };
+        let header_text_layer = if bands.is_some() { LAYER_CONTENT + 2 } else { LAYER_CONTENT };
         let separator_color = theme.colors.borders.default;
 
         // Header clip — constrains title text + separators to the
@@ -777,7 +797,9 @@ impl Widget for PropertyEditor {
                 .begin_clip(RectF::new(visual_x, rect.y, cell_clip_w, header_h), None);
 
             if let Some(title) = title {
-                let run = cx.text_engine.shape(title, font_size);
+                let run = title_style.as_ref()
+                    .and_then(|style| cx.text_engine.shape_styled(title, Some(style), font_size).ok())
+                    .unwrap_or_else(|| cx.text_engine.shape(title, font_size));
                 // SPEC-HAL-092 §8A: canonical baseline placement. Header
                 // height differs from row height but the rule is the same
                 // — use ascent+descent, not run.height.
@@ -789,14 +811,14 @@ impl Widget for PropertyEditor {
                         metrics.descent,
                         theme.typography.baseline_offset,
                     );
-                let text_y = baseline_y - metrics.ascent;
+                let text_y = baseline_y - if title_style.is_some() { run.ascent } else { metrics.ascent };
                 let text_x = visual_x + text_padding;
                 cx.text_engine.draw(
                     &run,
                     text_x,
                     text_y,
                     header_text_color,
-                    LAYER_CONTENT,
+                    header_text_layer,
                     cx.scene,
                 );
             }

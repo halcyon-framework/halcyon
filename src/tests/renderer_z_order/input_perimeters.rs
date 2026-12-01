@@ -179,7 +179,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             ("First", FontWeight::Medium, theme.colors.controls.text),
             ("Last", FontWeight::Regular, theme.colors.typography.primary),
             ("Disabled", FontWeight::Regular, theme.colors.typography.muted),
-            ("Active tab", FontWeight::Medium, theme.colors.typography.primary),
+            ("Active tab", FontWeight::Regular, theme.colors.typography.primary),
             ("Other tab", FontWeight::Regular, theme.colors.typography.primary),
             ("Disabled tab", FontWeight::Regular, theme.colors.typography.muted),
             ("Current location", FontWeight::Medium, theme.colors.typography.primary),
@@ -263,12 +263,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         }
         for pair in faces.windows(2) {
             let [left, right] = pair else { unreachable!() };
-            let gap = (right.x - left.right()) * scale;
-            assert!((gap - 1.0).abs() < 0.001);
-            let y = left.center().y;
-            let neutral = pixel(left.right() + 0.5 / scale, y);
-            assert!(neutral[0] > 225 && neutral[2].abs_diff(neutral[0]) <= 5, "neutral rail: {neutral:?}");
-            assert_ne!(neutral, pixel(right.x + 0.5 / scale, y));
+            assert!(((right.x - left.right()) * scale).abs() < 0.001);
         }
         let tooltip_x = 286.0;
         assert_eq!(pixel(tooltip_x, 365.0 + 0.5 / scale), [0xae, 0xb1, 0xb3, 0xff]);
@@ -287,7 +282,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
         let tab_x = tabs.x + 8.0;
         let column = (1..=8).map(|row| pixel(tab_x, (bottom - row as f32 + 0.5) / scale))
             .collect::<Vec<_>>();
-        assert_eq!(column.iter().filter(|pixel| **pixel == blue).count(), 2, "{scale}x: {column:?}");
+        assert!(!column.contains(&blue), "{scale}x: {column:?}");
         let clean = frames.frame_with_appearance(&mut tree, root,
             Constraints::tight(Size::new(width as f32, height as f32)),
             &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
@@ -398,7 +393,7 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             assert!(matches!(after.as_ref(), [SceneNode::Clip(clip)] if clip.rect == viewport));
             let mut labels = Vec::new();
             captions(&after, &mut labels);
-            assert!(labels.contains(&("Active tab".into(), FontWeight::Medium, theme.colors.typography.primary.into())));
+            assert!(labels.contains(&("Active tab".into(), FontWeight::Regular, theme.colors.typography.primary.into())));
         }
     }
     println!("Mechanical selector Metal evidence {}", output.display());

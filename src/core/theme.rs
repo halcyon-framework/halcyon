@@ -1,6 +1,8 @@
 use crate::core::appearance::ButtonMaterialPolicy;
 use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind};
+use crate::core::paragraph::TextStyle;
 use crate::core::style::StyleSpec;
+use crate::platform::font_manager::FontWeight;
 
 // ============================================================================
 // Canonical Theme System
@@ -2185,11 +2187,28 @@ pub(crate) struct InsetSurfaceRecipe {
 pub(crate) struct TabBarRecipe {
     pub rail: GradientDef,
     pub boundary: Color,
-    pub disabled_indicator: Color,
     pub inactive: InsetSurfaceRecipe,
     pub selected: InsetSurfaceRecipe,
     pub hovered: InsetSurfaceRecipe,
-    pub active_indicator: Color,
+}
+
+pub(crate) struct DateTimePopupRecipe {
+    pub body: Color,
+    pub header: GradientDef,
+    pub footer: GradientDef,
+    pub capture: Color,
+    pub selection: Option<SegmentedControlRecipe>,
+    pub unavailable: Color,
+    pub range: Option<Color>,
+    pub hover: Color,
+}
+
+pub(crate) struct DataViewBandRecipe {
+    pub header: GradientDef,
+    pub footer: GradientDef,
+    pub section: GradientDef,
+    pub subsection: GradientDef,
+    pub header_highlight: Color,
 }
 
 #[derive(Clone, Copy)]
@@ -2267,11 +2286,24 @@ impl Theme {
                 if style.inner_edge == Color::from_hex(0xe7e8e9) { Color::WHITE } else { style.inner_edge },
                 style.inner_edge,
             ),
-            affordance: Self::vertical_control_gradient(
-                face.lerp(style.affordance, 0.22),
-                style.affordance,
-            ),
+            affordance: Self::input_affordance_gradient(face, style.affordance),
         })
+    }
+
+    fn input_affordance_gradient(face: Color, affordance: Color) -> GradientDef {
+        Self::vertical_control_gradient(face.lerp(affordance, 0.22), affordance)
+    }
+
+    pub(crate) fn integrated_input_affordance(&self, style: &InputChrome) -> Option<GradientDef> {
+        let defaults = ColorSpec::light();
+        if !self.has_input_surface_recipe(style)
+            || self.colors.controls.background != defaults.controls.background
+            || self.colors.surfaces.content != defaults.surfaces.content
+            || self.colors.borders.default != defaults.borders.default
+        {
+            return None;
+        }
+        Some(Self::input_affordance_gradient(style.chrome.fill?, style.affordance))
     }
 
     fn has_input_surface_recipe(&self, style: &InputChrome) -> bool {
@@ -2468,7 +2500,6 @@ impl Theme {
         self.ordinary_light_tab_bar().then(|| TabBarRecipe {
             rail: Self::vertical_control_gradient(Color::from_hex(0xf2f3f4), Color::from_hex(0xe4e6e7)),
             boundary: Color::from_hex(0xb5b9bc),
-            disabled_indicator: Color::from_hex(0xc5c8ca),
             inactive: InsetSurfaceRecipe {
                 edge: Color::from_hex(0xb7babd),
                 inner_edge: inactive_band(),
@@ -2476,16 +2507,158 @@ impl Theme {
             },
             selected: InsetSurfaceRecipe {
                 edge: Color::from_hex(0x929598),
-                inner_edge: Self::vertical_control_gradient(Color::from_hex(0xa6a9ab), Color::from_hex(0xfafafa)),
-                face: Self::vertical_control_gradient(Color::from_hex(0xf7f7f7), Color::from_hex(0xe5e7e8)),
+                inner_edge: Self::vertical_control_gradient(Color::WHITE, Color::from_hex(0xc2c6c9)),
+                face: Self::vertical_control_gradient(Color::from_hex(0xfdfefe), Color::from_hex(0xe0e4e6)),
             },
             hovered: InsetSurfaceRecipe {
                 edge: Color::from_hex(0xa3a6a8),
                 inner_edge: inactive_band(),
                 face: Self::vertical_control_gradient(Color::from_hex(0xfcfcfc), Color::from_hex(0xe9ebec)),
             },
-            active_indicator: Color::from_hex(0x3299de),
         })
+    }
+
+    pub(crate) fn date_time_popup_recipe(&self) -> Option<DateTimePopupRecipe> {
+        let defaults = ColorSpec::light();
+        if self.is_dark
+            || self.colors.surfaces.content != defaults.surfaces.content
+            || self.colors.surfaces.level2 != defaults.surfaces.level2
+            || self.colors.controls.background != defaults.controls.background
+            || self.colors.controls.background_hover != defaults.controls.background_hover
+            || self.colors.controls.background_pressed != defaults.controls.background_pressed
+            || self.colors.borders.default != defaults.borders.default
+            || self.colors.borders.strong != defaults.borders.strong
+            || self.colors.borders.subtle != defaults.borders.subtle
+            || self.colors.typography.primary != defaults.typography.primary
+            || self.colors.typography.secondary != defaults.typography.secondary
+            || self.colors.typography.muted != defaults.typography.muted
+            || self.colors.list.row_hover != defaults.list.row_hover
+        {
+            return None;
+        }
+        let selection = self.segmented_control_recipe(true);
+        let range = selection.as_ref().map(|_| Color::from_hex(0xe3f1fb));
+        Some(DateTimePopupRecipe {
+            body: Color::from_hex(0xfafafa),
+            header: Self::vertical_control_gradient(Color::from_hex(0xf4f5f5), Color::from_hex(0xe8eaeb)),
+            footer: Self::vertical_control_gradient(Color::from_hex(0xf4f5f5), Color::from_hex(0xe7e9ea)),
+            capture: self.ordinary_input_chrome(ControlChromeState::Captured).chrome.border_color,
+            selection,
+            unavailable: Color::from_hex(0xe8eaeb),
+            range,
+            hover: self.colors.list.row_hover,
+        })
+    }
+
+    pub(crate) fn date_time_popup_operation_recipe(
+        &self,
+        apply: bool,
+        state: ControlChromeState,
+    ) -> InsetSurfaceRecipe {
+        let (edge, top, bottom) = if state == ControlChromeState::Disabled {
+            (0xc7cacc, 0xf1f2f2, 0xe6e7e8)
+        } else if apply {
+            (0x96989b, 0xe7e8e8, 0xcdcdcd)
+        } else {
+            (0xaeb1b3, 0xfafafa, 0xe8e9ea)
+        };
+        let edge = Color::from_hex(edge);
+        let top = Color::from_hex(top);
+        let bottom = Color::from_hex(bottom);
+        let highlight = Color::from_hex(0xd5d7d8);
+        let (top, bottom, inner_top, inner_bottom) = match state {
+            ControlChromeState::Hovered => (top.lighten(0.16), bottom.lighten(0.16), Color::WHITE, highlight),
+            ControlChromeState::Pressed => (bottom.darken(0.10), top.darken(0.10), highlight, Color::WHITE),
+            ControlChromeState::Disabled => (top, bottom, Color::from_hex(0xf8f9f9), Color::from_hex(0xe0e2e3)),
+            _ => (top, bottom, Color::WHITE, highlight),
+        };
+        InsetSurfaceRecipe {
+            edge,
+            face: Self::vertical_control_gradient(top, bottom),
+            inner_edge: Self::vertical_control_gradient(inner_top, inner_bottom),
+        }
+    }
+
+    pub(crate) fn date_time_popup_thumb_gradient(&self, thumb: Color) -> Option<GradientDef> {
+        let defaults = ColorSpec::light().scrollbars;
+        (!self.is_dark
+            && self.colors.scrollbars.thumb == defaults.thumb
+            && self.colors.scrollbars.thumb_hover == defaults.thumb_hover)
+            .then(|| Self::vertical_control_gradient(thumb.lighten(0.16), thumb))
+    }
+
+    fn has_data_view_bands(&self) -> bool {
+        let defaults = ColorSpec::light();
+        !self.is_dark
+            && self.colors.list.header_background == defaults.list.header_background
+            && self.colors.list.subheader_background == defaults.list.subheader_background
+            && self.colors.list.text == defaults.list.text
+            && self.colors.typography.primary == defaults.typography.primary
+            && self.colors.typography.secondary == defaults.typography.secondary
+    }
+
+    pub(crate) fn data_view_title_style(&self) -> Option<TextStyle> {
+        let defaults = TypographySpec::default();
+        (self.has_data_view_bands()
+            && self.typography.font_size == defaults.font_size
+            && self.typography.baseline_offset == defaults.baseline_offset)
+            .then(|| TextStyle {
+                font_size: self.typography.font_size,
+                weight: FontWeight::Medium,
+                ..TextStyle::default()
+            })
+    }
+
+    pub(crate) fn data_view_band_recipe(&self) -> Option<DataViewBandRecipe> {
+        self.has_data_view_bands().then(|| DataViewBandRecipe {
+            header: Self::vertical_control_gradient(Color::from_hex(0xf5f6f6), Color::from_hex(0xe1e3e5)),
+            footer: Self::vertical_control_gradient(Color::from_hex(0xf1f2f3), Color::from_hex(0xe5e7e8)),
+            section: Self::vertical_control_gradient(Color::from_hex(0xeceeef), Color::from_hex(0xdde0e2)),
+            subsection: Self::vertical_control_gradient(Color::from_hex(0xf3f4f4), Color::from_hex(0xe7e9ea)),
+            header_highlight: Color::WHITE,
+        })
+    }
+
+    pub(crate) fn list_view_alternate_background(&self) -> Color {
+        let colors = &self.colors.list;
+        let defaults = ColorSpec::light().list;
+        if !self.is_dark && colors.row_background_alt == defaults.row_background_alt {
+            Color::from_hex(0xf6f7f8)
+        } else {
+            colors.row_background_alt
+        }
+    }
+
+    pub(crate) fn data_view_pinned_tint(&self) -> Color {
+        let tint = self.colors.list.pinned_tint;
+        if !self.is_dark && tint == ColorSpec::light().list.pinned_tint {
+            tint.with_alpha(0.12)
+        } else {
+            tint
+        }
+    }
+
+    pub(crate) fn data_view_guide_ink(&self) -> Option<Color> {
+        let defaults = ColorSpec::light().list;
+        (!self.is_dark
+            && self.colors.list.row_background == defaults.row_background
+            && self.colors.list.text == defaults.text)
+            .then(|| Color::from_hex(0xc6cacd))
+    }
+
+    pub(crate) fn data_view_disclosure_recipe(&self) -> Option<InsetSurfaceRecipe> {
+        let defaults = ColorSpec::light();
+        (!self.is_dark
+            && self.colors.controls.background == defaults.controls.background
+            && self.colors.controls.background_hover == defaults.controls.background_hover
+            && self.colors.controls.background_pressed == defaults.controls.background_pressed
+            && self.colors.borders.default == defaults.borders.default
+            && self.colors.surfaces.content == defaults.surfaces.content
+            && self.colors.list.row_background == defaults.list.row_background
+            && self.colors.list.text == defaults.list.text)
+            .then(|| Self::inset_surface_recipe(
+                Color::from_hex(0x96989b), Color::from_hex(0xfafafa), Color::from_hex(0xe8e9ea),
+            ))
     }
 
     pub(crate) fn tooltip_surface_recipe(&self) -> Option<InsetSurfaceRecipe> {

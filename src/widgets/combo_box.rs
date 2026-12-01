@@ -2573,11 +2573,12 @@ impl ComboBox {
         // One shell owns the input face and its existing disclosure compartment.
         // ComboBox keeps its semantic input-state fills as a documented
         // RecessedEditable exception.
+        let input_background = self.input_background_state();
+        let popup_visible = self.popup_open.get() || self.popup_presentation.reveal > 0.0;
         let row_hover_face = cell_integrated && cx.cell_editor_row_hovered()
             && self.enabled && self.input_surface_appearance.is_none()
-            && matches!(self.input_background_state(), InputBgState::Default)
-            && !self.popup_open.get() && self.popup_presentation.reveal <= 0.0;
-        let bg_color = match self.input_background_state() {
+            && input_background == InputBgState::Default && !popup_visible;
+        let bg_color = match input_background {
             InputBgState::Default if row_hover_face => t.colors.list.row_hover,
             InputBgState::Default => chrome.fill.unwrap_or(t.colors.surfaces.content),
             InputBgState::Browsing => style.browsing,
@@ -2611,7 +2612,7 @@ impl ComboBox {
             one_px
         };
 
-        let joined = (self.popup_open.get() || self.popup_presentation.reveal > 0.0)
+        let joined = popup_visible
             .then(|| {
                 let geometry = self.popup_geometry(cx, rect, self.paint_visible_rows(cx, rect));
                 if self.snapshot.groups.is_none() {
@@ -2626,8 +2627,20 @@ impl ComboBox {
         });
         let surface_recipe = (!cell_integrated && selected.is_none() && joined.is_none()
             && self.frosted_glass.is_none()
-            && matches!(self.input_background_state(), InputBgState::Default))
+            && input_background == InputBgState::Default)
             .then(|| t.input_surface_recipe(&style))
+            .flatten();
+        let integrated_affordance = (cell_integrated
+            && chrome_state == ControlChromeState::Idle
+            && !cx.is_focused()
+            && cx.appearance_facts().is_none_or(|facts| !facts.pointer_captured())
+            && !row_hover_face
+            && !self.cell_hovered
+            && !popup_visible
+            && self.input_surface_appearance.is_none()
+            && self.frosted_glass.is_none()
+            && input_background == InputBgState::Default)
+            .then(|| t.integrated_input_affordance(&style))
             .flatten();
         let content_layer = layer_offset + LAYER_CONTENT + 2
             + 4 * u32::from(surface_recipe.is_some());
@@ -2635,7 +2648,6 @@ impl ComboBox {
             cx.scene
                 .push_rect(snapped, bg_color, layer_offset + 4, None);
         } else if let Some(value) = selected {
-            let popup_visible = self.popup_open.get() || self.popup_presentation.reveal > 0.0;
             let prefer_hover_surface = self.hover_surface_on_closed_focus
                 && self.cell_hovered
                 && !popup_visible
@@ -2669,7 +2681,7 @@ impl ComboBox {
                     .unwrap_or((snapped, surface_corners));
                 cx.scene.begin_clip(clip_rect, Some(clip_corners));
                 if matches!(
-                    self.input_background_state(),
+                    input_background,
                     InputBgState::Default | InputBgState::Browsing
                 ) {
                     cx.scene.push_gradient_rect(
@@ -2881,12 +2893,18 @@ impl ComboBox {
                 );
                 cx.scene.end_clip();
             }
-        } else if let Some(recipe) = &surface_recipe {
+        } else if let Some(gradient) = surface_recipe.as_ref().map(|recipe| &recipe.affordance)
+            .or(integrated_affordance.as_ref())
+        {
             cx.scene.begin_clip(affordance, None);
             let rounded_affordance = RectF::new(left - inner_radius, by + inset,
                 affordance.width + inner_radius, (bh - 2.0 * inset).max(0.0));
             cx.scene.push_gradient_rect(
-                rounded_affordance, inner_radius, &recipe.affordance, layer_offset + LAYER_CONTENT + 4, None,
+                rounded_affordance,
+                inner_radius,
+                gradient,
+                layer_offset + LAYER_CONTENT + 3 + u32::from(!cell_integrated),
+                None,
             );
             cx.scene.end_clip();
         } else {
