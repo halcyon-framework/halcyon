@@ -6,6 +6,7 @@ All notable changes to the Halcyon UI framework.
 
 Local release candidate.
 
+- **Crate distribution** — Keep the specifications and historical records in the repository, with direct links from the packaged documentation. The crate retains its guides, examples, and tests.
 - **TODO completed task Priority** — Keep Priority readable on completed rows and restore its table editor when the task reopens.
 - **Disabled input foregrounds** — Use muted text and icons in disabled TextField and ComboBox controls, including editable ComboBox values.
 - **TODO inspector activation** — Open the task inspector with double-click or Enter and retain its target while selection and focus move. Preserve drafts when row Escape or filtering closes it.
@@ -97,7 +98,7 @@ This section records the changes since the private development milestone
 `0.196.2-beta` (2026-08-24), through the final private source cutoff on
 2026-11-25. It establishes the baseline for the first public source release.
 Earlier sections record private development milestones, not previous public
-releases. See [HISTORY.md](HISTORY.md) for the complete development history.
+releases. See [HISTORY.md](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY.md) for the complete development history.
 
 - **Initial beta source distribution** — Prepare the complete 0.270.3-beta source tree under the MIT license, including redistribution notices for both patched dependencies and the bundled fonts. Document the consuming-root Cargo patches, standalone application setup, architectural rationale, known platform limits, participation rules, security reporting, and roadmap. The 0.0.0 registry notice remains distinct from a functional framework release.
 

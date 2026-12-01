@@ -106,8 +106,8 @@ Different UI frameworks make different choices about these problems. Halcyon
 represents a particular set of engineering priorities, not a judgment that
 other approaches are inherently wrong.
 
-See [HAL-000, Design Principles](../specs/SPEC-HAL-000-Glossary-Naming-Principles.md#6-design-principles),
-[HAL-001](../specs/SPEC-HAL-001-Core-Architecture.md), and
+See [HAL-000, Design Principles](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-000-Glossary-Naming-Principles.md#6-design-principles),
+[HAL-001](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-001-Core-Architecture.md), and
 the [development history](../../README.md#development-history).
 
 ## 2. Why retained mode?
@@ -134,8 +134,8 @@ because objects persist.
 Halcyon's chosen response is to make those obligations part of the architecture
 rather than leave them to individual application or widget implementations.
 
-See [HAL-002, Pillars A and C](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
-and [HAL-354](../specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md).
+See [HAL-002, Pillars A and C](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
+and [HAL-354](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md).
 
 ## 3. Why GPU-first?
 
@@ -162,9 +162,9 @@ differences, shader correctness, text rasterization, and presentation all
 require careful handling. Accelerating drawing alone cannot resolve
 incorrect ownership or excessive work elsewhere in the frame.
 
-See [HAL-002, Pillar E](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
-[HAL-295](../specs/SPEC-HAL-295-Custom-Render-Pass.md),
-its [authority reconciliation](../specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md),
+See [HAL-002, Pillar E](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-295](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-295-Custom-Render-Pass.md),
+its [authority reconciliation](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md),
 and [Rendering and Compositor](rendering-and-compositor.md).
 
 ## 4. Why does Halcyon have a Constitution?
@@ -199,8 +199,8 @@ bugs, deadlocks, performance problems, or unsafe application behavior.
 Its value depends on whether the invariants are reflected in implementation,
 review, and executable evidence.
 
-Read the [Constitution](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
-and its [amendment guidelines](../specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md).
+Read the [Constitution](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
+and its [amendment guidelines](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md).
 
 ## 5. Why so many specifications?
 
@@ -246,7 +246,7 @@ appear complete.
 
 The [documentation index](index.md) explains this hierarchy. The
 [contradiction register](audits/contradictions.md) records identified
-discrepancies, and [HAL-309](../specs/SPEC-HAL-309-Documentation-System.md)
+discrepancies, and [HAL-309](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-309-Documentation-System.md)
 defines the documentation and evidence boundaries.
 
 ## 6. Why strict ownership and identity rules?
@@ -274,9 +274,9 @@ rules address additional questions that the language cannot answer by itself:
 who owns a UI object, what its identity means, and which component is allowed
 to change its state.
 
-See [HAL-002, Pillar C and sections 3–4](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
-[HAL-010](../specs/SPEC-HAL-010-Widget-System.md) (Draft), and
-[PM-001](../specs/SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md).
+See [HAL-002, Pillar C and sections 3–4](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-010](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-010-Widget-System.md) (Draft), and
+[PM-001](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md).
 
 ## 7. Why explicit frame phases?
 
@@ -304,8 +304,8 @@ layout or structure, and defines when retained scene values may be reused.
 The optimization question is therefore not how to bypass a phase, but how
 to establish that the phase has no relevant work to perform.
 
-See [HAL-002, Pillar B and section 5](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
-[HAL-354](../specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md), and
+See [HAL-002, Pillar B and section 5](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-354](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md), and
 [Runtime and Frame Lifecycle](runtime-and-frame-lifecycle.md).
 
 ## 8. Why explicit rather than implicit?
@@ -327,8 +327,8 @@ they can encapsulate repeated work while preserving its ownership and meaning.
 The aim is to make abstractions easier to reason about, not to prohibit
 abstraction.
 
-See [HAL-000](../specs/SPEC-HAL-000-Glossary-Naming-Principles.md) and
-[HAL-002, Pillar D and section 4.11](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md).
+See [HAL-000](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-000-Glossary-Naming-Principles.md) and
+[HAL-002, Pillar D and section 4.11](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md).
 
 ## 9. Where does application state belong?
 
@@ -354,8 +354,8 @@ A practical application should therefore distinguish domain state, UI
 projection, and interaction actions. Halcyon does not prescribe the
 application's business model or require domain logic to live in widgets.
 
-See [HAL-002, Pillar D](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
-[HAL-354](../specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md),
+See [HAL-002, Pillar D](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-354](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md),
 and [Data and Update Patterns](data-and-update-patterns.md).
 
 ## 10. Why engine sovereignty?
@@ -386,8 +386,8 @@ a defined authority boundary.
 Consistent semantic ownership is an architectural objective, not a claim
 that platform parity has already been achieved.
 
-See [HAL-002, Pillar F](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
-[HAL-001, section 2.5](../specs/SPEC-HAL-001-Core-Architecture.md), and
+See [HAL-002, Pillar F](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-001, section 2.5](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-001-Core-Architecture.md), and
 [Input, Events, Focus, and Actions](input-events-focus-and-actions.md).
 
 ## 11. How extensible is Halcyon?
@@ -424,10 +424,10 @@ theming, and scaffolding are further development priorities, as recorded
 in the [Roadmap](../../ROADMAP.md). Their inclusion there does not establish
 that every proposed guide or tool already exists.
 
-See [HAL-002, section 9](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
-[HAL-295](../specs/SPEC-HAL-295-Custom-Render-Pass.md),
-[HAL-295A](../specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md), and
-[HAL-266A](../specs/SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md).
+See [HAL-002, section 9](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-295](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-295-Custom-Render-Pass.md),
+[HAL-295A](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md), and
+[HAL-266A](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md).
 
 ## 12. Can the architecture evolve?
 
@@ -452,8 +452,8 @@ architecture has explicit foundations.
 This distinction allows Halcyon to have a stable architectural identity
 without treating its present design details or beta implementation as final.
 
-See [HAL-002A](../specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md),
-[HAL-002, section 10](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+See [HAL-002A](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md),
+[HAL-002, section 10](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
 and the [Roadmap](../../ROADMAP.md).
 
 ## 13. What is the PM specification series?
@@ -464,12 +464,12 @@ preserve knowledge of why a failure occurred and what must not be repeated.
 
 Two examples illustrate the distinction:
 
-- [PM-001](../specs/SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md)
+- [PM-001](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-PM-001-Virtualization-Identity-and-Invisible-Selection-Failure.md)
   describes selection corruption caused by treating visible rows as the
   universe of logical items. The underlying mistake is conflating visibility
   with existence. Fixing the symptoms of one list would not address the
   same mistake in another virtualized collection.
-- [PM-027](../specs/SPEC-PM-027-Silent-Required-Text-Refusal.md)
+- [PM-027](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-PM-027-Silent-Required-Text-Refusal.md)
   describes a presentation failure in which a UI update was accepted but
   required text could not be realized, leaving an earlier frame visible.
   The relevant lesson is to distinguish state mutation, frame compilation,
@@ -483,7 +483,7 @@ rules against which behavior can be checked.
 The broader goal is to retain engineering knowledge as the framework grows,
 instead of repeatedly paying for the same lessons in different subsystems.
 
-See [PM-000](../specs/SPEC-PM-000-Pathology-and-Mistake-Prevention-Series.md)
+See [PM-000](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-PM-000-Pathology-and-Mistake-Prevention-Series.md)
 for the purpose, scope, and binding role of the series.
 
 ## 14. What are the trade-offs?
@@ -558,7 +558,7 @@ Not every composite requires a placeholder. A Flex can be constructed
 before its ordinary children are added, because it uses the actual tree
 child collection rather than requiring their identities in its
 constructor. For composites with required structural references,
-[HAL-154](../specs/SPEC-HAL-154-Sealed-After-Layout-Deferred-Wiring-Contract.md)
+[HAL-154](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-154-Sealed-After-Layout-Deferred-Wiring-Contract.md)
 defines a different approach: explicitly deferred wiring completed
 after the necessary nodes exist, with single-assignment and a
 first-layout sealing boundary. Reading an unwired required reference,
@@ -580,10 +580,10 @@ announce a new construction API, prescribe migration to a particular
 mechanism, or claim that every existing composite conforms to the
 deferred wiring contract.
 
-See [HAL-002](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
-[HAL-087](../specs/SPEC-HAL-087-Widget-Identity-Model.md),
-[HAL-154](../specs/SPEC-HAL-154-Sealed-After-Layout-Deferred-Wiring-Contract.md),
-and [HAL-354](../specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md).
+See [HAL-002](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md),
+[HAL-087](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-087-Widget-Identity-Model.md),
+[HAL-154](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-154-Sealed-After-Layout-Deferred-Wiring-Contract.md),
+and [HAL-354](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md).
 
 ## Reading further
 

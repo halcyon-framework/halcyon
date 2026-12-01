@@ -41,9 +41,9 @@ not a release schedule or a commitment to deliver particular features.
   renderer-private resources or bypass framework ownership boundaries.
 
   The governing custom-render contracts are
-  [HAL-295](docs/specs/SPEC-HAL-295-Custom-Render-Pass.md),
-  [HAL-295A](docs/specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md),
-  and [HAL-266A](docs/specs/SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md).
+  [HAL-295](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-295-Custom-Render-Pass.md),
+  [HAL-295A](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-295A-Custom-Render-Pass-Authority-Reconciliation.md),
+  and [HAL-266A](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-266A-Per-Target-Custom-Render-Preparation.md).
 
 ### Widget styling and theming
 
@@ -104,13 +104,13 @@ readers, not merely a demonstration. Its direction follows
 - Use the actual public Halcyon repository documents as the content source:
   guides, specifications, and related project material. Display a known
   repository revision without maintaining parallel editable copies.
-- Reuse the existing [read-only Markdown viewer](docs/specs/SPEC-HAL-390-Native-Markdown-Viewer.md)
+- Reuse the existing [read-only Markdown viewer](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-390-Native-Markdown-Viewer.md)
   and extend it where needed for faithful document presentation, selectable
   text, ordinary copying, and native and browser reading ergonomics.
 - Provide a navigable document tree, section outlines, corpus-wide search,
   stable document and section addressing, and working internal links.
 - Understand the guide metadata defined by
-  [HAL-309](docs/specs/SPEC-HAL-309-Documentation-System.md), the existing
+  [HAL-309](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-309-Documentation-System.md), the existing
   specification references, and the planned structured SPEC metadata. Use
   those relationships for navigation, backlinks, dependency exploration,
   and explicit visibility of document status, authority, and revision.
@@ -134,9 +134,9 @@ documentation-specific engine.
 - Continue developing and qualifying the existing custom-rendering, plotting,
   and 3D subsystems within their respective contracts.
 - Expand internationalization and accessibility work. Localization
-  ([HAL-023](docs/specs/SPEC-HAL-023-Accessibility-i18n.md)) remains a draft;
+  ([HAL-023](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-023-Accessibility-i18n.md)) remains a draft;
   accessibility development must respect the existing
-  [HAL-125](docs/specs/SPEC-HAL-125-Accessibility-State-Projection-Layer.md)
+  [HAL-125](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-125-Accessibility-State-Projection-Layer.md)
   design and its scope.
 - Improve diagnostics, profiling, performance benchmarks, and regression
   coverage for complex applications.
@@ -157,7 +157,7 @@ documentation-specific engine.
   specification authority distinct from implementation and verification
   evidence.
 - Extend the existing native read-only Markdown viewer
-  ([HAL-390](docs/specs/SPEC-HAL-390-Native-Markdown-Viewer.md)), improving
+  ([HAL-390](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-390-Native-Markdown-Viewer.md)), improving
   formatting coverage, reading and navigation ergonomics, code-block
   presentation, and cross-platform support.
 - Develop a reusable read-only source code viewer with language-aware syntax
@@ -178,7 +178,7 @@ verification rather than a predetermined date or version milestone.
 This roadmap is non-binding. It does not adopt a proposed specification,
 change an architectural contract, or establish that a planned capability
 is implemented. The [documentation index](docs/guide/index.md),
-[specifications](docs/specs/), and [changelog](CHANGELOG.md) retain their
+[specifications](https://github.com/halcyon-framework/halcyon/tree/master/docs/specs), and [changelog](CHANGELOG.md) retain their
 respective roles.
 
 Priorities may change as development progresses, existing defects are

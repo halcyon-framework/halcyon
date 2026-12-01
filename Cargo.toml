@@ -10,6 +10,9 @@ exclude = [
     "assets/fonts/Onest/fonts/otf/**",
     "assets/fonts/Onest/fonts/ttf/**",
     "assets/fonts/Onest/fonts/webfonts/**",
+    "/docs/specs/**",
+    "/HISTORY.md",
+    "/HISTORY-MAP.tsv",
 ]
 
 [lib]

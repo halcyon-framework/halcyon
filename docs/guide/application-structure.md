@@ -99,7 +99,7 @@ Project, status, date and case-insensitive search predicates combine immediately
 The task adapter confirms semantic sort requests from real headers and the Sort
 command menu, and publishes the current order and revision. Typed dates,
 priorities and completion values determine order; displayed captions do not.
-[HAL-353](../specs/SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md)
+[HAL-353](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-353-Provider-Authoritative-ListView-Sorting-and-Order-Projection.md)
 
 The task list uses the EventLog composition principle, an ordinary ListView
 with an application CellPainter, rather than the EventLog model. An immutable
@@ -155,19 +155,19 @@ update; they do not mutate widgets, start animations or demand frames directly.
 Multiple destinations use explicit requests through the existing App navigation
 owner. TODO demonstrates one screen, filtering and transient overlays; it does
 not implement a navigation or asynchronous-services tutorial.
-[HAL-232](../specs/SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md)
+[HAL-232](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-232-Navigation-and-UI-Governance-Constitution.md)
 
 ## Authority and qualification scope
 
-[HAL-003](../specs/SPEC-HAL-003-Project-Structure.md) is Implemented and governs
+[HAL-003](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-003-Project-Structure.md) is Implemented and governs
 the framework repository layout, not a mandatory application folder scheme.
 The example preserves the Foundational
-[HAL-002](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
+[HAL-002](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
 tree/phase rules and Binding
-[HAL-354](../specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md)
-update ownership. [HAL-018](../specs/SPEC-HAL-018-App-Framework.md) retains its
+[HAL-354](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md)
+update ownership. [HAL-018](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-018-App-Framework.md) retains its
 Draft status with separately binding scoped additions. This guide is
-explanatory under [HAL-309](../specs/SPEC-HAL-309-Documentation-System.md).
+explanatory under [HAL-309](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-309-Documentation-System.md).
 
 ## Canonical TODO checkpoint (2026-11-29)
 

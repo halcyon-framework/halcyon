@@ -63,12 +63,12 @@ Relevant owning boundaries include:
 
 | Source | Boundary used here |
 |---|---|
-| [SPEC-HAL-002](specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md) and [002A](specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md) | Framework ownership, phase separation, identity, and amendment discipline. |
-| [SPEC-HAL-012](specs/SPEC-HAL-012-Theming.md) | Appearance configuration and immutable resolved values; no transfer of semantic authority to skins. |
-| [SPEC-HAL-208](specs/SPEC-HAL-208-Labeled-Controls-Ownership-Layout-and-Interaction-Invariants.md) and [208A](specs/SPEC-HAL-208A-Configurable-Label-Side.md) | Control-owned labels, unified hit regions, label-side policy, and the scoped default-selector ruling. |
-| [SPEC-HAL-328](specs/SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md) | Truthful framework focus/capture and application-policy-qualified visual cues. |
-| [SPEC-HAL-354](specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md) | Retained updates and correct invalidation of changed presentation. |
-| [SPEC-HAL-309](specs/SPEC-HAL-309-Documentation-System.md) | Separation of authority, implementation evidence, and explanatory documents. |
+| [SPEC-HAL-002](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md) and [002A](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md) | Framework ownership, phase separation, identity, and amendment discipline. |
+| [SPEC-HAL-012](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-012-Theming.md) | Appearance configuration and immutable resolved values; no transfer of semantic authority to skins. |
+| [SPEC-HAL-208](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-208-Labeled-Controls-Ownership-Layout-and-Interaction-Invariants.md) and [208A](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-208A-Configurable-Label-Side.md) | Control-owned labels, unified hit regions, label-side policy, and the scoped default-selector ruling. |
+| [SPEC-HAL-328](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-328-Keyboard-Authority-Focus-and-Capture.md) | Truthful framework focus/capture and application-policy-qualified visual cues. |
+| [SPEC-HAL-354](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-354-Retained-Value-Updates-and-Scene-Fragments.md) | Retained updates and correct invalidation of changed presentation. |
+| [SPEC-HAL-309](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-309-Documentation-System.md) | Separation of authority, implementation evidence, and explanatory documents. |
 
 These references retain their declared statuses and scoped qualifications.
 Referencing Proposed or Draft text does not adopt it. In particular, this
@@ -79,7 +79,7 @@ not a competing registry or a declaration that its quality goals are complete.
 
 Guidance about the standard control family concerns its default design.
 Applications retain their own artistic direction through the framework's actual
-capabilities. The [rejected visual charter](specs/SPEC-HAL-332-Professional-Visual-Charter.md)
+capabilities. The [rejected visual charter](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-332-Professional-Visual-Charter.md)
 does not impose a universal genre or categorical motion and decoration bans.
 Current component contracts retain their own scoped requirements.
 
@@ -836,9 +836,9 @@ renderer, target and timing owners; the source data and interaction behavior
 that must remain unchanged; and the relevant resource, cancellation and
 lifetime limits. Keep authority, implementation, backend execution, native
 rendered output and physical interaction evidence distinct. The applicable
-[3D substrate](specs/SPEC-HAL-355-Native-3D-Rendering-Substrate.md),
-[selection outline](specs/SPEC-HAL-374-Source-Qualified-3D-Selection-Outline-and-Halo.md)
-and [geometry admission](specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md)
+[3D substrate](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-355-Native-3D-Rendering-Substrate.md),
+[selection outline](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-374-Source-Qualified-3D-Selection-Outline-and-Halo.md)
+and [geometry admission](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-380-Nonblocking-PBR-Geometry-Certification-and-Admission.md)
 contracts illustrate these ownership and evidence boundaries; their declared
 statuses and exact scopes remain controlling.
 

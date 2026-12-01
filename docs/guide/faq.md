@@ -83,12 +83,12 @@ extension guides and examples are among the priorities in the
 
 ### Why does Halcyon have a Constitution?
 
-The [Constitution](../specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
+The [Constitution](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002-Constitution-and-Architectural-Invariants.md)
 defines the framework's foundational rules, including retained ownership,
 stable identities, deferred mutation, and separation of frame phases.
 It gives changes a common set of constraints across interconnected systems.
 
-Its [amendment guidelines](../specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md)
+Its [amendment guidelines](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-002A-Constitution-Amendment-Guidelines.md)
 define how those foundations may be changed. Ordinary implementation work
 does not silently revise them.
 
@@ -142,8 +142,8 @@ the original signatures on the reconstructed objects. The imported commits
 and annotated tags are newly signed by the maintainer during archival
 preparation. These signatures attest to the reconstruction, not to signatures
 made at the original historical dates. The existing public commits and
-their signatures are unchanged. [HISTORY.md](../../HISTORY.md) preserves the original
-chronological record, and [HISTORY-MAP.tsv](../../HISTORY-MAP.tsv) maps its
+their signatures are unchanged. [HISTORY.md](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY.md) preserves the original
+chronological record, and [HISTORY-MAP.tsv](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY-MAP.tsv) maps its
 original IDs to the imported commits. See the [development history](../../README.md#development-history)
 for the archival and licensing boundaries. Historical snapshots are not
 newly qualified releases.
@@ -330,11 +330,11 @@ capability set across all targets.
   interaction qualification is also incomplete; see the verification
   boundaries above and in [Getting started](getting-started.md).
 - The application localization contract in
-  [HAL-023](../specs/SPEC-HAL-023-Accessibility-i18n.md) is a Draft and
+  [HAL-023](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-023-Accessibility-i18n.md) is a Draft and
   explicitly records that it is not implemented. This does not mean that
   applications cannot display text in different languages.
 - Full platform accessibility integration is not established. The
-  [HAL-125](../specs/SPEC-HAL-125-Accessibility-State-Projection-Layer.md)
+  [HAL-125](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-125-Accessibility-State-Projection-Layer.md)
   design addresses semantic state projection, not a complete platform
   screen-reader implementation.
 - Application scaffolding, recommended project structures, practical
@@ -364,7 +364,7 @@ implemented capability.
 This FAQ explains the maintainer's decisions and the inspected sources.
 It does not amend architectural contracts or license terms. Authority
 and implementation are classified separately under
-[HAL-309](../specs/SPEC-HAL-309-Documentation-System.md#7-claims-classification-and-citation).
+[HAL-309](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-309-Documentation-System.md#7-claims-classification-and-citation).
 
 | Claims | Authority | Implementation | Source |
 |---|---|---|---|
@@ -380,6 +380,6 @@ and implementation are classified separately under
 | Starter setup and application-root patches | none; explanatory source report | implemented at the original Getting Started pin; newer source-distribution build and runtime scopes separately qualified | Getting Started, including its dated 0.270.2-beta build and 0.270.3-beta release qualification; original runtime verification pin unchanged |
 | MIT license | binding maintainer choice | not-applicable | [Project license](../../LICENSE); [third-party notices](../THIRD-PARTY-NOTICES.md); license documentation does not advance the source verification pin |
 | Beta and platform verification boundaries | none; explanatory source report | partial | README, Getting Started, the dated framework verification record, and maintainer's platform-testing disclosure on 2026-11-24 |
-| Development origin and public-history boundary | maintainer statement | not-applicable | [Development history](../../README.md#development-history), [HISTORY.md](../../HISTORY.md), and [HISTORY-MAP.tsv](../../HISTORY-MAP.tsv); archival import prepared in November 2026 |
+| Development origin and public-history boundary | maintainer statement | not-applicable | [Development history](../../README.md#development-history), [HISTORY.md](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY.md), and [HISTORY-MAP.tsv](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY-MAP.tsv); archival import prepared in November 2026 |
 | Registry installation | none (explanatory package report) | implemented for the published 0.272.0-beta starter | [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29) |
 | Security reporting guidance | project policy | not-applicable | [SECURITY.md](../../SECURITY.md); private reporting is subject to repository configuration |

@@ -73,7 +73,7 @@ The import preserves the original authorship, author and committer dates, commit
 
 The imported commit IDs differ from the original IDs starting with the first commit, because Git commit identity depends on the recorded tree and parent IDs. The original cryptographic signatures remain with the original private history; they cannot certify the reconstructed objects. All imported commits and annotated tags carry new maintainer signatures, created during archival preparation. These signatures authenticate the reconstruction, not the original historical objects or their signing dates. The existing public commits and their signatures have not been rewritten.
 
-[HISTORY.md](HISTORY.md) remains the unchanged chronological record of the original private master history. [HISTORY-MAP.tsv](HISTORY-MAP.tsv) maps each original commit ID in that record to its imported equivalent. The historical snapshots document the development process; they are not newly qualified or supported releases.
+[HISTORY.md](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY.md) remains the unchanged chronological record of the original private master history. [HISTORY-MAP.tsv](https://github.com/halcyon-framework/halcyon/blob/master/HISTORY-MAP.tsv) maps each original commit ID in that record to its imported equivalent. The historical snapshots document the development process; they are not newly qualified or supported releases.
 
 ## Participation
 

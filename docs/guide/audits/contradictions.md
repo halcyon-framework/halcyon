@@ -186,12 +186,12 @@ resolution requires owner-authored 002A Type-A clarifying amendments
 Recorded 2026-11-24 from the Halcyon 0.270.3-beta warning-cleanup source,
 independently of the original audit's historical revision.
 
-Authority: [HAL-177](../../specs/SPEC-HAL-177-Deferred-Intent-Queue-Semantics.md),
+Authority: [HAL-177](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-177-Deferred-Intent-Queue-Semantics.md),
 Design and INVARIANT-QUEUE-1 through INVARIANT-QUEUE-7, explicitly requires
 a private deferred queue even without production callers. It limits queue
 admission during an active edit to Edit and Resize intents, describes
 execution-time refusal, and requires FIFO draining through handle_intent.
-[HAL-174](../../specs/SPEC-HAL-174-TabularSubstrate-Inline-Editing-Lifecycle-and-Intent-Model.md),
+[HAL-174](https://github.com/halcyon-framework/halcyon/blob/master/docs/specs/SPEC-HAL-174-TabularSubstrate-Inline-Editing-Lifecycle-and-Intent-Model.md),
 INV-174-5 and sections 4, 6 and 7, requires cancellation before applying
 destabilizing intents rather than silently dropping them.
 
