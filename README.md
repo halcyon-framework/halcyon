@@ -23,19 +23,31 @@ Tables, trees, forms, editors, menus, navigation, text selection, and predictabl
 
 Read [PHILOSOPHY.md](PHILOSOPHY.md) for the reasoning behind this application focus and the broader opportunity for Rust.
 
-<table>
+<table width="100%">
   <tr>
-    <td align="center" valign="top" width="33%">
-      <a href="docs/images/readme/showcase-inputs-and-controls.webp"><img src="docs/images/readme/showcase-inputs-and-controls.webp" width="240" alt="Inputs and Controls"></a><br>
+    <td align="center" valign="top" colspan="2">
+      <a href="docs/images/readme/todo.webp"><img src="docs/images/readme/todo.webp" width="100%" alt="TODO"></a><br>
+      <sub>TODO</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <a href="docs/images/readme/showcase-inputs-and-controls.webp"><img src="docs/images/readme/showcase-inputs-and-controls.webp" width="100%" alt="Inputs and Controls"></a><br>
       <sub>Inputs and Controls</sub>
     </td>
-    <td align="center" valign="top" width="33%">
-      <a href="docs/images/readme/showcase-tree-view.webp"><img src="docs/images/readme/showcase-tree-view.webp" width="240" alt="Tree View"></a><br>
+    <td align="center" valign="top" width="50%">
+      <a href="docs/images/readme/showcase-property-editor.webp"><img src="docs/images/readme/showcase-property-editor.webp" width="100%" alt="Property Editor"></a><br>
+      <sub>Property Editor</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <a href="docs/images/readme/showcase-tree-view.webp"><img src="docs/images/readme/showcase-tree-view.webp" width="100%" alt="Tree View"></a><br>
       <sub>Tree View</sub>
     </td>
-    <td align="center" valign="top" width="33%">
-      <a href="docs/images/readme/showcase-property-editor.webp"><img src="docs/images/readme/showcase-property-editor.webp" width="240" alt="Property Editor"></a><br>
-      <sub>Property Editor</sub>
+    <td align="center" valign="top" width="50%">
+      <a href="docs/images/readme/showcase-list-view.webp"><img src="docs/images/readme/showcase-list-view.webp" width="100%" alt="List View"></a><br>
+      <sub>List View</sub>
     </td>
   </tr>
 </table>
