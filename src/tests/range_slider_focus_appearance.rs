@@ -51,6 +51,10 @@ fn collect_presentation(
                 collect_presentation(&clip.children, presentation, clips);
                 clips.pop();
             }
+            SceneNode::RoundedRect(mark) if mark.z_index == 11 => {
+                presentation.cues.push(FocusCue { rect: mark.rect, color: mark.color,
+                    width: 0.0, radius: mark.radius, clips: clips.clone() });
+            }
             SceneNode::BorderRect(border) if border.z_index == LAYER_FOCUS || border.z_index == 11 => {
                 presentation.cues.push(FocusCue {
                     rect: border.rect,
@@ -418,8 +422,10 @@ fn range_slider_focus_appearance_stock_outline_keeps_endpoint_geometry_and_paren
     );
     assert_eq!(captured.cues.len(), 1);
     let cue = &captured.cues[0];
-    assert_eq!(cue.rect, idle[0].0);
-    assert_eq!(cue.color, Color::from_hex(0x55585b));
+    assert_eq!(cue.rect.center(), idle[0].0.center());
+    assert_eq!(cue.rect.width, 4.0_f32.min(idle[0].0.height * 0.25));
+    assert_eq!(cue.width, 0.0);
+    assert_eq!(cue.color, Color::from_hex(0xa6a9ab));
     assert!(cue.clips.contains(&bounds));
     for handle in [RangeHandle::Low, RangeHandle::High] {
         let (focused, _) = range_scene_at(
@@ -429,8 +435,25 @@ fn range_slider_focus_appearance_stock_outline_keeps_endpoint_geometry_and_paren
         assert_eq!(focused.thumbs[0], focused.thumbs[1]);
         assert!(focused.fill.is_empty());
         assert_eq!(focused.cues.len(), 1);
-        assert_eq!(focused.cues[0].rect, focused.thumbs[0].0);
-        assert_eq!(focused.cues[0].color, Color::from_hex(0x77797b));
-        assert!(cue.width > focused.cues[0].width);
+        assert_eq!(focused.cues[0].rect.center(), focused.thumbs[0].0.center());
+        assert_eq!(focused.cues[0].color, Color::from_hex(0xa6a9ab));
+        assert_eq!(cue.width, focused.cues[0].width);
+    }
+}
+
+#[test]
+fn range_slider_focus_appearance_same_value_press_remembers_the_actual_endpoint() {
+    for theme in [Theme::light(),Theme::dark()] {
+        for style in [TrackDisplayStyle::Track,TrackDisplayStyle::Radial] {
+            for handle in [RangeHandle::High,RangeHandle::Low] {
+                for release in [false,true] {
+                    let (shown,_)=range_scene_after_pointer(&theme,style,Some(KeyboardAuthorityMode::Navigation),
+                        0.0,100.0,RangeHandle::Low,true,Some((handle,release)));
+                    let mut thumbs=shown.thumbs.clone();thumbs.sort_by(|a,b|a.0.x.total_cmp(&b.0.x));
+                    assert_eq!(shown.cues.len(),1);
+                    assert_eq!(shown.cues[0].rect.center(),thumbs[if handle==RangeHandle::Low{0}else{1}].0.center());
+                }
+            }
+        }
     }
 }

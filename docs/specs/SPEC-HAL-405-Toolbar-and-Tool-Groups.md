@@ -711,3 +711,11 @@ scope. It does not amend the Constitution.
 - No hidden global state or scope leakage: normal per-mount structure
   and current domain qualification; no toolbar-local command,
   transaction, focus, capture, or overlay manager.
+
+## 12. Showcase Plot composition correction (2026-12-02)
+
+The maintainer rejects the vertical Toolbar inserted between Plot and AlignedOrderBook. This supersedes section 9 item 3's required visible Toolbar consumer placement. Restore the adjacent Plot/ladder composition without that toolbar, its buttons or reserved width. Retain the actual Plot tool registrations, qualified semantic action provider, existing 1/M/H/R input, active-tool and gesture behavior, chart and ladder. The independent Plot/Toolbar action regression remains valid and must be retained. No replacement tool strip or other Showcase layout change is implied. Other HAL-405 consumer requirements remain unchanged.
+
+## 13. Showcase toast command composition correction (2026-12-02)
+
+The maintainer's marked Overlays and Windows view rejects the redundant visible Disable/Enable Push Toast toolbar button and clipped toast commands. This supersedes section 9 item 2's requirement to expose the availability toggle as a Toolbar button only. Keep the existing availability action, owner, main-menu and ActionPalette exposures and any existing bindings. Keep the ordinary Push Toast, Action Toast, Burst x5 and Dismiss commands in a compact wrapping command region with all controls fully visible and reachable at the existing Showcase viewport widths. Preserve all modal, context-menu, tooltip, child-window, toast, counter and embedded-host behavior. No generic Toolbar contract or action semantics change.

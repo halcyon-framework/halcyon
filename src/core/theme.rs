@@ -2230,6 +2230,7 @@ pub(crate) struct SliderTrackRecipe {
     pub fill: Color,
     pub thumb: Color,
     pub thumb_edge: Color,
+    pub thumb_indicator: Color,
 }
 
 // ============================================================================
@@ -2978,12 +2979,14 @@ impl Theme {
                 fill: Color::from_hex(0x518cb8),
                 thumb: Color::from_hex(0x45494c),
                 thumb_edge: Color::from_hex(0x73787b),
+                thumb_indicator: Color::from_hex(0x858a8d),
             });
         }
         Some(SliderTrackRecipe {
             fill: Color::from_hex(0x3299de),
             thumb: Color::from_hex(0xf1f2f2),
             thumb_edge: self.input_chrome(ControlChromeState::Idle).chrome.border_color,
+            thumb_indicator: Color::from_hex(0xa6a9ab),
         })
     }
 
@@ -3652,6 +3655,24 @@ impl Default for Theme {
 mod tests {
     use super::TypographySpec;
     use crate::core::text_engine::compute_control_text_baseline_y;
+
+    #[test]
+    fn srgb_hex_stock_input_admission_keeps_custom_colors_distinct() {
+        use super::{ControlChromeState, Theme};
+        for theme in [Theme::light(), Theme::dark()] {
+            for state in [ControlChromeState::Idle, ControlChromeState::Focused,
+                ControlChromeState::Captured, ControlChromeState::Disabled] {
+                assert!(theme.input_surface_recipe(&theme.input_chrome(state)).is_some());
+            }
+            let mut custom = theme.input_chrome(ControlChromeState::Idle);
+            custom.affordance.r = f32::from_bits(custom.affordance.r.to_bits() + 1);
+            assert!(theme.input_surface_recipe(&custom).is_none(), "no fuzzy custom-color admission");
+            let mut custom = theme.input_chrome(ControlChromeState::Idle);
+            let fill = custom.chrome.fill.as_mut().unwrap();
+            fill.r = f32::from_bits(fill.r.to_bits() + 1);
+            assert!(theme.input_surface_recipe(&custom).is_none());
+        }
+    }
 
     #[test]
     fn bounded_control_default_baseline_placement() {

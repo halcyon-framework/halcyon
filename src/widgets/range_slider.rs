@@ -23,7 +23,7 @@ use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, Wid
 use crate::core::widget_tree::NodeId;
 use crate::utils::id::WidgetInternalId;
 use crate::widgets::slider::{
-    SliderDomain, paint_stock_track_thumb, paint_track_fill, paint_track_thumb, paint_track_well,
+    SliderDomain, paint_stock_track_thumb, paint_stock_track_indicator, paint_track_fill, paint_track_thumb, paint_track_well,
 };
 
 // ============================================================================
@@ -639,9 +639,9 @@ impl RangeSlider {
                 self.paint_focus_cue(cx, thumb_rect, rect, ring_radius);
             }
         }
-        if recipe.is_some() && (cx.has_capture() || cx.has_focus_cue()) {
-            let thumb = if self.focused_handle == RangeHandle::Low { low_thumb } else { high_thumb };
-            cx.paint_control_focus(thumb, thumb.height * 0.5, f32::INFINITY, cx.has_capture(), 11);
+        if let Some(recipe) = recipe.filter(|_| cx.has_capture() || cx.has_focus_cue()) {
+            let thumb = if active_or_focused == RangeHandle::Low { low_thumb } else { high_thumb };
+            paint_stock_track_indicator(cx, thumb, recipe, 11);
         }
 
         // Paint label text after track
@@ -1043,6 +1043,9 @@ impl Widget for RangeSlider {
                                     mode
                                 }
                             };
+                            if let DragMode::Handle(handle) = mode {
+                                self.focused_handle = handle;
+                            }
                             self.drag_mode = Some(mode);
                             cx.capture_pointer(PointerButton::Primary);
                             // Keep frame loop alive during drag

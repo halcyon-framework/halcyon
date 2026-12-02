@@ -4,6 +4,12 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TODO theme toolbar** — Replace the tour with a compact sun/moon action menu, align the command group to the trailing edge, and offer Light, Dark and opt-in System appearance through the App's observed primary-window color scheme. Existing explicit theme selection and text menu triggers remain supported.
+- **Residual Escape** — After Capture is released, a distinct root Navigation Escape can dismiss the current focus cue while preserving its owner, value and focus memory. Accepted focus, navigation or activation restores the cue; existing structural and row-dismissal owners retain priority.
+- **Showcase Plot** — Restore the adjacent chart and ladder without the intervening toolbar; retain the Plot tools, qualified commands and keyboard shortcuts.
+- **Showcase toast commands** — Keep the four toast commands visible through ordinary wrapping and remove the redundant availability-toggle button, preserving its menu and palette action.
+- **Round slider feedback** — Use a small neutral center mark for stock Focus/Capture, preserving the resting thumb material; RangeSlider remembers and marks the endpoint actually pressed, including unchanged-value presses and release.
+- **Stock material parity** — Decode hex colors consistently across native and Web so rounding differences cannot reject the ordinary input material, including the unified SpinBox body. Explicit custom colors retain their existing admission rules.
 - **TODO chrome and editor readability** — Put filters, commands and compact theme/tour utilities in one full-width toolbar, with live readouts in the bottom status region. Align the inspector schedule and stock color swatch, restore stock filter materials, clarify ordinary text-editor placeholders and Focus/Capture faces, and align table captions with their data lanes.
 - **Toolbars** — Compose retained horizontal or vertical command and parameter groups with natural sizing, wrapping and ordinary scrolling. Workbench, toast controls, Plot tools and TODO use the shared component; Plot tool buttons and shortcuts share its actual qualified tool owner.
 - **Semantic actions** — Declare typed commands, publish owner availability and marks, and invoke qualified operations from buttons, menus, the command palette and shortcuts. Showcase, TODO and NodeFlow use their existing operation owners. Use the checked ActionRegistry methods in place of its writable action, order and shortcut collections.

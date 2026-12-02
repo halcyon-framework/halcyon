@@ -1831,6 +1831,7 @@ impl EventRouter {
                         .is_some_and(|n| n.widget.capture_eligible())
                 {
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
+                    domain_state.focus_manager.restore_navigation_cue(tree.concrete_mount(widget_id));
                     let entry = self.invoke_composite_lifecycle(
                         tree,
                         widget_id,
@@ -4300,6 +4301,8 @@ impl EventRouter {
             return;
         }
 
+        self.continuous_frames_requested |= domain_state.focus_manager
+            .restore_navigation_cue(tree.concrete_mount(widget_id));
         let (old_focus, new_focus) = domain_state.focus_manager.request_focus(widget_id);
 
         // If no change, nothing to do
@@ -5010,14 +5013,14 @@ impl EventRouter {
             return true;
         }
 
-        // SPEC-HAL-328 §6 / INV-KBD-MODE-5: Escape in Navigation at root
-        // scope is a NO-OP. Focus does not change.
+        // Root Navigation retains focus. The qualified App residual cutoff
+        // offers row dismissal, then presentation-only cue dismissal.
         false
     }
 
-    /// HAL-328 §21: one semantic operation on the exact current focused mount.
+    /// HAL-328: residual operations on the exact current focused mount.
     /// App calls this only after its existing structural Escape path declines.
-    pub(crate) fn clear_focused_rows_on_residual_escape(
+    pub(crate) fn settle_focused_residual_escape(
         &mut self,
         tree: &mut WidgetTree,
         input: &crate::core::event::SessionQualifiedInput,
@@ -5079,7 +5082,7 @@ impl EventRouter {
             Some(text_engine as *mut _), state, animation, WidgetInput::ClearRowSelectionOnEscape,
         );
         self.exit_phase(InputPipelinePhase::Routing, PointerId::MOUSE, "residual_row_escape");
-        handled
+        handled || state.focus_manager.dismiss_navigation_cue(mount)
     }
 
     // ========================================================================
@@ -5423,6 +5426,7 @@ impl EventRouter {
                 if is_capture {
                     // Enter capture mode
                     domain_state.keyboard_mode = KeyboardAuthorityMode::Capture;
+                    domain_state.focus_manager.restore_navigation_cue(tree.concrete_mount(focused_id));
                     // Notify widget it entered Capture
                     self.invoke_composite_lifecycle(
                         tree,

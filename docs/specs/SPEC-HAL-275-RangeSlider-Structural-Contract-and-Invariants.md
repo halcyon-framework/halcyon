@@ -177,3 +177,22 @@ Preserve actual low/high/center drag, focus/capture identity,
 active-handle stacking, mapping, values and geometry. Only the
 palette changes between themes. Dark Bar/Pill and explicit product
 appearance paths remain unchanged; no other Draft scope is adopted.
+
+## Endpoint identity continuity (2026-12-02)
+
+**Status:** Adopted / Binding scoped correction. The actual existing
+RangeSlider admits pointer-down to an endpoint DragMode but leaves
+focused_handle unchanged, while its stock authority cue reads the
+latter. A successful endpoint drag must select that same endpoint as
+the remembered internal focus target at the existing input owner.
+During drag, its cue and active stacking identify the actual drag
+endpoint; on release retain that endpoint as the keyboard target
+until a lawful later focus/keyboard selection changes it. Preserve
+current keyboard mappings and the ordinary initial focus-entry rule.
+Center sliding preserves the previous endpoint target. Do not infer
+identity from rendered color, pointer location during Paint, or a
+value-change callback; a same-value endpoint press selects it too.
+Preserve existing capture/cancel/release semantics, overlap order,
+no-crossing, constraints, hit/value geometry and exact callback
+behavior. HAL-012 owns the new stock center-mark appearance. No
+adoption of remaining Draft clauses.

@@ -801,3 +801,36 @@ The existing Winit Web canvas contextmenu listener remains the sole default-acti
 Website selects startup true and an explicit false override for WEB_SHOWCASE. Home keeps the ordinary browser context menu; the actual Showcase canvas permits only Halcyon's normal application context menus (except browser-reserved behavior outside ordinary cancelable events). Direct /showcase, ordinary transitions and browser Back/Forward must use the committed policy on that same canvas. No tab-specific event filter or browser detection is involved. Keep the published halcyon-winit 0.30.13 immutable: the new local derivative is 0.30.14 on the same upstream 0.30.12; reconcile its metadata, patch notice, canonical WASM dependency and lock. Native remains upstream 0.30.12, Halcyon stays on the current local 0.272.0-beta candidate. No publication.
 
 Qualification: preserve both prior static policy cases, prove real ordinary contextmenu event cancellation on the same canvas following successful direct entry, accepted Home/Showcase transitions, trusted history traversal, and refused/pending navigation. Actual application right-click menu selection remains single and functional; primary activation and general default-cancellation behavior remain unchanged. Observe native/browser compilation and actual Website consumer behavior separately. Do not claim physical browser chrome observation from headless DOM cancellation alone.
+
+# 20. App-local System color scheme following (2026-12-02)
+
+**Status:** Binding scoped addition. No unrelated Draft provisions adopted.
+
+Use the actual primary window's optional Light/Dark fact from the existing
+Winit window.theme() query at startup and WindowEvent::ThemeChanged ingress,
+including the existing browser color-scheme route. App owns the latest
+observed fact, even during explicit appearance selection. Do not equate
+unknown with Light, change the OS preference, add listeners per Screen,
+poll, or add frame demand merely to observe preference.
+
+AppContext shall support explicit opt-in System following using an authored
+pair of complete Light and Dark Theme values. Its existing theme remains
+the sole effective appearance authority. The ordinary set_theme(theme)
+selects an explicit appearance and leaves System following; preserve its
+behavior for existing non-opted-in applications. Selecting System applies
+the latest actual known scheme to the authored pair. If unknown, preserve
+the current Light/Dark class using the pair until an actual observation.
+The selected follow policy is independently observable. A changed observed
+scheme in System mode selects the corresponding authored Theme through the
+existing theme-change settlement. Repeated facts and host changes in
+explicit mode do not replace the Theme or cause appearance invalidation.
+The App owns policy even while a modal is active; a Screen is not the
+platform observer.
+
+Settle before the next ordinary Layout/Paint, request only the required
+existing wake/redraw, preserve mounts, drafts and interaction state. No
+second theme manager, global policy, new scheduler or persistence. Preserve
+all other apps' defaults. Verify the policy transition owner, actual initial
+native preference, and actual browser preference-change delivery; disclose
+unobserved native OS-change delivery rather than altering the user's OS
+settings to manufacture proof.

@@ -301,11 +301,11 @@ impl Color {
     /// ```
     #[inline]
     pub fn from_hex(hex: u32) -> Self {
-        let [r, g, b] = decode_hex_srgb(hex);
+        let [r, g, b] = crate::core::paint::decode_hex_linear(hex);
         Self {
-            r: srgb_to_linear(r),
-            g: srgb_to_linear(g),
-            b: srgb_to_linear(b),
+            r,
+            g,
+            b,
             a: 1.0,
         }
     }

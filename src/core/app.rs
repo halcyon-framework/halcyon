@@ -3450,14 +3450,14 @@ fn dispatch_session_input_to_app_root_with_captured_routing(
                 None,
             )
         });
-        let row_dismissed = !structural
+        let focused_dismissed = !structural
             && app.modals.is_empty()
             && app.overlay_root.is_empty()
-            && router.clear_focused_rows_on_residual_escape(
+            && router.settle_focused_residual_escape(
                 tree, input, app.active_input_root_node(), state, text_engine,
                 animation, relative_facts,
             );
-        if !structural && !row_dismissed {
+        if !structural && !focused_dismissed {
             app.handle_fused_input_modal_first(input.event(), tree);
         }
         // Escape has completed its structural and Screen/App path. Do not
@@ -8042,16 +8042,30 @@ impl UiWakeHandle {
     }
 }
 
+/// A Light/Dark color-scheme fact observed from the primary platform window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemColorScheme {
+    Light,
+    Dark,
+}
+
+impl From<winit::window::Theme> for SystemColorScheme {
+    fn from(theme: winit::window::Theme) -> Self {
+        match theme {
+            winit::window::Theme::Light => Self::Light,
+            winit::window::Theme::Dark => Self::Dark,
+        }
+    }
+}
+
 /// SPEC-HAL-018: Global application context.
 ///
-/// In the full SPEC this also holds settings, workspace state, data bus,
-/// trading API, session info, etc. Stage 1 only models `theme` so it can
-/// be wired to existing engine code without pulling in placeholder types.
-///
-/// Stage 9: Added nav_queue for deferred navigation commands.
-/// SPEC-HAL-020 Stage 1: Added registry for action system (placeholder, unused yet).
+/// Owns the effective theme, optional System appearance policy, navigation and
+/// shared application services. Screens retain their ordinary model owners.
 pub struct AppContext {
     pub theme: Theme,
+    observed_color_scheme: Option<SystemColorScheme>,
+    system_themes: Option<(Theme, Theme)>,
     developer_shortcuts_enabled: bool,
     ui_waker: Option<UiWakeHandle>,
     ui_scale: UiScaleState,
@@ -8107,6 +8121,8 @@ impl AppContext {
     pub fn new(theme: Theme) -> Self {
         Self {
             theme,
+            observed_color_scheme: None,
+            system_themes: None,
             developer_shortcuts_enabled: false,
             ui_waker: None,
             ui_scale: UiScaleState::initial(UiScale::ONE),
@@ -8245,10 +8261,58 @@ impl AppContext {
         self.ui_scale.status(surface)
     }
 
-    /// Set a new theme at runtime. Triggers full tree rebuild next frame.
+    /// Select an explicit theme, leaving System following. Existing mounts are
+    /// retained while the ordinary pre-layout boundary updates their appearance.
     pub fn set_theme(&mut self, theme: Theme) {
+        self.system_themes = None;
         self.theme = theme;
         self.theme_changed = true;
+    }
+
+    /// Follow the primary window's observed color scheme with complete authored
+    /// themes. With no observation, preserve the current Light/Dark class.
+    pub fn follow_system_theme(&mut self, light: Theme, dark: Theme) {
+        let scheme = self.observed_color_scheme.unwrap_or(if self.theme.is_dark() {
+            SystemColorScheme::Dark
+        } else {
+            SystemColorScheme::Light
+        });
+        self.theme = match scheme {
+            SystemColorScheme::Light => light.clone(),
+            SystemColorScheme::Dark => dark.clone(),
+        };
+        self.system_themes = Some((light, dark));
+        self.theme_changed = true;
+        if let Some(wake) = &self.ui_waker {
+            let _ = wake.wake();
+        }
+    }
+
+    /// Whether System following, independently of the current effective palette.
+    pub fn is_system_theme(&self) -> bool {
+        self.system_themes.is_some()
+    }
+
+    /// Latest actual primary-window observation; absence is not a Light fact.
+    pub fn system_color_scheme(&self) -> Option<SystemColorScheme> {
+        self.observed_color_scheme
+    }
+
+    fn observe_system_color_scheme(&mut self, scheme: SystemColorScheme) -> bool {
+        if self.observed_color_scheme == Some(scheme) {
+            return false;
+        }
+        self.observed_color_scheme = Some(scheme);
+        let Some((light, dark)) = &self.system_themes else { return false };
+        if self.theme.is_dark() == (scheme == SystemColorScheme::Dark) {
+            return false;
+        }
+        self.theme = match scheme {
+            SystemColorScheme::Light => light.clone(),
+            SystemColorScheme::Dark => dark.clone(),
+        };
+        self.theme_changed = true;
+        true
     }
 
     /// Check and clear the theme-changed flag.

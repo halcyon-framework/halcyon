@@ -100,9 +100,12 @@ fn click_row(f: &mut BrowserInputOrderFixture, node: NodeId) {
 }
 
 fn escape(f: &mut BrowserInputOrderFixture, modifiers: Modifiers, repeat: bool) {
-    dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(),
-        &mut f.fusion, &mut f.text,
-        physical_raw_key(KeyCode::Escape, PhysicalKeyCode::Escape, modifiers, repeat, None));
+    for state in [crate::core::event::KeyState::Down, crate::core::event::KeyState::Up] {
+        let mut raw = physical_raw_key(KeyCode::Escape, PhysicalKeyCode::Escape, modifiers, repeat, None);
+        if let RawInputEvent::Key { state: key_state, .. } = &mut raw { *key_state = state; }
+        dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(),
+            &mut f.fusion, &mut f.text, raw);
+    }
 }
 
 #[test]
@@ -131,9 +134,153 @@ fn hal328_residual_list_escape_uses_original_app_intake_and_callback_once() {
     assert_eq!(residual.get(), 0);
     escape(&mut f, Modifiers::default(), false);
     assert_eq!(changes.borrow().len(), 2);
-    assert_eq!(residual.get(), 1, "no row state retains the Screen/App residual path");
+    assert_eq!(residual.get(), 0, "after row dismissal, the next Escape dismisses its navigation cue");
+    assert!(f.domains.primary_state().focus_manager.navigation_cue_dismissed(&f.tree));
+    escape(&mut f, Modifiers::default(), false);
+    assert_eq!(residual.get(), 1, "an already dismissed cue retains the Screen/App residual path");
     click_row(&mut f, nodes[0]);
     assert_eq!(changes.borrow().last(), Some(&Some(RowId::from_raw(11))));
+}
+
+struct EditorScreen {
+    host: ScreenHost,
+    nodes: Rc<Cell<Option<[NodeId; 2]>>>,
+    residual: Rc<Cell<usize>>,
+}
+impl Screen for EditorScreen {
+    fn take_rebuild_flag(&mut self) -> bool { false }
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        use crate::widgets::{flex::Flex, text_field::TextField, text_area::TextArea};
+        let column = cx.mount_child(Box::new(Flex::column().with_spacing(8.0)));
+        self.nodes.set(Some([
+            cx.tree.add_child(column, Box::new(TextField::new().with_text("Draft value")), None, 0),
+            cx.tree.add_child(column, Box::new(TextArea::new().with_text("Draft notes").with_fixed_height(64.0)), None, 0),
+        ]));
+        &mut self.host
+    }
+    fn handle_input(&mut self, event: &FusedInputEvent, _: &mut ScreenContext<'_>) -> bool {
+        if matches!(event, FusedInputEvent::KeyDown { key_code: KeyCode::Escape, .. }) {
+            self.residual.set(self.residual.get() + 1);
+        }
+        false
+    }
+}
+
+#[test]
+fn hal328_residual_editor_escape_preserves_focus_occurrence_and_restores_only_on_admitted_input() {
+    use crate::core::appearance::FrameworkAppearanceSnapshot;
+    use crate::core::event::{KeyState, RawButtonState};
+    use crate::widgets::{text_field::TextField, text_area::TextArea};
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut f = BrowserInputOrderFixture::new();
+        f.router.clear_focus(&mut f.tree, f.domains.primary_state_mut());
+        f.domains = InteractionDomains::new();
+        f.app.context.set_theme(theme.clone());
+        let nodes = Rc::new(Cell::new(None));
+        let residual = Rc::new(Cell::new(0));
+        f.app.push_screen(Box::new(EditorScreen { host: ScreenHost::new(), nodes: nodes.clone(), residual: residual.clone() }));
+        f.app.rebuild_active_view(&mut f.tree);
+        f.ticker.begin_frame();
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(&mut f.tree, f.root, Constraints::tight(Size::new(320.0, 160.0)), &theme, &mut f.text, None);
+        }
+        let nodes = nodes.get().unwrap();
+        let facts = |f: &BrowserInputOrderFixture, owner| FrameworkAppearanceSnapshot::capture(&f.domains, WindowId::PRIMARY, &f.tree).unwrap().for_owner(owner);
+        let value = |f: &BrowserInputOrderFixture, node| {
+            let widget = &f.tree.node(node).unwrap().widget;
+            if let Some(field) = widget.as_any().downcast_ref::<TextField>() {
+                (field.text().to_owned(), (field.selection().anchor, field.selection().head))
+            } else {
+                let area = widget.as_any().downcast_ref::<TextArea>().unwrap();
+                (area.text().to_owned(), area.selection_range_for_test())
+            }
+        };
+        for node in nodes {
+            let owner = f.tree.widget_id_for_node(node).unwrap();
+            let mount = f.tree.concrete_mount(owner).unwrap();
+            let rect = f.tree.get_absolute_paint_rect(node).unwrap();
+            for state in [RawButtonState::Pressed, RawButtonState::Released] {
+                dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(),
+                    &mut f.fusion, &mut f.text, RawInputEvent::PointerButton {
+                        window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                        button: PointerButton::Primary, state, position: rect.center(),
+                    });
+            }
+            assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+            let before = value(&f, node);
+            let memory = f.domains.primary_state().focus_manager.last_user_focused();
+            let epoch = f.domains.primary_state().focus_manager.browser_focus_epoch();
+            escape(&mut f, Modifiers::default(), false);
+            assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+            assert!(facts(&f, owner).focus_cue_visible(), "first Escape releases Capture only");
+            // Preserve the independent keyboard-origin fact while suppressing general cue visibility.
+            f.router.note_keyboard_focus_cue(Some(mount.clone()), f.domains.primary_state_mut());
+            escape(&mut f, Modifiers { shift: true, ..Default::default() }, false);
+            escape(&mut f, Modifiers::default(), true);
+            assert!(facts(&f, owner).focus_cue_visible());
+            let prior_residual = residual.get();
+            escape(&mut f, Modifiers::default(), false);
+            assert!(!facts(&f, owner).focus_cue_visible());
+            assert!(f.domains.primary_state().focus_manager.keyboard_focus_cue(&f.tree));
+            assert_eq!(residual.get(), prior_residual);
+            assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+            assert_eq!(f.domains.primary_state().focus_manager.last_user_focused(), memory);
+            assert_eq!(f.domains.primary_state().focus_manager.browser_focus_epoch(), epoch);
+            assert_eq!(f.tree.concrete_mount(owner), Some(mount.clone()));
+            assert_eq!(value(&f, node), before);
+            escape(&mut f, Modifiers::default(), false);
+            assert_eq!(residual.get(), prior_residual + 1, "no-op suppression reaches Screen once");
+            // Hover, theme replacement and a key release cannot invent a new focus occurrence.
+            dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(),
+                &mut f.fusion, &mut f.text, RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                    position: rect.center(), delta: (0.0, 0.0),
+                });
+            f.app.context.set_theme(theme.clone());
+            assert!(!facts(&f, owner).focus_cue_visible());
+            // Accepted explicit focus of the same mount restores presentation without blur/focus.
+            f.router.request_focus_for_widget(&mut f.tree, owner, f.domains.primary_state_mut());
+            assert!(facts(&f, owner).focus_cue_visible());
+            assert_eq!(f.domains.primary_state().focus_manager.browser_focus_epoch(), epoch);
+            escape(&mut f, Modifiers::default(), false);
+            for state in [KeyState::Down, KeyState::Up] {
+                let mut raw = physical_raw_key(KeyCode::Enter, PhysicalKeyCode::Enter, Modifiers::default(), false, None);
+                if let RawInputEvent::Key { state: key_state, .. } = &mut raw { *key_state = state; }
+                dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(), &mut f.fusion, &mut f.text, raw);
+            }
+            assert_eq!(f.domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
+            assert!(facts(&f, owner).focus_cue_visible());
+            assert!(!f.domains.primary_state().focus_manager.navigation_cue_dismissed(&f.tree));
+            escape(&mut f, Modifiers::default(), false);
+            escape(&mut f, Modifiers::default(), false);
+            // A qualified pointer focus assignment of that same owner also restores it.
+            for state in [RawButtonState::Pressed, RawButtonState::Released] {
+                dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(),
+                    &mut f.fusion, &mut f.text, RawInputEvent::PointerButton {
+                        window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                        button: PointerButton::Primary, state, position: rect.center(),
+                    });
+            }
+            assert!(facts(&f, owner).focus_cue_visible());
+            assert_eq!(f.tree.get_absolute_paint_rect(node).unwrap(), rect);
+            assert_eq!(f.tree.concrete_mount(owner), Some(mount));
+            escape(&mut f, Modifiers::default(), false);
+            escape(&mut f, Modifiers::default(), false);
+            for shift in [false, true] {
+                for state in [KeyState::Down, KeyState::Up] {
+                    let mut raw = physical_raw_key(KeyCode::Tab, PhysicalKeyCode::Tab,
+                        Modifiers { shift, ..Default::default() }, false, None);
+                    if let RawInputEvent::Key { state: key_state, .. } = &mut raw { *key_state = state; }
+                    dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(),
+                        &mut f.fusion, &mut f.text, raw);
+                }
+            }
+            assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+            assert!(facts(&f, owner).focus_cue_visible(), "accepted navigation starts an eligible occurrence");
+            assert!(f.domains.primary_state().focus_manager.keyboard_focus_cue(&f.tree));
+        }
+    }
 }
 
 #[test]

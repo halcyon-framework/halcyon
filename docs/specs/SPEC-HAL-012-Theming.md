@@ -2211,3 +2211,43 @@ For ordinary ListView data columns, use the existing resolved text-editor horizo
 TreeView data columns retain their existing aligned editor/data inset. The hierarchy-column title aligns with the depth-zero label lane (after the existing reserved disclosure and icon lane), independent of the currently visible nodes, depth and expansion state. Reuse the body-owned hierarchy geometry inputs; do not offset individual rows, change indentation or add a new column role. Keep measurement and visible title placement consistent. Header and body continue to consume their authoritative column slots without reading each other's transient geometry.
 
 Qualify the actual native Light and Dark rendering and affected retained-state, clipping, editing, resize, sort and hierarchy paths. No new rendering pipeline, layout owner or public appearance API.
+
+## Round slider authority indicator refinement (2026-12-02)
+
+**Status:** Adopted / Binding. The maintainer rejects the conspicuous
+stock round-thumb Focus/Capture perimeter. This narrowly supersedes
+HAL-012 INV-012-NEUTRAL-KEY's perimeter color/width/shape and earlier
+Focus-versus-Capture visual distinction for ordinary stock scalar
+Slider Track and stock RangeSlider Track and its existing round-thumb
+Radial fallback, in both Light and Dark. All actual HAL-328 authority
+facts and other controls remain unchanged.
+
+Keep the exact admitted resting thumb, fine rim, relief, shadow, size,
+track and value geometry. Replace the additional authority perimeter
+with one small, centered, filled neutral circular indicator inside the
+actual painted thumb. Diameter is min(4.0 logical pixels, one quarter
+of the smaller actual painted thumb extent). Center it exactly on the
+existing snapped thumb rect. Use #A6A9AB in Light and #858A8D in Dark,
+as local Theme-owned stock track recipe values. Focus and Capture use
+this same mark; no outer stroke, enlargement, color change, glow or
+extra layout reservation. Lower it using the existing shared
+slider/thumb paint-only code, above the entire active thumb material
+with strict local Z and within its allocation. No new renderer, state
+mirror or public appearance API.
+
+The mark requires actual eligible framework navigation focus or
+keyboard Capture; preserve PointerDriven, residual-Escape suppression,
+disabledness and scalar value-editor exclusion. Mouse hover alone
+cannot create it. During a qualified RangeSlider endpoint drag mark
+the actual dragged endpoint; otherwise use the actual remembered
+keyboard endpoint. Do not mark the other endpoint or both endpoints
+just because the whole range owns Capture. Center drag does not invent
+a new endpoint identity. Preserve explicit configured focus appearances,
+nonstock/disabled paths, scalar Radial and all Bar/Pill materials.
+
+Extend the existing owner tests and real Metal witnesses to verify the
+small center mark in both themes and at 1x, 1.25x and 2x, including
+actual routed endpoint drag, release, keyboard focus/capture and
+Escape, identical resting material outside the mark, correct endpoint
+identity and retained quiet settlement. Do not substitute count-only
+scene assertions for endpoint identity or actual pixels.

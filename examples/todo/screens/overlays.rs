@@ -29,7 +29,18 @@ use halcyon::runtime::actions::{ActionDefinition, ActionExposure, ActionId, Acti
 pub(super) enum MenuCommand {
     Tasks(TaskCommand, TaskTargets),
     Sort(SortField, SortDirection),
-    Theme(bool),
+    Theme(ThemeChoice),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ThemeChoice { Light, Dark, System }
+
+impl ThemeChoice {
+    pub(super) fn selected(app: &halcyon::core::app::AppContext) -> Self {
+        if app.is_system_theme() { Self::System }
+        else if app.theme.is_dark() { Self::Dark }
+        else { Self::Light }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -195,7 +206,7 @@ pub(super) struct PlannerMenu {
 enum MenuFacts {
     Task(Option<(TaskId, bool, Option<String>)>),
     Sort(SortField, SortDirection),
-    Theme(bool),
+    Theme(ThemeChoice),
 }
 
 impl PlannerMenu {
@@ -359,18 +370,20 @@ impl PlannerMenu {
         ])
     }
 
-    pub(super) fn prepare_theme(&mut self, dark: bool) -> Option<Vec<MenuItem>> {
-        let facts = MenuFacts::Theme(dark);
+    pub(super) fn prepare_theme(&mut self, selected: ThemeChoice) -> Option<Vec<MenuItem>> {
+        let facts = MenuFacts::Theme(selected);
         if self.handle.borrow().is_open() || self.prepared.as_ref() == Some(&facts) {
             return None;
         }
         self.prepared = Some(facts);
-        let choices = [(300, "Light".into(), MenuCommand::Theme(false)),
-            (301, "Dark".into(), MenuCommand::Theme(true))];
+        let choices = [(300, "Light".into(), MenuCommand::Theme(ThemeChoice::Light)),
+            (301, "Dark".into(), MenuCommand::Theme(ThemeChoice::Dark)),
+            (302, "System".into(), MenuCommand::Theme(ThemeChoice::System))];
         let mut items = self.prepare(&[&choices]);
         for item in &mut items {
             if let MenuItem::ActionRow { id, icon, .. } = item {
-                *icon = (*id == if dark { 301 } else { 300 }).then_some(IconId::CHECK);
+                let current = match selected { ThemeChoice::Light => 300, ThemeChoice::Dark => 301, ThemeChoice::System => 302 };
+                *icon = (*id == current).then_some(IconId::CHECK);
             }
         }
         Some(items)
@@ -641,6 +654,32 @@ impl Screen for NewTask {
 mod tests {
     use super::*;
     use halcyon::core::math::RectF;
+
+    #[test]
+    fn theme_menu_marks_selected_policy_independently_of_the_palette() {
+        use super::super::super::todo_theme;
+        use halcyon::core::app::AppContext;
+        let mut app = AppContext::new(todo_theme(false));
+        let mut menu = PlannerMenu::new();
+        for (choice, id) in [(ThemeChoice::Light, 300), (ThemeChoice::Dark, 301), (ThemeChoice::System, 302)] {
+            match choice {
+                ThemeChoice::Light => app.set_theme(todo_theme(false)),
+                ThemeChoice::Dark => app.set_theme(todo_theme(true)),
+                ThemeChoice::System => app.follow_system_theme(todo_theme(false), todo_theme(true)),
+            }
+            assert!(choice == ThemeChoice::selected(&app));
+            let items = menu.prepare_theme(ThemeChoice::selected(&app)).unwrap();
+            let labels = items.iter().filter_map(|item| if let MenuItem::ActionRow { label, .. } = item {Some(label.as_str())} else {None}).collect::<Vec<_>>();
+            assert_eq!(labels, ["Light", "Dark", "System"]);
+            let marked = items.iter().filter_map(|item| if let MenuItem::ActionRow { id, icon: Some(IconId::CHECK), .. } = item {Some(*id)} else {None}).collect::<Vec<_>>();
+            assert_eq!(marked, [id]);
+            if choice == ThemeChoice::System { assert!(app.theme.is_dark(), "unknown host retains the existing class while System alone is marked"); }
+            menu.handle.borrow_mut().show(RectF::new(0.0, 0.0, 30.0, 30.0), items);
+            menu.handle.borrow_mut().select(id);
+            assert!(matches!(menu.result(), Some(MenuCommand::Theme(actual)) if actual == choice));
+            assert!(menu.result().is_none());
+        }
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

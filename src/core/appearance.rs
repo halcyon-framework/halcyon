@@ -673,6 +673,7 @@ pub(crate) struct FrameworkAppearanceSnapshot {
     focused_owner: Option<TreeWidgetId>,
     keyboard_mode: KeyboardAuthorityMode,
     navigation_cue_eligible: bool,
+    navigation_cue_dismissed: bool,
     keyboard_focus_cue: bool,
     pointer_capture_owners: Vec<TreeWidgetId>,
     scroll_capture_owner: Option<TreeWidgetId>,
@@ -713,6 +714,7 @@ impl FrameworkAppearanceSnapshot {
             keyboard_mode: state.keyboard_mode,
             navigation_cue_eligible: state.ui_interaction_policy()
                 == crate::core::event::UiInteractionPolicy::NavigationAndCapture,
+            navigation_cue_dismissed: state.focus_manager.navigation_cue_dismissed(tree),
             keyboard_focus_cue: state.focus_manager.keyboard_focus_cue(tree),
             pointer_capture_owners,
             scroll_capture_owner: state
@@ -745,7 +747,8 @@ impl FrameworkAppearanceSnapshot {
             interaction_domain_active: self.active_interaction_domain
                 == Some(self.interaction_domain),
             focused,
-            navigation_cue_eligible: self.navigation_cue_eligible,
+            navigation_cue_eligible: self.navigation_cue_eligible
+                && (!focused || !self.navigation_cue_dismissed),
             keyboard_focus_cue: focused && self.keyboard_focus_cue,
             keyboard_captured: focused && self.keyboard_mode == KeyboardAuthorityMode::Capture,
             pointer_captured: active && self.pointer_capture_owners.contains(&owner),

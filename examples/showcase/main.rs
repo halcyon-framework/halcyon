@@ -1767,6 +1767,40 @@ mod tests {
             pending.extend(tree.children(id));
         };
         assert!(tree.node(button).unwrap().widget().as_any().is::<Button>());
+        let content = tree.parent(button).unwrap();
+        let buttons = tree.children(content);
+        assert_eq!(buttons.len(), 4, "only the four toast commands remain visible");
+        let mut toolbar = content;
+        while !tree.node(toolbar).unwrap().widget().as_any().is::<halcyon::widgets::Toolbar>() {
+            toolbar = tree.parent(toolbar).unwrap();
+        }
+        let scroll = tree.children(toolbar)[0];
+        for width in [900.0, 640.0, 1280.0] {
+            EngineTicker::new(Instant::now()).begin_frame();
+            build_scene_with_appearance(
+                &mut tree, root, Constraints::tight(Size::new(width, 900.0)), &theme, &mut text,
+                &halcyon::core::icons::builtin_registry(), 0, 0.0, &mut TransitionLayer::default(),
+                &mut ActiveLayoutTransitions::default(), None, 1.0, None, None, false,
+                &mut Vec::new(), None, &domains, WindowId::PRIMARY,
+            );
+            assert_eq!(tree.children(content), buttons, "wrapping retains command mounts");
+            let viewport = tree.get_absolute_paint_rect(scroll).unwrap();
+            assert!(viewport.x >= 0.0 && viewport.right() <= width,
+                "the whole toolbar viewport stays inside the actual window: {viewport:?}");
+            for &id in &buttons {
+                let rect = tree.get_absolute_paint_rect(id).unwrap();
+                assert!(rect.x >= viewport.x && rect.right() <= viewport.right() + 0.01);
+                assert!(rect.y >= viewport.y && rect.bottom() <= viewport.bottom() + 0.01);
+                assert_eq!(tree.hit_test(rect.center().x, rect.center().y).unwrap().widget_id,
+                    tree.widget_id_for_node(id).unwrap(), "each actual command remains reachable");
+            }
+            if width == 640.0 {
+                assert!(tree.get_absolute_paint_rect(buttons[3]).unwrap().y
+                    > tree.get_absolute_paint_rect(buttons[0]).unwrap().y,
+                    "constrained commands wrap inside {viewport:?}: {:?}",
+                    buttons.iter().map(|&id| tree.get_absolute_paint_rect(id).unwrap()).collect::<Vec<_>>());
+            }
+        }
         let owner = tree.widget_id_for_node(button).unwrap();
         let pos = tree.get_absolute_paint_rect(button).unwrap().center();
         assert_eq!(tree.hit_test(pos.x, pos.y).unwrap().widget_id, owner);

@@ -1,6 +1,6 @@
 # TODO
 
-TODO is a complete in-memory reference application: a project tree, a provider-sorted task list, contextual task drafts, and ordinary command menus and modals. It starts in Light at 1080 × 660 logical pixels. The Dark switch preserves the current data and draft. It uses the current Halcyon checkout; it is separate from the minimal [registry-first starter](../../docs/guide/getting-started.md).
+TODO is a complete in-memory reference application: a project tree, a provider-sorted task list, contextual task drafts, and ordinary command menus and modals. It starts in Light at 1080 × 660 logical pixels. The sun/moon Theme menu offers Light, Dark and System; theme changes preserve current data and drafts. It uses the current Halcyon checkout; it is separate from the minimal [registry-first starter](../../docs/guide/getting-started.md).
 
 From the repository root, run the native application:
 

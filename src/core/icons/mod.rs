@@ -419,6 +419,36 @@ fn def_briefcase() -> IconDefinition {
 // Registry
 // ============================================================================
 
+fn def_sun() -> IconDefinition {
+    let mut builder = IconBuilder::new(24.0)
+        .arc_stroke(12.0, 12.0, 4.5, 0.0, 180.0, 2.0)
+        .layer(LayerRole::Base)
+        .arc_stroke(12.0, 12.0, 4.5, 180.0, 360.0, 2.0)
+        .layer(LayerRole::Base)
+        .line(12.0, 2.0, 12.0, 4.5, 2.0)
+        .line(12.0, 19.5, 12.0, 22.0, 2.0)
+        .line(2.0, 12.0, 4.5, 12.0, 2.0)
+        .line(19.5, 12.0, 22.0, 12.0, 2.0)
+        .layer(LayerRole::Base);
+    for angle in [45.0_f32, 135.0, 225.0, 315.0] {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        builder = builder.line(12.0 + 7.5 * cos, 12.0 + 7.5 * sin,
+            12.0 + 10.0 * cos, 12.0 + 10.0 * sin, 2.0);
+    }
+    builder.build(IconId::SUN, "sun", IconRole::Action, IconRenderMode::Fill)
+}
+
+fn def_moon() -> IconDefinition {
+    IconBuilder::new(24.0)
+        .arc_stroke(12.0, 12.0, 9.0, -90.0, -360.0, 2.0)
+        .layer(LayerRole::Base)
+        .arc_stroke(21.0, 3.0, 9.0, 90.0, 180.0, 2.0)
+        .layer(LayerRole::Base)
+        .circle(12.0, 3.0, 1.0)
+        .circle(21.0, 12.0, 1.0)
+        .build(IconId::MOON, "moon", IconRole::Action, IconRenderMode::Fill)
+}
+
 /// Construct the registry of built-in icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
@@ -444,6 +474,8 @@ pub fn builtin_registry() -> IconRegistry {
         def_mail(),
         def_briefcase(),
         def_chevron_left(),
+        def_sun(),
+        def_moon(),
     ]));
     IconRegistry::new(defs)
 }

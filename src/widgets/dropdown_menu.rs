@@ -30,6 +30,7 @@ pub struct DropdownMenu {
     id: WidgetInternalId,
     controller: DropdownMenuHandle,
     label: String,
+    trigger_icons: Option<(IconId, IconId)>,
     actions: Vec<MenuItem>,
     action_slots: Vec<MenuItemId>,
     action_projections: Vec<(MenuItemId, Option<ActionProjection>)>,
@@ -57,6 +58,7 @@ impl DropdownMenu {
             id: WidgetInternalId::new(),
             controller,
             label: label.to_string(),
+            trigger_icons: None,
             actions: Vec::new(),
             action_slots: Vec::new(),
             action_projections: Vec::new(),
@@ -68,6 +70,14 @@ impl DropdownMenu {
             sdf_trigger: false,
             sdf_request: Default::default(),
         }
+    }
+
+    /// Replace the trigger's label/caret artwork with an icon resolved from the
+    /// current Light/Dark palette. The constructor label remains its descriptive
+    /// name and the visible fallback if the selected registry icon is missing.
+    pub fn with_icon_trigger(mut self, light: IconId, dark: IconId) -> Self {
+        self.trigger_icons = Some((light, dark));
+        self
     }
 
     pub fn set_actions(&mut self, actions: Vec<MenuItem>) {
@@ -146,6 +156,31 @@ impl DropdownMenu {
         self.overlay.reset_press();
     }
 
+    fn paint_icon_trigger_content(&self, cx: &mut PaintContext, rect: RectF, color: Color, z: u32) {
+        let Some((light, dark)) = self.trigger_icons else { return };
+        let available = (rect.width.min(rect.height) - 4.0).max(0.0);
+        if available == 0.0 { return }
+        cx.scene.begin_clip(rect, None);
+        let id = if cx.theme.is_dark() { dark } else { light };
+        if let Some(icon) = cx.icon_registry.get(id) {
+            let size = IconSize::M.logical_px().min(available);
+            cx.scene.push_icon(icon, rect.x + (rect.width - size) * 0.5,
+                rect.y + (rect.height - size) * 0.5, size, color, z);
+        } else {
+            let font_size = cx.theme.typography.font_size;
+            let mut run = cx.text_engine.shape(&self.label, font_size);
+            let width = (rect.width - 4.0).max(0.0);
+            if run.width > width && run.width > 0.0 {
+                run = cx.text_engine.shape(&self.label, font_size * width / run.width);
+            }
+            cx.scene.push_text_with_backgrounds(&run,
+                rect.x + (rect.width - run.width) * 0.5,
+                rect.y + (rect.height - run.height) * 0.5,
+                color, vec![], z, None);
+        }
+        cx.scene.end_clip();
+    }
+
     fn paint_sdf_trigger(&self, cx: &mut PaintContext, rect: RectF) {
         let request = self.sdf_request_snapshot();
         let material = request
@@ -181,6 +216,9 @@ impl DropdownMenu {
                 Some(key),
             );
         }
+        if self.trigger_icons.is_some() {
+            self.paint_icon_trigger_content(cx, rect, content, 3);
+        } else {
         let trailing = rect.width.min(22.0).max(0.0);
         let seam = crate::core::math::snap_to_physical(rect.x + rect.width - trailing, scale);
         cx.scene
@@ -233,6 +271,7 @@ impl DropdownMenu {
         }
         cx.scene.end_clip();
         cx.scene.end_clip();
+        }
         let border = if enabled && open {
             Some(cx.theme.colors.accents.primary)
         } else if enabled && self.hovered {
@@ -288,7 +327,9 @@ impl Widget for DropdownMenu {
         constraints: Constraints,
         _children: &[NodeId],
     ) -> LayoutResult {
-        let width = if constraints.max_width.is_finite() {
+        let width = if self.trigger_icons.is_some() {
+            TRIGGER_HEIGHT.min(constraints.max_width).max(constraints.min_width)
+        } else if constraints.max_width.is_finite() {
             constraints.max_width
         } else {
             POPUP_MIN_WIDTH
@@ -305,7 +346,7 @@ impl Widget for DropdownMenu {
         paint_trigger_chrome(
             cx,
             rect,
-            &self.label,
+            if self.trigger_icons.is_some() { "" } else { &self.label },
             &TriggerChromeFlags {
                 enabled: !self.disabled,
                 hovered: !self.disabled && self.hovered,
@@ -314,8 +355,13 @@ impl Widget for DropdownMenu {
                 focused: !self.disabled && cx.has_focus_cue(),
                 open: self.controller.borrow().is_open(),
             },
-            &TriggerChromeAdornments { caret: true },
+            &TriggerChromeAdornments { caret: self.trigger_icons.is_none() },
         );
+        if self.trigger_icons.is_some() {
+            let color = if self.disabled { cx.theme.colors.typography.muted }
+                else { cx.theme.colors.list.text };
+            self.paint_icon_trigger_content(cx, rect, color, crate::core::paint::LAYER_CONTENT + 3);
+        }
     }
 
     fn update(&mut self, _: f32, cx: &mut UpdateContext) {

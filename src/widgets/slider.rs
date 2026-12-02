@@ -160,6 +160,19 @@ pub(super) fn paint_stock_track_thumb(
     paint_track_thumb_with_edge(cx, rect, recipe.thumb, recipe.thumb_edge, false, false, shadow_layer + 1);
 }
 
+pub(super) fn paint_stock_track_indicator(
+    cx: &mut PaintContext,
+    thumb: RectF,
+    recipe: crate::core::theme::SliderTrackRecipe,
+    z: ZIndex,
+) {
+    let diameter = 4.0_f32.min(thumb.width.min(thumb.height) * 0.25);
+    if diameter <= 0.0 { return; }
+    let center = thumb.center();
+    let rect = RectF::new(center.x - diameter * 0.5, center.y - diameter * 0.5, diameter, diameter);
+    cx.scene.push_rounded_rect(rect, recipe.thumb_indicator, RoundedCorners::uniform(diameter * 0.5), z, None);
+}
+
 pub(super) fn paint_track_thumb_with_edge(
     cx: &mut PaintContext,
     rect: RectF,
@@ -924,11 +937,11 @@ impl Slider {
         {
             return;
         }
-        if track && cx.theme.slider_track_recipe().is_some() && cx.theme.ordinary_control_focus() {
-            cx.paint_control_focus(
-                target, target.height * 0.5, f32::INFINITY, captured, LAYER_CONTENT + 6,
-            );
-            return;
+        if track && cx.theme.ordinary_control_focus() {
+            if let Some(recipe) = cx.theme.slider_track_recipe() {
+                paint_stock_track_indicator(cx, target, recipe, LAYER_CONTENT + 6);
+                return;
+            }
         }
         let chrome = cx.theme.control_chrome(
             ControlChromeCategory::TrackRange,

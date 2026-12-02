@@ -675,22 +675,7 @@ impl ShowcaseScreen {
         let plot_id = cx.tree.add_child(row_id, Box::new(plot), None, 0);
         cx.tree.set_flex(plot_id, FlexParams::flexible(1.0));
 
-        let provider = cx.register_action_provider(plot_id).expect("the live Plot owns its tools");
-        let toolbar = halcyon::widgets::Toolbar::new()
-            .with_axis(halcyon::core::layout::Axis::Vertical).mount(cx.tree, row_id);
-        cx.tree.set_flex(toolbar.toolbar, FlexParams::new(0.0, 0.0, 0.0));
-        for id in [
-            halcyon::runtime::actions::ActionId::PLOT_TOOL_POINTER,
-            halcyon::runtime::actions::ActionId::PLOT_TOOL_MEASURE,
-            halcyon::runtime::actions::ActionId::PLOT_TOOL_HLINE,
-            halcyon::runtime::actions::ActionId::PLOT_TOOL_RECT,
-        ] {
-            let button = cx.tree.add_child(toolbar.content, Box::new(halcyon::widgets::button::Button::with_text("")), None, 0);
-            cx.bind_action_button(button, halcyon::runtime::actions::ActionExposure::new(
-                halcyon::runtime::actions::ActionKey::unit(id).request(()),
-                halcyon::runtime::actions::ActionTarget::current_subject(provider.clone()),
-            )).expect("toolbar buttons project the actual Plot tool mode");
-        }
+        cx.register_action_provider(plot_id).expect("the live Plot owns its tools");
 
         let ladder = AlignedOrderBook::new(market_detail)
             .with_row_layout(AlignedOrderBookRowLayout::ReadableAnchored)

@@ -1032,6 +1032,7 @@ pub struct FocusManager {
     #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
     browser_focus_epoch: u64,
     keyboard_focus_cue: Option<WidgetMountToken>,
+    dismissed_navigation_cue: Option<WidgetMountToken>,
     pub(crate) interaction_domain_id: InteractionDomainId,
     pub(crate) focus_domains: HashMap<FocusDomainId, FocusDomainRecord>,
     pub(crate) active_focus_domain: Option<FocusDomainId>,
@@ -1061,6 +1062,7 @@ impl FocusManager {
             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             browser_focus_epoch: 0,
             keyboard_focus_cue: None,
+            dismissed_navigation_cue: None,
             interaction_domain_id,
             focus_domains: HashMap::new(),
             active_focus_domain: None,
@@ -1088,14 +1090,44 @@ impl FocusManager {
         })
     }
 
+    pub(crate) fn navigation_cue_dismissed(&self, tree: &WidgetTree) -> bool {
+        self.dismissed_navigation_cue.as_ref().is_some_and(|mount| {
+            self.is_focused(mount.owner()) && mount.is_live() && tree.owns_mount_tree(mount)
+        })
+    }
+
+    pub(crate) fn dismiss_navigation_cue(&mut self, mount: WidgetMountToken) -> bool {
+        if !self.is_focused(mount.owner())
+            || !mount.is_live()
+            || self.dismissed_navigation_cue.as_ref() == Some(&mount)
+        {
+            return false;
+        }
+        self.dismissed_navigation_cue = Some(mount);
+        true
+    }
+
+    pub(crate) fn restore_navigation_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
+        let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live())
+        else {
+            return false;
+        };
+        if self.dismissed_navigation_cue.as_ref() != Some(&mount) {
+            return false;
+        }
+        self.dismissed_navigation_cue = None;
+        true
+    }
+
     /// Input routing can change the cue without transferring semantic focus.
     pub(crate) fn note_keyboard_focus_cue(&mut self, mount: Option<WidgetMountToken>) -> bool {
         let Some(mount) = mount.filter(|mount| self.is_focused(mount.owner()) && mount.is_live())
         else {
             return false;
         };
+        let restored = self.restore_navigation_cue(Some(mount.clone()));
         if self.keyboard_focus_cue.as_ref() == Some(&mount) {
-            return false;
+            return restored;
         }
         self.keyboard_focus_cue = Some(mount);
         true
@@ -1112,6 +1144,7 @@ impl FocusManager {
     ) {
         if self.active_focus_domain != domain || self.focused != owner {
             self.keyboard_focus_cue = None;
+            self.dismissed_navigation_cue = None;
             #[cfg(any(target_arch = "wasm32", target_os = "ios", test))]
             self.advance_browser_focus_epoch();
         }
@@ -1129,6 +1162,7 @@ impl FocusManager {
         }
         self.focused = new_focus;
         self.keyboard_focus_cue = None;
+        self.dismissed_navigation_cue = None;
     }
 
     /// SPEC-HAL-038: Check if a specific widget is currently focused.
@@ -1157,6 +1191,7 @@ impl FocusManager {
             self.advance_browser_focus_epoch();
             self.focused = Some(id);
             self.keyboard_focus_cue = None;
+            self.dismissed_navigation_cue = None;
             self.last_user_focused = Some(id);
             (old, Some(id))
         }
@@ -1172,6 +1207,7 @@ impl FocusManager {
             self.advance_browser_focus_epoch();
         }
         self.keyboard_focus_cue = None;
+        self.dismissed_navigation_cue = None;
         self.focused.take()
     }
 

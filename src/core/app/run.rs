@@ -314,6 +314,9 @@ impl App {
             }));
         }
         let mut app_context = AppContext::from_config(&self.config);
+        if let Some(scheme) = window.theme() {
+            app_context.observe_system_color_scheme(scheme.into());
+        }
         app_context.ui_waker = Some(ui_waker);
         app_context.ui_scale = UiScaleState::initial(self.config.ui_scale);
         app_context.ui_scale_runtime = true;
@@ -2863,6 +2866,17 @@ impl App {
                                 }
                             }
 
+                            return;
+                        }
+
+                        if let WinitWindowEvent::ThemeChanged(scheme) = &win_event {
+                            if window_id == window.id()
+                                && app_root.context.observe_system_color_scheme((*scheme).into())
+                            {
+                                pending_render = true;
+                                ticker.notify_reason(FrameReason::Forced);
+                                window.request_redraw();
+                            }
                             return;
                         }
 

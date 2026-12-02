@@ -24,8 +24,6 @@ use std::io::Write;
 fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
     use crate::core::appearance::InputSurfaceAppearance;
     use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
-    use crate::runtime::actions::ActionId;
-
     fn leaves<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
         for node in nodes {
             match node {
@@ -81,6 +79,8 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
             let mut text = FontManagerTextEngine::new_with_system_ui();
             let mut domains = InteractionDomains::new();
             let mut router = EventRouter::new();
+            let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+            let mut fusion = InputFusion::new();
             let icons = builtin_registry();
             let bounds = Constraints::tight(Size::new(width as f32, height as f32));
             let mut frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
@@ -108,8 +108,14 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                         router.request_focus_for_widget(&mut tree, owners[index], domains.primary_state_mut());
                         assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[index]));
                     } else if state == 2 {
-                        assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(root),
-                            domains.primary_state_mut(), &mut text, None));
+                        for state in [RawButtonState::Pressed, RawButtonState::Released] {
+                            dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
+                                &mut fusion, &mut text, RawInputEvent::PointerButton {
+                                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                                    button: PointerButton::Primary, state, position: geometry[index].center(),
+                                });
+                        }
+                        assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Capture);
                     }
                     if state > 0 {
                         frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
@@ -145,13 +151,51 @@ fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
                         assert!(!quiet.scene_built && !quiet.needs_next_frame, "a static face needs no continuous work");
                     }
                 }
+                // The original App/session intake, not a local editor or paint flag, owns both Escapes.
+                let focus_epoch = domains.primary_state().focus_manager.browser_focus_epoch();
+                let focus_memory = domains.primary_state().focus_manager.last_user_focused();
+                for press in 0..2 {
+                    for state in [KeyState::Down, KeyState::Up] {
+                        dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
+                            &mut fusion, &mut text, RawInputEvent::Key {
+                                window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Escape,
+                                physical_key: PhysicalKeyCode::Escape, reservation: None, state,
+                                repeat: false, modifiers: Modifiers::default(),
+                            });
+                    }
+                    assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+                    assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[index]));
+                    assert_eq!(domains.primary_state().focus_manager.browser_focus_epoch(), focus_epoch);
+                    assert_eq!(domains.primary_state().focus_manager.last_user_focused(), focus_memory);
+                    frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+                    assert!(frame.scene_built && !tree.node(node).unwrap().dirty_layout);
+                    last_scene = frame.scene_root.clone();
+                    let face = face(&frames.local_fragment(owners[index]).unwrap());
+                    let colors = match (dark, press == 0) {
+                        (false, false) => [0xffffff, 0xf2f4f5], (false, true) => [0xffffff, 0xffffff],
+                        (true, false) => [0x272829, 0x1d1f20], (true, true) => [0x323536, 0x292b2d],
+                    }.map(Color::from_hex);
+                    assert_eq!(face.gradient.stops.first().unwrap().color, colors[0]);
+                    assert_eq!(face.gradient.stops.last().unwrap().color, colors[1]);
+                    let rgba = render(last_scene.clone());
+                    let x = ((face.rect.right() - 10.0) * scale).floor() as usize;
+                    let y = ((face.rect.y + face.rect.height * 0.75) * scale).floor() as usize;
+                    let t = (((y as f32 + 0.5) / scale - face.rect.y) / face.rect.height).clamp(0.0, 1.0);
+                    let expected = colors[0].lerp(colors[1], t);
+                    let expected = [expected.r, expected.g, expected.b].map(encoded);
+                    let offset = (y * (width as f32 * scale) as usize + x) * 4;
+                    assert!(rgba[offset..offset+3].iter().zip(expected).all(|(a,b)| a.abs_diff(b) <= 1));
+                    let quiet = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+                    assert!(!quiet.scene_built && !quiet.needs_next_frame);
+                    assert_eq!(tree.concrete_mount(owners[index]), Some(mounts[index].clone()));
+                    assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), geometry[index]);
+                }
                 router.clear_focus(&mut tree, domains.primary_state_mut());
                 frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
                 assert!(frame.scene_built);
                 last_scene = frame.scene_root;
             }
             assert_eq!(render(last_scene.clone()), idle, "rest is restored after real authority loss");
-            let mut fusion = InputFusion::new();
             for enabled in [false, true] {
                 tree.request_widget_enabled(ids[0], enabled).unwrap();
                 let report = settle_test_widget_availability(&mut tree, &mut router, &mut fusion,
@@ -240,6 +284,18 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
                 {
                     out.push((border.rect, border.border_color, border.border_width, clip.unwrap()));
                 }
+                _ => {}
+            }
+        }
+    }
+
+    fn center_marks(nodes: &[SceneNode], out: &mut Vec<(RectF, Color)>) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(n) => center_marks(&n.children, out),
+                SceneNode::Clip(n) => center_marks(&n.children, out),
+                SceneNode::RoundedRect(n) if matches!(n.z_index, 8 | 11) && n.rect.width <= 4.0 =>
+                    out.push((n.rect, n.color)),
                 _ => {}
             }
         }
@@ -598,6 +654,76 @@ fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
             let owner = tree.widget_id_for_node(node).unwrap();
             router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
             let focused = make_frame(&mut frames, &mut tree, &domains, &mut text);
+            if node == ids[3] || node == range {
+                let expected = if dark { [0x85,0x8a,0x8d] } else { [0xa6,0xa9,0xab] };
+                let marks_for = |frames: &RetainedSceneTestHarness| {
+                    let mut marks=Vec::new();center_marks(&frames.local_fragment(owner).unwrap(), &mut marks);
+                    assert_eq!(marks.len(),1);marks[0]
+                };
+                let thumbs_for = |frames: &RetainedSceneTestHarness| {
+                    let mut ramps=Vec::new();gradients(&frames.local_fragment(owner).unwrap(), &mut ramps);
+                    let mut thumbs=ramps.iter().filter(|n|matches!(n.z_index,6|9)&&n.gradient.stops.len()==2&&n.rect.width==n.rect.height)
+                        .map(|n|n.rect).collect::<Vec<_>>();thumbs.sort_by(|a,b|a.x.total_cmp(&b.x));thumbs
+                };
+                let check_pixel = |pixels: &[u8], mark: RectF| {
+                    let center=mark.center();let i=(((center.y*scale).floor() as usize)*physical_width+(center.x*scale).floor() as usize)*4;
+                    assert!(pixels[i..i+3].iter().zip(expected).all(|(a,b)|a.abs_diff(b)<=1),
+                        "{name} {scale}x actual center mark {:?}",&pixels[i..i+3]);
+                };
+                let (mark,color)=marks_for(&frames);let thumbs=thumbs_for(&frames);
+                let same_center=|mark: RectF,thumb: RectF| {
+                    // Rect center arithmetic may differ by one f32 ULP; physical identity cannot.
+                    assert!((mark.center().x-thumb.center().x).abs()<0.0001);
+                    assert!((mark.center().y-thumb.center().y).abs()<0.0001);
+                    for (a,b) in [(mark.center().x,thumb.center().x),(mark.center().y,thumb.center().y)] {
+                        assert_eq!((a*scale).round(),(b*scale).round());
+                    }
+                };
+                same_center(mark,thumbs[0]);
+                assert_eq!(mark.width,4.0_f32.min(thumbs[0].width*0.25));
+                assert_eq!(color,Color::from_hex(if dark{0x858a8d}else{0xa6a9ab}));
+                let focused_pixels=render(&mut renderer,focused);check_pixel(&focused_pixels,mark);
+                outside_clip_unchanged(&rgba,&focused_pixels,mark.expand(1.0/scale));
+                let mut app=AppRoot::new(AppContext::new(theme.clone()),root);let mut fusion=InputFusion::new();
+                let key=|app:&mut AppRoot,tree:&mut WidgetTree,router:&mut EventRouter,domains:&mut InteractionDomains,text:&mut FontManagerTextEngine,fusion:&mut InputFusion,code,physical| {
+                    for state in [KeyState::Down,KeyState::Up] {
+                        dispatch_physical_raw(app,tree,router,domains.primary_state_mut(),fusion,text,
+                            RawInputEvent::Key{window_id:WindowId::PRIMARY,time:Instant::now(),key_code:code,
+                                physical_key:physical,reservation:None,state,repeat:false,modifiers:Default::default()});
+                    }
+                };
+                key(&mut app,&mut tree,&mut router,&mut domains,&mut text,&mut fusion,KeyCode::Enter,PhysicalKeyCode::Enter);
+                assert_eq!(domains.primary_state().keyboard_mode,KeyboardAuthorityMode::Capture);
+                let captured=make_frame(&mut frames,&mut tree,&domains,&mut text);
+                assert_eq!(marks_for(&frames),(mark,color));
+                assert_eq!(render(&mut renderer,captured),focused_pixels,"Capture does not change thumb or mark material");
+                if node==range {
+                    for endpoint in [1,0] {
+                        let point=thumbs_for(&frames)[endpoint].center();
+                        for state in [RawButtonState::Pressed,RawButtonState::Released] {
+                            dispatch_physical_raw(&mut app,&mut tree,&mut router,domains.primary_state_mut(),&mut fusion,&mut text,
+                                RawInputEvent::PointerButton{window_id:WindowId::PRIMARY,time:Instant::now(),device:PointerDevice::Mouse,
+                                    button:PointerButton::Primary,state,position:point});
+                            let frame=make_frame(&mut frames,&mut tree,&domains,&mut text);
+                            let (mark,_)=marks_for(&frames);
+                            same_center(mark,thumbs_for(&frames)[endpoint]);
+                            let pixels=render(&mut renderer,frame);check_pixel(&pixels,mark);
+                        }
+                    }
+                }
+                key(&mut app,&mut tree,&mut router,&mut domains,&mut text,&mut fusion,KeyCode::Escape,PhysicalKeyCode::Escape);
+                assert_eq!(domains.primary_state().keyboard_mode,KeyboardAuthorityMode::Navigation);
+                make_frame(&mut frames,&mut tree,&domains,&mut text);let _=marks_for(&frames);
+                key(&mut app,&mut tree,&mut router,&mut domains,&mut text,&mut fusion,KeyCode::Escape,PhysicalKeyCode::Escape);
+                let dismissed=make_frame(&mut frames,&mut tree,&domains,&mut text);
+                let mut marks=Vec::new();center_marks(&frames.local_fragment(owner).unwrap(),&mut marks);assert!(marks.is_empty());
+                let _=render(&mut renderer,dismissed);
+                let quiet=make_frame(&mut frames,&mut tree,&domains,&mut text);
+                assert!(!quiet.scene_built&&!quiet.needs_next_frame);
+                router.clear_focus(&mut tree,domains.primary_state_mut());
+                make_frame(&mut frames,&mut tree,&domains,&mut text);
+                continue;
+            }
             let mut marks = Vec::new();
             focus_outlines(&focused.scene_root, None, &mut marks);
             assert_eq!(marks.len(), 1);
@@ -961,6 +1087,38 @@ fn default_input_perimeters_real_metal() {
                     &theme, text, &icons, domains, WindowId::PRIMARY,
                 );
                 assert!(frame.scene_built);
+                if stage == "idle" {
+                    fn inspect(nodes: &[SceneNode], width: f32, one_px: f32) -> (bool, usize) {
+                        let (mut continuous_face, mut separate_frames) = (false, 0);
+                        for node in nodes {
+                            let children = match node {
+                                SceneNode::Clip(n) => Some(n.children.as_ref()),
+                                SceneNode::Scroll(n) => Some(n.children.as_ref()),
+                                SceneNode::RetainedFragment(n) => Some(n.children.as_ref()),
+                                SceneNode::Layer(n) => Some(n.children.as_ref()),
+                                SceneNode::GradientRect(n) => {
+                                    continuous_face |= n.rect.width >= width - 4.0 * one_px;
+                                    None
+                                }
+                                SceneNode::BorderRect(_) => { separate_frames += 1; None }
+                                _ => None,
+                            };
+                            if let Some(children) = children {
+                                let (face, frames) = inspect(children, width, one_px);
+                                continuous_face |= face;
+                                separate_frames += frames;
+                            }
+                        }
+                        (continuous_face, separate_frames)
+                    }
+                    let spin = ids[4];
+                    let owner = tree.widget_id_for_node(spin).unwrap();
+                    let fragment = frames.local_fragment(owner).unwrap();
+                    let (continuous_face, separate_frames) = inspect(&fragment,
+                        tree.get_absolute_paint_rect(spin).unwrap().width, 1.0 / scale);
+                    assert!(continuous_face, "one stock SpinBox gradient spans the complete body");
+                    assert_eq!(separate_frames, 0, "no independently framed numeric compartment");
+                }
                 let mut scene = SceneGraph::new();
                 scene.clear_color = theme.colors.surfaces.base0.into();
                 scene.root = frame.scene_root;
@@ -992,29 +1150,33 @@ fn default_input_perimeters_real_metal() {
             assert_ne!(expected[1], expected[2]);
             let choice_edge = edge(&idle, choice_rect);
             assert_eq!(choice_edge[0], expected[0], "matching standalone outer frame");
-            for (name, choice) in expected[1..].iter().zip(&choice_edge[1..]) {
+            // Text editors have their own HAL012 face; only the one-physical-pixel
+            // inner band belongs to the common TextField/Choice perimeter.
+            for (name, choice) in expected[1..2].iter().zip(&choice_edge[1..2]) {
                 // R-012's bounded display-space dither depends on physical position.
                 assert!(name.iter().zip(choice).all(|(a, b)| a.abs_diff(*b) <= 1));
             }
-            let mut matching = vec![("date", date_rect), ("tags", tags_rect), ("notes", notes_rect), ("time", time_rect)];
+            let mut matching = vec![("date", date_rect, false), ("tags", tags_rect, false),
+                ("notes", notes_rect, true), ("time", time_rect, false)];
             if !dark {
-                matching.push(("calendar", calendar_rect));
+                matching.push(("calendar", calendar_rect, false));
             }
-            for (name, rect) in matching {
+            for (name, rect, text_editor_face) in matching {
                 let pixels = edge(&idle, rect);
                 assert_eq!(pixels[0], expected[0], "{name} outer edge at {scale}x");
                 {
-                    // Compare the actual AA-composited ramp at the equivalent
-                    // physical-row phase of the TextField, allowing its dither.
+                    // The common band follows TextField; ordinary input faces
+                    // follow Choice and writable TextArea follows TextField.
                     let y = px(rect.y + rect.height * 0.5) as f32 + 0.5;
                     for inset in 1..=2 {
+                        let reference = if inset == 2 && !text_editor_face { choice_rect } else { name_rect };
                         let source_top = (px(rect.y) + inset) as f32;
                         let source_height = (px(rect.bottom()) - px(rect.y) - 2 * inset) as f32;
                         let phase = (y - source_top) / source_height;
-                        let name_top = px(name_rect.y) + inset;
-                        let name_height = px(name_rect.bottom()) - px(name_rect.y) - 2 * inset;
+                        let name_top = px(reference.y) + inset;
+                        let name_height = px(reference.bottom()) - px(reference.y) - 2 * inset;
                         let row = name_top as f32 + phase * name_height as f32 - 0.5;
-                        let x = px(name_rect.x) + inset;
+                        let x = px(reference.x) + inset;
                         let low = pixel(&idle, x, row.floor() as usize);
                         let high = pixel(&idle, x, row.ceil() as usize);
                         let actual = pixels[inset];
@@ -1147,8 +1309,20 @@ fn default_input_perimeters_real_metal() {
             for rect in [date_rect, tags_rect, notes_rect] {
                 assert_eq!(edge(&disabled, rect)[0], disabled_edge[0]);
                 if dark {
-                    assert_eq!(&edge(&disabled, rect)[..2], &[disabled_edge[0]; 2],
-                        "the existing emphasized disabled perimeter spans both physical pixels");
+                    // The outer pixel keeps the disabled edge role. The next
+                    // physical pixel is the adopted directional inner band,
+                    // not a second copy of the old flat fallback's edge color.
+                    let y = px(rect.y + rect.height * 0.5) as f32 + 0.5;
+                    let phase = (y - (px(rect.y) + 1) as f32)
+                        / (px(rect.bottom()) - px(rect.y) - 2) as f32;
+                    let row = (px(name_rect.y) + 1) as f32
+                        + phase * (px(name_rect.bottom()) - px(name_rect.y) - 2) as f32 - 0.5;
+                    let low = pixel(&disabled, px(name_rect.x) + 1, row.floor() as usize);
+                    let high = pixel(&disabled, px(name_rect.x) + 1, row.ceil() as usize);
+                    let actual = edge(&disabled, rect)[1];
+                    assert!(actual.iter().zip(low.into_iter().zip(high)).all(|(a, (lo, hi))|
+                        *a >= lo.min(hi).saturating_sub(1) && *a <= lo.max(hi).saturating_add(1)));
+                    assert_ne!(actual, disabled_edge[0], "disabled stock inner band stays distinct");
                 }
             }
             assert_eq!(ids.map(|id| tree.get_absolute_paint_rect(id).unwrap()), rects);

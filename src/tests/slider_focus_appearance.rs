@@ -131,6 +131,10 @@ fn collect_presentation(
                     presentation.indicator_color = Some(handle.color);
                 }
             }
+            SceneNode::RoundedRect(mark) if mark.z_index == crate::core::paint::LAYER_CONTENT + 6 => {
+                presentation.cues.push(FocusCue { rect: mark.rect, color: mark.color, width: 0.0,
+                    radius: mark.radius, clips: clips.clone(), z_index: mark.z_index });
+            }
             SceneNode::BorderRect(border) if border.z_index >= LAYER_FOCUS => {
                 presentation.cues.push(FocusCue {
                     rect: border.rect,
@@ -318,13 +322,14 @@ fn slider_focus_appearance_capture_modulates_the_existing_shape() {
             assert_eq!(captured.track_fill, resting.track_fill);
             assert_eq!(captured.cues.len(), 1);
             assert_eq!(focused.cues.len(), 1);
-            assert_eq!(focused.cues[0].color, Color::from_hex(0x77797b));
-            assert_eq!(captured.cues[0].color, Color::from_hex(0x55585b));
-            assert_eq!(captured.cues[0].width, focused.cues[0].width + 1.0);
+            assert_eq!(focused.cues[0].color, Color::from_hex(0xa6a9ab));
+            assert_eq!(captured.cues, focused.cues);
             for cue in [&focused.cues[0], &captured.cues[0]] {
-                assert_eq!(cue.rect, idle);
-                assert_eq!(cue.radius, idle.height / 2.0);
-                assert_eq!(cue.clips.last(), Some(&idle));
+                assert_eq!(cue.rect.center(), idle.center());
+                assert_eq!(cue.rect.width, 4.0_f32.min(idle.height * 0.25));
+                assert_eq!(cue.radius, cue.rect.width / 2.0);
+                assert_eq!(cue.width, 0.0);
+                assert!(cue.z_index > captured.indicator_z.unwrap());
             }
         } else if style == TrackDisplayStyle::Radial {
             assert!(captured.cues.is_empty());
@@ -392,11 +397,13 @@ fn slider_focus_appearance_endpoint_growth_preserves_center_and_track() {
         assert!(active.left() >= bounds.left() && active.right() <= bounds.right());
         assert!(active.top() >= bounds.top() && active.bottom() <= bounds.bottom());
         assert_eq!(captured.cues.len(), 1);
-        assert_eq!(captured.cues[0].color, Color::from_hex(0xbcc2c4));
-        assert!((captured.cues[0].width * 1.5 - 2.0).abs() < 0.001);
+        assert_eq!(captured.cues[0].color, Color::from_hex(0x858a8d));
+        assert_eq!(captured.cues[0].width, 0.0);
         let cue = captured.cues[0].rect;
         assert!(cue.left() >= bounds.left() && cue.right() <= bounds.right());
-        assert_eq!(cue, active);
+        assert!((cue.center().x-active.center().x).abs()<0.0001);
+        assert!((cue.center().y-active.center().y).abs()<0.0001);
+        assert_eq!(cue.width,4.0_f32.min(active.height*0.25));
     }
 }
 

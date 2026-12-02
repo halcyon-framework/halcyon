@@ -621,7 +621,10 @@ impl ShowcaseScreen {
             2,
         );
         let toast_row = halcyon::widgets::Toolbar::new()
-            .with_attached_edge(None).mount(cx.tree, button_row_b).content;
+            .with_overflow(halcyon::widgets::ToolbarOverflow::Wrap)
+            .with_attached_edge(None).mount(cx.tree, button_row_b);
+        cx.tree.set_flex(toast_row.toolbar, FlexParams::flexible(1.0));
+        let toast_row = toast_row.content;
         let toast_button_host = cx
             .tree
             .add_child(toast_row, Box::new(Label::new("")), None, 0);
@@ -636,9 +639,6 @@ impl ShowcaseScreen {
             cx.tree.replace_widget_only(toast_button_host, Box::new(toast));
             cx.bind_action_button(toast_button_host, menu::toast_action(menu::PUSH_TOAST))
                 .expect("Push Toast mounts one ordinary Button");
-            let toggle = cx.tree.add_child(toast_row, Box::new(Button::with_text("")), None, 0);
-            cx.bind_action_button(toggle, menu::toast_action(menu::TOGGLE_TOAST_ENABLED))
-                .expect("the toolbar toggle shares the Showcase command owner");
         } else {
             // Embedded compositions delegate app command ownership to their host.
             cx.tree.replace_widget_only(

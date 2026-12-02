@@ -1596,3 +1596,61 @@ focus, or bypass a modal. HAL-020B defines the narrow completed
 chooser-dismissal continuation, not permission to leak an action
 through a still-blocking overlay. Existing pointer/touch, editor
 transactions and availability cancellation remain unchanged.
+
+## Residual Navigation Escape: dismiss the focus cue (2026-12-02)
+
+**Status:** Adopted / Binding. The maintainer requires Escape to dismiss
+navigation-focus presentation without discarding the actual focused owner.
+This qualifies the root-scope no-op clauses of HAL-328 sections 2.1/6 and
+HAL-176 sections 5.2/10/11 only as follows.
+
+A Capture Escape still releases Capture alone, preserving the current
+focus, value, draft and focus memory. The next distinct admitted,
+unmodified, non-repeat Escape KeyDown in root Navigation, when the
+navigation cue is visible, dismisses that cue. This is not a timed
+double-key gesture. Preserve all existing higher-priority physical-key,
+pointer-session, Capture, scope, modal/overlay and section 21 ListView
+row-dismissal behavior. Only after those owners decline, in the ordinary
+qualified no-modal/no-overlay residual route, may the engine suppress the
+current live focused owner's navigation cue. Reuse section 21's existing
+residual input and mount qualification. An actual cue dismissal consumes
+the event once through existing Escape settlement; if no cue can be
+dismissed, preserve the existing Screen/App residual path. PointerDriven
+remains unchanged.
+
+FocusManager owns the suppression for the exact current focus occurrence
+and its lifecycle. It is not a new keyboard authority mode, an empty
+focus, a change to focus memory, an application interaction-policy
+replacement, a widget flag or a Theme input. Retain the actual focus,
+last user focus, scope, browser focus epoch, semantic selection and
+value. Do not emit blur/focus callbacks or clear the focused target.
+Publish the owner-qualified presentation through the existing immutable
+FrameworkAppearanceSnapshot/Facts, preserving the independent
+keyboard-origin cue and Capture facts. Ordinary and keyboard-only
+navigation cues respect the suppression; actual Capture always has its
+required cue. Consumers of navigation-focus presentation, including
+ordinary editor face and perimeter, use the same qualified result.
+Preserve independent selected-value, row-selection, hover, validation and
+availability presentation.
+
+An actual newly focused occurrence, accepted explicit focus/navigation
+or activation of the current owner, qualified pointer focus assignment
+(including the same owner), or Capture re-entry restores cue eligibility
+under the existing interaction policy. Use the existing focus/mount and
+accepted keyboard/pointer owner transitions. Mere repaint, hover,
+unrelated input, key release, repeat Escape, theme replacement or a
+stale mount cannot restore it. Clear retired suppression on existing
+focus/domain lifecycle boundaries; do not transfer it to a successor.
+The existing appearance dependency path must invalidate the affected
+owner on suppression/restoration without layout, focus reconstruction,
+unrelated repaint or persistent frame demand.
+
+Verify the actual App/session routed pointer-to-editor Capture, first
+Escape (Navigation with visible focus), second Escape (same owner and
+focus memory, idle face and perimeter), no-op repeated dismissal, and
+navigation/activation/pointer restoration. Include TextField and TextArea
+in both themes, actual retained scene and nearest Metal pixel evidence.
+Preserve existing modal, popup, nested scope, relative/pointer session,
+ListView residual row and PointerDriven precedence; no new generic key
+interceptor or synthetic input route. This is a framework appearance
+authority correction, not a local editor repaint workaround.

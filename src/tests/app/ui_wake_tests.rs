@@ -1,6 +1,45 @@
     use super::*;
 
     #[test]
+    fn theme_menu_system_policy_preserves_unknown_and_explicit_authority() {
+        let mut light = Theme::light();
+        light.geometry.color_picker.swatch_width = 31.0;
+        let mut dark = Theme::dark();
+        dark.geometry.color_picker.swatch_width = 37.0;
+        let mut app = AppContext::new(Theme::dark());
+        assert_eq!(app.system_color_scheme(), None);
+        assert!(!app.is_system_theme());
+        app.follow_system_theme(light.clone(), dark.clone());
+        assert!(app.is_system_theme() && app.theme.is_dark());
+        assert_eq!(app.system_color_scheme(), None, "unknown is not fabricated as Dark");
+        assert_eq!(app.theme.geometry.color_picker.swatch_width, 37.0);
+        assert!(app.take_theme_changed());
+        assert!(!app.observe_system_color_scheme(SystemColorScheme::Dark));
+        assert!(!app.take_theme_changed(), "first matching fact does not repaint an unchanged palette");
+        assert!(app.observe_system_color_scheme(SystemColorScheme::Light));
+        assert!(!app.theme.is_dark());
+        assert_eq!(app.theme.geometry.color_picker.swatch_width, 31.0);
+        assert!(app.take_theme_changed());
+        assert!(!app.observe_system_color_scheme(SystemColorScheme::Light));
+        assert!(!app.take_theme_changed());
+        app.set_theme(dark.clone());
+        assert!(!app.is_system_theme());
+        assert!(app.take_theme_changed());
+        assert!(!app.observe_system_color_scheme(SystemColorScheme::Dark));
+        assert!(!app.observe_system_color_scheme(SystemColorScheme::Light));
+        assert!(!app.take_theme_changed());
+        assert!(app.theme.is_dark(), "explicit palette survives host observations");
+        app.follow_system_theme(light, dark);
+        assert_eq!(app.system_color_scheme(), Some(SystemColorScheme::Light));
+        assert!(!app.theme.is_dark());
+        assert!(app.is_system_theme() && app.take_theme_changed());
+        assert!(app.observe_system_color_scheme(SystemColorScheme::Dark));
+        assert!(app.theme.is_dark() && app.take_theme_changed());
+        assert!(!app.observe_system_color_scheme(SystemColorScheme::Dark));
+        assert!(!app.take_theme_changed());
+    }
+
+    #[test]
     fn stale_projection_withdrawal_repaints_only_its_retained_local_fragment() {
         use crate::core::layout::{Alignment, EdgeInsets, FlexParams};
         use crate::widgets::{button::Button, fixed_spacer::FixedSpacer, flex::Flex};

@@ -3,7 +3,7 @@ use crate::core::icons::builtin_registry;
 use std::collections::HashSet;
 
 // Expected public inventory, in registry order.
-const BUILTIN_IDS: [IconId; 20] = [
+const BUILTIN_IDS: [IconId; 23] = [
     IconId::CLOSE,
     IconId::CHEVRON_RIGHT,
     IconId::CHEVRON_DOWN,
@@ -24,7 +24,28 @@ const BUILTIN_IDS: [IconId; 20] = [
     IconId::GLOBE,
     IconId::MAIL,
     IconId::BRIEFCASE,
+    IconId::CHEVRON_LEFT,
+    IconId::SUN,
+    IconId::MOON,
 ];
+
+#[test]
+fn theme_menu_sun_moon_have_stable_valid_monochrome_geometry() {
+    use crate::core::icon::{IconRenderMode, LayerRole, validate_icon};
+    let registry = builtin_registry();
+    for (id, name, number) in [(IconId::SUN, "sun", 22), (IconId::MOON, "moon", 23)] {
+        let icon = registry.get(id).unwrap();
+        assert_eq!(id.0, number);
+        assert_eq!(icon.name, name);
+        assert_eq!(icon.default_mode, IconRenderMode::Fill);
+        assert!(icon.layers.iter().all(|layer| layer.role == LayerRole::Base));
+        validate_icon(icon).unwrap();
+        for layer in &icon.layers {
+            let bounds = layer.path.bounds();
+            assert!(bounds.x >= 0.0 && bounds.y >= 0.0 && bounds.right() <= 24.0 && bounds.bottom() <= 24.0);
+        }
+    }
+}
 
 fn builtin_definitions(registry: &IconRegistry) -> impl Iterator<Item = &IconDefinition> {
     BUILTIN_IDS.into_iter().map(|id| {
