@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ListView navigation after Escape** — Clear row focus and selection without moving the viewport. The next relative navigation resumes from the dismissed row in the current order.
 - **ColorPicker materials and lifecycle** — Refine the stock Light and Dark shell, swatch, markers and Cancel/OK faces; preserve window-popup visibility, cancel uncommitted dismissal exactly once, and isolate simultaneous SV shader parameters without changing HSV math.
 
 - **TODO theme toolbar** — Replace the tour with a compact sun/moon action menu, align the command group to the trailing edge, and offer Light, Dark and opt-in System appearance through the App's observed primary-window color scheme. Existing explicit theme selection and text menu triggers remain supported.

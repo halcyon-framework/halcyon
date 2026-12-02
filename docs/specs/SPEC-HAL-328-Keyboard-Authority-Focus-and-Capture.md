@@ -1654,3 +1654,53 @@ Preserve existing modal, popup, nested scope, relative/pointer session,
 ListView residual row and PointerDriven precedence; no new generic key
 interceptor or synthetic input route. This is a framework appearance
 authority correction, not a local editor repaint workaround.
+
+## Residual ListView dismissal: relative navigation continuity (2026-12-02)
+
+**Status:** Adopted / Binding refinement of section 21. The maintainer
+reports that Shift+j/k or Shift+arrow range selection followed by Escape
+can cause an unexpected jump to a list boundary. The original row
+dismissal, empty focused-row notification, independent TODO inspector
+dismissal and draft retention remain required. Do not retain live
+row focus merely to work around navigation restart.
+
+At the existing admitted ListView residual operation, preserve the
+previous valid focused RowId as an inert navigation continuation
+origin before clearing selection, range session/anchor and live
+row-axis focus. This is a private optional identity in the existing
+ListViewCore row navigation owner, not another focus, selection,
+range anchor, application current task, activation target or
+persisted visible index. No public API or generic selection-reducer
+semantics change. Escape itself emits no new reveal request or
+implicit navigation; the settled viewport remains stable except
+ordinary geometric clamping required by a genuine extent change.
+
+For the next admitted relative row navigation (Up/Down, j/k and
+PageUp/PageDown, including existing admitted modifier variants),
+use the valid continuation origin resolved against current provider
+order when live row focus is absent. Move by the usual delta/page
+from that identity, then perform the existing policy-interpreted
+selection/focus action. A new range starts under the existing
+cleared-range semantics; do not restore the old selected keys or
+anchor. Explicit Home/End retain their absolute meaning. A new
+actual row focus supersedes the continuation. Repeated dismissal
+with no row state, cue suppression, paint, hover, and pure
+virtualization do not create or consume it. Retire on widget focus
+exit, remount, explicit non-dismissal focus clear, or invalidated
+identity; never substitute a stale index. When no valid continuation
+exists use existing cold-navigation behavior.
+
+First reproduce the actual TODO sequence through the ordinary
+App/raw-input path, distinguishing the Escape frame from the next
+relative key and any inspector/layout/scroll settlement. The observed
+boundary restart in compute_new_focus is concrete source behavior,
+not proof that it is the only cause of the reported symptom. Correct
+any demonstrated immediate scroll/cursor jump at its existing
+owner, without a TODO-only key interception or a scroll-reset
+workaround. Preserve popup/editor/structural Escape precedence,
+focus memory, callback-once semantics, explicit inspector activation,
+and existing range selection. Verify a scrolled multi-row list with
+both navigation directions, released Shift, Escape, next relative
+navigation, repeated Escape, new range, valid provider reorder,
+retired identity and unchanged cold entry. Include real TODO
+consumer behavior with inspector closed and open, native and Web.

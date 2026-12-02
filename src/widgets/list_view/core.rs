@@ -138,6 +138,9 @@ pub struct ListViewCore<S: DataSource> {
     /// ListView-owned selection/focus state.
     pub selection: OrderedSelectionState<RowId>,
 
+    /// Origin for relative navigation after Escape clears live row focus.
+    navigation_continuation: Option<RowId>,
+
     /// Focused column used when emitting cell-focus shaped intents.
     focused_column: Option<ColumnId>,
 
@@ -261,6 +264,7 @@ impl<S: DataSource> ListViewCore<S> {
             row_count,
             row_heights,
             selection: OrderedSelectionState::new(SelectionMode::Multi),
+            navigation_continuation: None,
             focused_column: None,
             focused: false,
             requested_scroll_y: None,
@@ -417,6 +421,19 @@ impl<S: DataSource> ListViewCore<S> {
             .and_then(|row_id| self.row_id_to_index(row_id))
     }
 
+    fn relative_navigation_index(&self) -> Option<usize> {
+        if self.focused_row().is_some() {
+            return self.focused_index();
+        }
+        self.navigation_continuation
+            .and_then(|row| self.row_id_to_index(row))
+            .filter(|&index| index < self.row_count)
+    }
+
+    pub(super) fn clear_navigation_continuation(&mut self) {
+        self.navigation_continuation = None;
+    }
+
     pub fn is_row_focused(&self, row_id: RowId) -> bool {
         self.selection.focus_key == Some(row_id)
     }
@@ -493,7 +510,7 @@ impl<S: DataSource> ListViewCore<S> {
 
     pub fn compute_new_focus(&self, delta: isize) -> usize {
         let last = self.row_count().saturating_sub(1);
-        match self.focused_index() {
+        match self.relative_navigation_index() {
             Some(idx) => {
                 if delta < 0 {
                     idx.saturating_sub((-delta) as usize)
@@ -508,6 +525,16 @@ impl<S: DataSource> ListViewCore<S> {
                     0
                 }
             }
+        }
+    }
+
+    pub(super) fn page_navigation_target(&self, up: bool) -> usize {
+        let last = self.row_count().saturating_sub(1);
+        let page = self.page_size();
+        if up {
+            self.relative_navigation_index().unwrap_or(last).saturating_sub(page)
+        } else {
+            self.relative_navigation_index().unwrap_or(0).saturating_add(page).min(last)
         }
     }
 
@@ -553,11 +580,7 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn handle_nav_page_up(&mut self, shift: bool, ctrl: bool) {
-        let page = self.page_size();
-        let current = self
-            .focused_index()
-            .unwrap_or(self.row_count().saturating_sub(1));
-        let target = current.saturating_sub(page);
+        let target = self.page_navigation_target(true);
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_to(target);
         } else if ctrl {
@@ -568,10 +591,7 @@ impl<S: DataSource> ListViewCore<S> {
     }
 
     pub fn handle_nav_page_down(&mut self, shift: bool, ctrl: bool) {
-        let page = self.page_size();
-        let current = self.focused_index().unwrap_or(0);
-        let last = self.row_count().saturating_sub(1);
-        let target = (current + page).min(last);
+        let target = self.page_navigation_target(false);
         if shift && self.selection_mode == SelectionMode::Multi {
             self.handle_extend_to(target);
         } else if ctrl {
@@ -1171,6 +1191,25 @@ impl<S: DataSource> ListViewCore<S> {
         let _ = self.dispatch_intent_with_selection_change(intent);
     }
 
+    pub(super) fn dismiss_rows_on_escape(&mut self) -> Option<ListViewDispatchCallbacks> {
+        let focused = self.focused_row();
+        if focused.is_none() && self.selection.is_selection_empty() {
+            return None;
+        }
+        let origin = focused.filter(|&row| {
+            self.row_id_to_index(row).is_some_and(|index| index < self.row_count)
+        });
+        let callbacks = self.dispatch_intents_and_focus(
+            &[
+                TabularIntent::Selection(SelectionIntent::ClearSelection),
+                TabularIntent::Focus(FocusIntent::RequestClearFocus),
+            ],
+            None,
+        );
+        self.navigation_continuation = origin;
+        Some(callbacks)
+    }
+
     pub(crate) fn dispatch_intents_and_focus(
         &mut self,
         intents: &[TabularIntent],
@@ -1293,10 +1332,27 @@ impl<S: DataSource> ListViewCore<S> {
             self.cms.hts_mut().set_row_heights(self.row_heights.clone());
         }
 
+        if let Some(row) = self.navigation_continuation
+            && (result.removed_rows.contains(&row)
+                || ((result.base_order_replaced || result.extent_changed)
+                    && self.origin_absent_from_current_order(row)))
+        {
+            self.clear_navigation_continuation();
+        }
+
         if result.row_heights_changed {
             for (row_id, new_height) in &result.height_changes {
                 self.set_row_height_at(*row_id, *new_height);
             }
+        }
+    }
+
+    fn origin_absent_from_current_order(&self, row: RowId) -> bool {
+        if self.adapter.uses_windowed_order() {
+            // An unavailable lookup does not establish removal.
+            matches!(self.adapter.locate_row(row), ValueState::Ready(None))
+        } else {
+            !self.row_ids.contains(&row)
         }
     }
 
@@ -1315,6 +1371,7 @@ impl<S: DataSource> ListViewCore<S> {
                 self.dispatch_selection_action(OrderedSelectionAction::ClearSelection)
             }
             SelectionIntent::SetSelection { rows, anchor } => {
+                self.clear_navigation_continuation();
                 let selection_changed = self.selection.selected_keys.len() != rows.len()
                     || rows
                         .iter()
@@ -1338,6 +1395,7 @@ impl<S: DataSource> ListViewCore<S> {
                 self.dispatch_selection_action(OrderedSelectionAction::FocusTo { key: *row_id });
             }
             FocusIntent::RequestClearFocus => {
+                self.clear_navigation_continuation();
                 self.selection.focus_key = None;
             }
             FocusIntent::RequestNavigate { .. } => {}
@@ -1368,6 +1426,7 @@ impl<S: DataSource> ListViewCore<S> {
         };
         let result = reduce_ordered_selection(&mut self.selection, action, &index);
         if let Some(row_id) = result.new_focus {
+            self.clear_navigation_continuation();
             if self.focused_column.is_none() {
                 self.focused_column = self.first_column_id();
             }

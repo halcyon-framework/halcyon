@@ -992,19 +992,8 @@ impl<S: DataSource> ListView<S> {
                 KeyCode::Down => Some(core.compute_new_focus(1)),
                 KeyCode::Home => Some(0usize),
                 KeyCode::End => Some(core.row_count().saturating_sub(1)),
-                KeyCode::PageUp => {
-                    let page = core.page_size();
-                    let current = core
-                        .focused_index()
-                        .unwrap_or(core.row_count().saturating_sub(1));
-                    Some(current.saturating_sub(page))
-                }
-                KeyCode::PageDown => {
-                    let page = core.page_size();
-                    let current = core.focused_index().unwrap_or(0);
-                    let last = core.row_count().saturating_sub(1);
-                    Some((current + page).min(last))
-                }
+                KeyCode::PageUp => Some(core.page_navigation_target(true)),
+                KeyCode::PageDown => Some(core.page_navigation_target(false)),
                 // SPEC-HAL-313: j/k = intra-list row navigation.
                 // Only reachable in Capture mode (in Navigation mode,
                 // dispatch_engine_action consumes j/k as FOCUS_DOWN/FOCUS_UP
@@ -3699,24 +3688,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         {
             return false;
         }
-        let has_row_state = {
-            let core = self.core.borrow();
-            !core.selection.is_selection_empty() || core.focused_row().is_some()
-        };
-        if !has_row_state {
+        let callbacks = self.core.borrow_mut().dismiss_rows_on_escape();
+        let Some(callbacks) = callbacks else {
             return false;
-        }
-        let callbacks = self.core.borrow_mut().dispatch_intents_and_focus(
-            &[
-                TabularIntent::Selection(
-                    crate::widgets::tabular_view::intents::SelectionIntent::ClearSelection,
-                ),
-                TabularIntent::Focus(
-                    crate::widgets::tabular_view::intents::FocusIntent::RequestClearFocus,
-                ),
-            ],
-            None,
-        );
+        };
         if callbacks.presentation_changed() {
             self.invalidate_body_paint(cx);
         }
@@ -3741,6 +3716,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             let mut core = self.core.borrow_mut();
             let changed = core.focused;
             core.focused = false;
+            core.clear_navigation_continuation();
             changed
         };
         if changed {
@@ -3761,6 +3737,10 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
             cx.release_pointer();
             self.cancel_drag_reorder(cx);
         }
+    }
+
+    fn on_unmount(&mut self) {
+        self.core.borrow_mut().clear_navigation_continuation();
     }
 
     fn on_hover_leave(&mut self, cx: &mut EventContext) {

@@ -3,27 +3,49 @@ use crate::core::event::{PhysicalKeyCode, UiInteractionPolicy};
 use crate::widgets::list_view::ListView;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{
-    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState,
+    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, OrderAccess,
+    OrderRevision, UniverseMode, ValueState,
 };
 use crate::widgets::tabular_view::TabularIntentPolicy;
 use crate::widgets::tabular_view::row::RowId;
 
-struct Rows([RowId; 1]);
+type OrderUpdate = Rc<RefCell<Option<Vec<RowId>>>>;
+
+struct Rows {
+    ids: Vec<RowId>,
+    revision: OrderRevision,
+    replacement: OrderUpdate,
+    windowed: bool,
+}
 impl DataSource for Rows {
-    fn row_ids(&self) -> &[RowId] { &self.0 }
-    fn extent(&self) -> Extent { Extent::Exact(1) }
-    fn mode(&self) -> UniverseMode { UniverseMode::Snapshot }
+    fn row_ids(&self) -> &[RowId] { &self.ids }
+    fn extent(&self) -> Extent { Extent::Exact(self.ids.len()) }
+    fn order_revision(&self) -> OrderRevision { self.revision }
+    fn order_access(&self) -> OrderAccess {
+        if self.windowed { OrderAccess::Windowed } else { OrderAccess::LegacySnapshot }
+    }
+    fn mode(&self) -> UniverseMode {
+        if self.windowed { UniverseMode::Live } else { UniverseMode::Snapshot }
+    }
     fn read_cell(&self, _: RowId, _: ColumnId) -> ValueState<CellValue> {
         ValueState::Ready(CellValue::String("Task".into()))
     }
     fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities {
         CellCapabilities::default()
     }
-    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> { Vec::new() }
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        if let Some(ids) = self.replacement.borrow_mut().take() {
+            self.ids = ids;
+            self.revision.0 += 1;
+            return vec![DataInvalidationEvent::BaseOrderReplaced];
+        }
+        Vec::new()
+    }
 }
 
 struct RowScreen {
     host: ScreenHost,
+    rows: Option<Rows>,
     nodes: Rc<Cell<Option<[NodeId; 2]>>>,
     changes: Rc<RefCell<Vec<Option<RowId>>>>,
     residual: Rc<Cell<usize>>,
@@ -34,9 +56,11 @@ impl Screen for RowScreen {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
         use crate::widgets::{combo_box::ComboBox, flex::Flex, scroll_area::ScrollArea};
         let column = cx.mount_child(Box::new(Flex::column().with_spacing(8.0)));
-        let mut list = ListView::new(Rows([RowId::from_raw(11)]));
+        let rows = self.rows.take().expect("mount the supplied row provider once");
+        let policy = if rows.windowed { TabularIntentPolicy::multi() } else { TabularIntentPolicy::single() };
+        let mut list = ListView::new(rows);
         list.add_column_raw("Task", Column::with_id(ColumnId::from_raw(1), 240.0));
-        list.set_intent_policy(TabularIntentPolicy::single());
+        list.set_intent_policy(policy);
         let output = self.changes.clone();
         list.set_focused_row_callback(move |row| output.borrow_mut().push(row));
         let scroll = list.take_body_scroll_area();
@@ -60,6 +84,13 @@ impl Screen for RowScreen {
 }
 
 fn fixture(policy: UiInteractionPolicy) -> (BrowserInputOrderFixture, [NodeId; 2], Rc<RefCell<Vec<Option<RowId>>>>, Rc<Cell<usize>>) {
+    let (f, nodes, changes, residual, _) = fixture_with_order(policy, vec![RowId::from_raw(11)], false);
+    (f, nodes, changes, residual)
+}
+
+fn fixture_with_order(
+    policy: UiInteractionPolicy, ids: Vec<RowId>, windowed: bool,
+) -> (BrowserInputOrderFixture, [NodeId; 2], Rc<RefCell<Vec<Option<RowId>>>>, Rc<Cell<usize>>, OrderUpdate) {
     let mut f = BrowserInputOrderFixture::new();
     f.router.handle_engine_action(&mut f.tree, crate::runtime::actions::ActionId::RELEASE_CAPTURE,
         Some(f.root), f.domains.primary_state_mut(), &mut f.text, None);
@@ -67,8 +98,11 @@ fn fixture(policy: UiInteractionPolicy) -> (BrowserInputOrderFixture, [NodeId; 2
     let nodes = Rc::new(Cell::new(None));
     let changes = Rc::new(RefCell::new(Vec::new()));
     let residual = Rc::new(Cell::new(0));
+    let replacement = Rc::new(RefCell::new(None));
     f.app.push_screen(Box::new(RowScreen {
-        host: ScreenHost::new(), nodes: nodes.clone(), changes: changes.clone(), residual: residual.clone(),
+        host: ScreenHost::new(),
+        rows: Some(Rows { ids, revision: OrderRevision(1), replacement: replacement.clone(), windowed }),
+        nodes: nodes.clone(), changes: changes.clone(), residual: residual.clone(),
     }));
     f.app.rebuild_active_view(&mut f.tree);
     f.ticker.begin_frame();
@@ -77,7 +111,7 @@ fn fixture(policy: UiInteractionPolicy) -> (BrowserInputOrderFixture, [NodeId; 2
         layout_tree(&mut f.tree, f.root, Constraints::tight(Size::new(320.0, 160.0)),
             &Theme::default(), &mut f.text, None);
     }
-    (f, nodes.get().unwrap(), changes, residual)
+    (f, nodes.get().unwrap(), changes, residual, replacement)
 }
 
 fn row(f: &BrowserInputOrderFixture, node: NodeId) -> Option<RowId> {
@@ -100,12 +134,157 @@ fn click_row(f: &mut BrowserInputOrderFixture, node: NodeId) {
 }
 
 fn escape(f: &mut BrowserInputOrderFixture, modifiers: Modifiers, repeat: bool) {
+    row_key(f, KeyCode::Escape, PhysicalKeyCode::Escape, modifiers, repeat);
+}
+
+fn row_key(
+    f: &mut BrowserInputOrderFixture, key: KeyCode, physical: PhysicalKeyCode, modifiers: Modifiers, repeat: bool,
+) {
     for state in [crate::core::event::KeyState::Down, crate::core::event::KeyState::Up] {
-        let mut raw = physical_raw_key(KeyCode::Escape, PhysicalKeyCode::Escape, modifiers, repeat, None);
+        let mut raw = physical_raw_key(key, physical, modifiers, repeat, None);
         if let RawInputEvent::Key { state: key_state, .. } = &mut raw { *key_state = state; }
         dispatch_physical_raw(&mut f.app, &mut f.tree, &mut f.router, f.domains.primary_state_mut(),
             &mut f.fusion, &mut f.text, raw);
     }
+}
+
+#[test]
+fn hal328_residual_list_escape_resumes_relative_navigation_in_current_order() {
+    let mut ids: Vec<_> = (11..83).map(RowId::from_raw).collect();
+    let (mut f, [list, _], changes, _, replacement) =
+        fixture_with_order(UiInteractionPolicy::NavigationAndCapture, ids.clone(), true);
+    let core = f.tree.node(list).unwrap().widget.as_any().downcast_ref::<ListView<Rows>>()
+        .unwrap().test_core_weak().upgrade().unwrap();
+    let scroll = f.tree.children(list)[0];
+    let body = f.tree.children(scroll)[0];
+    let owner = f.tree.widget_id_for_node(list).unwrap();
+    let target_scroll = |f: &BrowserInputOrderFixture| {
+        f.tree.node(scroll).unwrap().widget.as_any().downcast_ref::<crate::widgets::scroll_area::ScrollArea>()
+            .unwrap().target_scroll_y()
+    };
+    let page = core.borrow().page_size();
+    let plain = Modifiers::default();
+    let shift = Modifiers { shift: true, ..Default::default() };
+    let control = Modifiers { ctrl: true, ..Default::default() };
+    let page_down = |f: &mut BrowserInputOrderFixture| {
+        row_key(f, KeyCode::PageDown, PhysicalKeyCode::PageDown, plain, false);
+    };
+    click_row(&mut f, list);
+    page_down(&mut f);
+    page_down(&mut f);
+    row_key(&mut f, KeyCode::Character('j'), PhysicalKeyCode::KeyJ, shift, false);
+    row_key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown, shift, false);
+    let previous = ids[2 * page + 2];
+    assert_eq!(row(&f, list), Some(previous));
+    assert_eq!(core.borrow().selection.selection_count(), 3);
+    post_layout_resolve_scroll_anchors(&mut f.tree);
+    let scrolled = target_scroll(&f);
+    assert!(scrolled > 0.0);
+    let mut retained = RetainedSceneTestHarness::new();
+    let frame = |retained: &mut RetainedSceneTestHarness, f: &mut BrowserInputOrderFixture| {
+        retained.frame_with_appearance(
+            &mut f.tree, f.root, Constraints::tight(Size::new(320.0, 160.0)),
+            &Theme::default(), &mut f.text, &crate::core::icons::builtin_registry(),
+            &f.domains, WindowId::PRIMARY,
+        )
+    };
+    frame(&mut retained, &mut f);
+    let before = changes.borrow().len();
+    escape(&mut f, plain, false);
+    assert_eq!(row(&f, list), None);
+    assert_eq!(core.borrow().selection.selection_count(), 0);
+    assert_eq!(core.borrow().selection.anchor_key, None);
+    assert_eq!(core.borrow().selection.range_anchor_key(), None);
+    assert!(!core.borrow().selection.is_range_session_active());
+    assert!(core.borrow_mut().take_requested_scroll_y().is_none());
+    assert!(f.tree.node(body).unwrap().dirty_paint);
+    assert!(!f.tree.node(body).unwrap().dirty_layout);
+    frame(&mut retained, &mut f);
+    assert_eq!(target_scroll(&f), scrolled);
+    escape(&mut f, plain, false);
+    assert_eq!(&changes.borrow()[before..], &[None]);
+    assert_eq!(f.domains.primary_state().focus_manager.focused(), Some(owner));
+
+    // Re-project while the row is inert. Its former ordinal now identifies a
+    // different row. The next Shift+k must also start a fresh range.
+    ids.rotate_right(5);
+    *replacement.borrow_mut() = Some(ids.clone());
+    f.tree.node_mut(list).unwrap().widget.as_any_mut().downcast_mut::<ListView<Rows>>()
+        .unwrap().refresh_visible_cells();
+    let origin = ids.iter().position(|&id| id == previous).unwrap();
+    assert_eq!(row(&f, list), None);
+    row_key(&mut f, KeyCode::Character('k'), PhysicalKeyCode::KeyK, shift, false);
+    assert_eq!(row(&f, list), Some(ids[origin - 1]));
+    assert_eq!(core.borrow().selection.selection_count(), 1);
+    assert_eq!(core.borrow().selection.anchor_key, Some(ids[origin - 1]));
+    row_key(&mut f, KeyCode::Down, PhysicalKeyCode::ArrowDown, shift, false);
+    assert_eq!(row(&f, list), Some(previous));
+    assert_eq!(core.borrow().selection.selection_count(), 2);
+
+    escape(&mut f, plain, false);
+    row_key(&mut f, KeyCode::PageUp, PhysicalKeyCode::PageUp, control, false);
+    assert_eq!(row(&f, list), Some(ids[origin - page]));
+    assert_eq!(core.borrow().selection.selection_count(), 0);
+    escape(&mut f, plain, false);
+    page_down(&mut f);
+    assert_eq!(row(&f, list), Some(previous));
+    assert_eq!(core.borrow().selection.selection_count(), 1);
+
+    escape(&mut f, plain, false);
+    row_key(&mut f, KeyCode::End, PhysicalKeyCode::End, plain, false);
+    assert_eq!(row(&f, list), ids.last().copied());
+    escape(&mut f, plain, false);
+    row_key(&mut f, KeyCode::Home, PhysicalKeyCode::Home, plain, false);
+    assert_eq!(row(&f, list), ids.first().copied());
+}
+
+#[test]
+fn hal328_residual_list_escape_retires_continuation_on_blur_clear_and_removal() {
+    use crate::widgets::tabular_view::intents::{FocusIntent, TabularIntent};
+
+    let ids: Vec<_> = (11..83).map(RowId::from_raw).collect();
+    let (mut f, [list, peer], _, _, replacement) =
+        fixture_with_order(UiInteractionPolicy::NavigationAndCapture, ids.clone(), true);
+    let core = f.tree.node(list).unwrap().widget.as_any().downcast_ref::<ListView<Rows>>()
+        .unwrap().test_core_weak().upgrade().unwrap();
+    let plain = Modifiers::default();
+    let down = |f: &mut BrowserInputOrderFixture| row_key(f, KeyCode::Down, PhysicalKeyCode::ArrowDown, plain, false);
+    let up = |f: &mut BrowserInputOrderFixture| row_key(f, KeyCode::Up, PhysicalKeyCode::ArrowUp, plain, false);
+    let page = core.borrow().page_size();
+    let focus_page = |f: &mut BrowserInputOrderFixture| {
+        row_key(f, KeyCode::PageDown, PhysicalKeyCode::PageDown, plain, false);
+        assert_eq!(row(f, list), Some(ids[page]));
+    };
+    let list_owner = f.tree.widget_id_for_node(list).unwrap();
+    let peer_owner = f.tree.widget_id_for_node(peer).unwrap();
+
+    f.router.request_focus_for_widget(&mut f.tree, list_owner, f.domains.primary_state_mut());
+    focus_page(&mut f); // Cold PageDown retains its previous fallback.
+    escape(&mut f, plain, false);
+    f.router.request_focus_for_widget(&mut f.tree, peer_owner, f.domains.primary_state_mut());
+    f.router.request_focus_for_widget(&mut f.tree, list_owner, f.domains.primary_state_mut());
+    up(&mut f);
+    assert_eq!(row(&f, list), ids.last().copied());
+
+    core.borrow_mut().dispatch_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
+    focus_page(&mut f);
+    escape(&mut f, plain, false);
+    core.borrow_mut().dispatch_intent(&TabularIntent::Focus(FocusIntent::RequestClearFocus));
+    down(&mut f);
+    assert_eq!(row(&f, list), ids.first().copied());
+
+    focus_page(&mut f);
+    escape(&mut f, plain, false);
+    let mut filtered = ids.clone();
+    filtered.remove(page);
+    for order in [filtered, ids.clone()] {
+        *replacement.borrow_mut() = Some(order);
+        f.tree.node_mut(list).unwrap().widget.as_any_mut().downcast_mut::<ListView<Rows>>()
+            .unwrap().refresh_visible_cells();
+        assert_eq!(row(&f, list), None);
+    }
+    down(&mut f);
+    assert_eq!(row(&f, list), ids.first().copied(), "a removed and restored row cannot revive the old origin");
 }
 
 #[test]
