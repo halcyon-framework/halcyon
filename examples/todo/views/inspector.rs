@@ -536,7 +536,7 @@ mod tests {
         use halcyon::core::rect_authority::LayoutAuthorityGuard;
         use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
         for dark in [false, true] {
-            let theme = crate::app::todo_theme(dark);
+            let theme = super::super::super::todo_theme(dark);
             let stock = if dark { halcyon::core::theme::Theme::dark() } else { halcyon::core::theme::Theme::light() };
             assert_eq!(theme.colors.accents.primary, stock.colors.accents.primary);
             assert_eq!(theme.colors.accents.hover, stock.colors.accents.hover);
