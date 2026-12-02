@@ -356,6 +356,17 @@ impl PartialOrd for DrawBatchKey {
     }
 }
 
+/// SV parameter identity in the surface's projected logical coordinate space.
+/// The target's scale conversion is shared by all its primitives; target-local
+/// lookup maps point into disjoint frame uniform slots.
+pub(crate) fn color_picker_sv_params_hash(rect: RectF, hue: f32, radius: f32) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for value in [hue, rect.x, rect.y, rect.width, rect.height, radius] {
+        value.to_bits().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 impl DrawBatchKey {
     pub(crate) fn effective_order(&self) -> EffectivePaintOrder {
         EffectivePaintOrder::new(self.z_layer, self.control_subtree_order.clone()).with_modal_band(self.modal_band)
@@ -416,12 +427,12 @@ impl DrawBatchKey {
     }
 
     /// SPEC-HAL-272: Batch key for a color-picker SV square.
-    /// `hue_bits` is the IEEE 754 bit pattern of the hue float, used as params hash.
-    pub fn color_picker_sv(clip_hash: u64, hue_bits: u64, z_layer: ZIndex) -> Self {
+    /// The parameter hash includes the complete projected SV geometry and hue.
+    pub fn color_picker_sv(clip_hash: u64, params_hash: u64, z_layer: ZIndex) -> Self {
         Self::new(
             PipelineId::ColorPickerSv,
             clip_hash,
-            Some(hue_bits),
+            Some(params_hash),
             z_layer,
         )
     }
@@ -2078,8 +2089,8 @@ impl Batcher {
         let _ = scene_key;
         let rect = self.apply_scroll_to_rect(rect);
         let clip_hash = self.clip_state().hash;
-        let hue_bits = hue.to_bits() as u64;
-        let key = DrawBatchKey::color_picker_sv(clip_hash, hue_bits, z_index);
+        let params_hash = color_picker_sv_params_hash(rect, hue, radius);
+        let key = DrawBatchKey::color_picker_sv(clip_hash, params_hash, z_index);
         let order_key = self.next_order_key();
         self.primitives.push(FlatPrimitive {
             key,

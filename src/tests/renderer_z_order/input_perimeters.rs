@@ -21,6 +21,332 @@ use crate::widgets::{
 use std::io::Write;
 
 #[test]
+fn color_picker_material_shell_markers_and_operations_real_metal() {
+    use crate::core::paint::Color;
+    use crate::widgets::{color_picker::ColorPicker, color_picker_field::ColorPickerField};
+    fn leaves<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(n) => leaves(&n.children, out),
+                SceneNode::Clip(n) => leaves(&n.children, out),
+                SceneNode::Scroll(n) => leaves(&n.children, out),
+                SceneNode::Layer(n) => leaves(&n.children, out),
+                _ => out.push(node),
+            }
+        }
+    }
+    fn without_sv_markers(nodes: &mut Vec<SceneNode>) {
+        nodes.retain(|node| !matches!(node, SceneNode::BorderRect(n)
+            if n.rect.width == n.rect.height && n.rect.width <= 10.0 && n.radius > 0.0));
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(_) => unreachable!("render the expanded published scene"),
+                SceneNode::Clip(n) => without_sv_markers(&mut n.children),
+                SceneNode::Scroll(n) => without_sv_markers(&mut n.children),
+                SceneNode::Layer(n) => without_sv_markers(&mut n.children),
+                _ => {}
+            }
+        }
+    }
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("target/evidence/color-picker-material/{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    for dark in [false, true] {
+        for scale in [1.0_f32, 1.25, 2.0] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let (width, height) = (480_u32, 320_u32);
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).unwrap();
+            assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+            let initial = Color::from_hex(0xe3a322);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::row().with_spacing(220.0)
+                .with_padding(EdgeInsets::all(12.0)).with_align_items(Alignment::Start)), None, 0);
+            let bounded = tree.add_child(root, Box::new(crate::widgets::container::Container::empty()
+                .with_width(52.0).with_height(36.0)), None, 0);
+            let scroll = tree.add_child(bounded, Box::new(ScrollArea::new_unwired().with_scrollbars(false)), None, 0);
+            let cancels = Rc::new(Cell::new(0_usize));
+            let commits = Rc::new(Cell::new(0_usize));
+            let mut field_widget = ColorPickerField::new().with_color(initial);
+            let sink = cancels.clone(); field_widget.set_on_cancelled(move || sink.set(sink.get() + 1));
+            let sink = commits.clone(); field_widget.set_on_committed(move |_| sink.set(sink.get() + 1));
+            let field = tree.add_child(scroll, Box::new(field_widget), None, 0);
+            tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(field);
+            let mut inline_picker = ColorPicker::new();
+            inline_picker.set_color(initial);
+            let inline = tree.add_child(root, Box::new(inline_picker), None, 1);
+            let owner = tree.widget_id_for_node(field).unwrap();
+            let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
+            let mut fusion = InputFusion::new();
+            let icons = builtin_registry();
+            let bounds = Constraints::tight(Size::new(width as f32, height as f32));
+            frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let trigger = tree.get_absolute_paint_rect(field).unwrap();
+            let inline_rect = tree.get_absolute_paint_rect(inline).unwrap();
+            let mount = tree.concrete_mount(owner).unwrap();
+            router.request_focus_for_widget(&mut tree, owner, domains.primary_state_mut());
+            frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let focus = frames.local_fragment(owner).unwrap();
+            let mut focused_items = Vec::new(); leaves(&focus, &mut focused_items);
+            assert!(focused_items.iter().any(|node| matches!(node, SceneNode::BorderRect(n)
+                if n.z_index == 3 && n.border_color == theme.control_focus_color(false).into())));
+            for state in [RawButtonState::Pressed, RawButtonState::Released] {
+                dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
+                    &mut fusion, &mut text, RawInputEvent::PointerButton {
+                        window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                        button: PointerButton::Primary, state, position: trigger.center(),
+                    });
+            }
+            let frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            assert!(frame.scene_built);
+            let overlay = frames.overlay_fragment(owner).unwrap();
+            let captured = frames.local_fragment(owner).unwrap();
+            let mut captured_items = Vec::new(); leaves(&captured, &mut captured_items);
+            assert!(captured_items.iter().any(|node| matches!(node, SceneNode::BorderRect(n)
+                if n.z_index == 3 && n.border_color == theme.control_focus_color(true).into())));
+            let mut items = Vec::new(); leaves(&overlay, &mut items);
+            let popup = items.iter().find_map(|node| match node {
+                SceneNode::RoundedRect(n) if n.z_index == LAYER_OVERLAY + 1 => Some(n.rect), _ => None,
+            }).unwrap();
+            assert!(tree.get_absolute_paint_rect(scroll).unwrap().bottom() + 100.0 < popup.bottom(),
+                "the real window popup must escape its small scrolling ancestor");
+            let target = Point::new(popup.x + 30.0, popup.bottom() - 30.0);
+            assert_eq!(tree.hit_test(target.x, target.y).unwrap().widget_id, owner,
+                "the same retained popup keeps its existing input owner outside the viewport");
+            let recipe = theme.color_picker_popup_recipe().unwrap();
+            assert!(items.iter().any(|node| matches!(node, SceneNode::GradientRect(n)
+                if n.z_index == LAYER_OVERLAY + 3 && n.gradient.stops[0].color == recipe.surface.face.stops[0].color)));
+            let labels: Vec<_> = items.iter().filter_map(|node| match node {
+                SceneNode::Text(n) => Some(n), _ => None,
+            }).collect();
+            assert_eq!(labels.len(), 2);
+            for label in labels {
+                assert!(label.backgrounds.is_empty());
+                assert_eq!(label.color, theme.colors.typography.primary.into());
+                assert_eq!(label.z_index, LAYER_OVERLAY + 8);
+            }
+            let mut rings = Vec::new();
+            for (fragment, base) in [(&*overlay, LAYER_OVERLAY + 5),
+                (&*frames.local_fragment(tree.widget_id_for_node(inline).unwrap()).unwrap(), LAYER_CONTENT)] {
+                let mut local = Vec::new(); leaves(fragment, &mut local);
+                let sv = local.iter().find_map(|n| match n {
+                    SceneNode::BorderRect(n) if n.z_index == base + 2 && n.rect.width == 10.0 => Some(n.clone()), _ => None,
+                }).unwrap();
+                assert_eq!(sv.radius, 5.0);
+                assert_eq!(sv.fill_color, Color::TRANSPARENT.into());
+                assert_eq!(sv.border_color, Color::BLACK.into());
+                assert_eq!(sv.border_width, 1.0 / scale);
+                assert!(local.iter().any(|n| matches!(n, SceneNode::BorderRect(n)
+                    if n.z_index == base + 3 && n.border_color == Color::WHITE.into()
+                        && n.border_width == 2.0 / scale && n.fill_color == Color::TRANSPARENT.into())));
+                assert_eq!(local.iter().filter(|n| matches!(n, SceneNode::BorderRect(n)
+                    if n.z_index == base + 1 && n.border_width == 1.0 / scale)).count(), 2);
+                rings.push(sv.rect.center());
+            }
+            let mut scene = SceneGraph::new(); scene.clear_color = theme.colors.surfaces.base0.into();
+            scene.root = frame.scene_root.clone();
+            let rgba = render_scene_at_scale(&mut renderer, &compositor, surface, scene.clone(), scale);
+            // Compare against the same genuine GPU gradient with only the ring
+            // decoration removed, so the center must retain its selected color.
+            fn expand(nodes: &[SceneNode]) -> Vec<SceneNode> {
+                nodes.iter().flat_map(|node| match node {
+                    SceneNode::RetainedFragment(n) => expand(&n.children),
+                    SceneNode::Clip(n) => { let mut n = n.clone(); n.children = expand(&n.children); vec![SceneNode::Clip(n)] },
+                    SceneNode::Scroll(n) => { let mut n = n.clone(); n.children = expand(&n.children); vec![SceneNode::Scroll(n)] },
+                    SceneNode::Layer(n) => { let mut n = n.clone(); n.children = expand(&n.children); vec![SceneNode::Layer(n)] },
+                    _ => vec![node.clone()],
+                }).collect()
+            }
+            scene.root = expand(&scene.root);
+            without_sv_markers(&mut scene.root);
+            let reference = render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale);
+            let physical_width = (width as f32 * scale) as u32;
+            for center in rings {
+                let x = (center.x * scale) as u32;
+                let y = (center.y * scale) as u32;
+                assert_eq!(pixel_at(&rgba, physical_width, x, y), pixel_at(&reference, physical_width, x, y));
+            }
+            for origin in [Point::new(popup.x + theme.geometry.color_picker.popup_padding,
+                popup.y + theme.geometry.color_picker.popup_padding), Point::new(inline_rect.x, inline_rect.y)] {
+                let sv = theme.geometry.color_picker.sv_size;
+                let sample = |s: f32, v: f32| pixel_at(&rgba, physical_width,
+                    ((origin.x + s * sv) * scale) as u32, ((origin.y + (1.0-v) * sv) * scale) as u32);
+                let top = sample(0.7, 0.85);
+                let bottom = sample(0.7, 0.15);
+                assert!(top[..3].iter().map(|v| u32::from(*v)).sum::<u32>()
+                    > bottom[..3].iter().map(|v| u32::from(*v)).sum::<u32>() + 100,
+                    "both actual SV shader contributions must remain visible");
+                let middle = sample(0.85, 0.5);
+                assert!(middle[..3].iter().max().unwrap() - middle[..3].iter().min().unwrap() > 40);
+            }
+            let edge_x = ((popup.x + popup.width * 0.5) * scale) as u32;
+            let edge_y = (popup.bottom() * scale).round() as u32 - 1;
+            let edge = pixel_at(&rgba, physical_width, edge_x, edge_y);
+            let expected = if dark { [20_u8, 21, 22] } else { [150_u8, 152, 155] };
+            assert!(edge[..3].iter().zip(expected).all(|(a,b)| a.abs_diff(b) <= 1), "lower rim {edge:?}");
+            assert_eq!(tree.get_absolute_paint_rect(field), Some(trigger));
+            assert_eq!(tree.get_absolute_paint_rect(inline), Some(inline_rect));
+            assert_eq!(tree.concrete_mount(owner), Some(mount.clone()));
+            let quiet = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            assert!(!quiet.scene_built && !quiet.needs_next_frame);
+
+            macro_rules! pointer {
+                ($state:expr, $position:expr) => {
+                    dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
+                        &mut fusion, &mut text, RawInputEvent::PointerButton {
+                            window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                            button: PointerButton::Primary, state: $state, position: $position,
+                        })
+                };
+            }
+            macro_rules! click {
+                ($point:expr) => {{ let point=$point; pointer!(RawButtonState::Pressed, point); pointer!(RawButtonState::Released, point); }};
+            }
+            macro_rules! frame {
+                () => { frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY) };
+            }
+            let value = |tree: &WidgetTree| tree.node(field).unwrap().widget().as_any()
+                .downcast_ref::<ColorPickerField>().unwrap().hex_string();
+            let original = value(&tree);
+            let pad = theme.geometry.color_picker.popup_padding;
+            let preview = Point::new(popup.x + pad + 54.0, popup.y + pad + 68.0);
+            pointer!(RawButtonState::Pressed, preview);
+            pointer!(RawButtonState::Released, Point::new(width as f32 - 4.0, height as f32 - 4.0));
+            assert_ne!(value(&tree), original);
+            assert_eq!(commits.get(), 0);
+            // This goes through the actual App/session Category-E Escape route,
+            // so cancellation must come from Capture leave, not widget Key handling.
+            for state in [KeyState::Down, KeyState::Up] {
+                dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
+                    &mut fusion, &mut text, RawInputEvent::Key {
+                        window_id: WindowId::PRIMARY, time: Instant::now(), key_code: KeyCode::Escape,
+                        physical_key: PhysicalKeyCode::Escape, reservation: None, state,
+                        repeat: false, modifiers: Modifiers::default(),
+                    });
+            }
+            assert_eq!(value(&tree), original);
+            assert_eq!((cancels.get(), commits.get()), (1, 0));
+            assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+            assert_eq!(domains.primary_state().focus_manager.focused(), Some(owner));
+            frame!(); assert!(frames.overlay_fragment(owner).unwrap().is_empty());
+
+            let inner = theme.geometry.color_picker.sv_size + theme.geometry.color_picker.strip_gap
+                + theme.geometry.color_picker.hue_strip_height;
+            let ok = Point::new(popup.right() - pad - 25.0, popup.y + pad + inner + 14.0);
+            let cancel = Point::new(ok.x - 56.0, ok.y);
+            click!(trigger.center()); frame!();
+            dispatch_physical_raw(&mut app, &mut tree, &mut router, domains.primary_state_mut(),
+                &mut fusion, &mut text, RawInputEvent::PointerMoved {
+                    window_id: WindowId::PRIMARY, time: Instant::now(), device: PointerDevice::Mouse,
+                    position: Point::new(preview.x + 18.0, preview.y + 21.0), delta: (18.0, 21.0),
+                });
+            frame!();
+            assert_eq!(value(&tree), original, "re-entry must not revive the retired SV drag");
+            click!(preview);
+            let accepted = value(&tree);
+            pointer!(RawButtonState::Pressed, ok);
+            assert_eq!((cancels.get(), commits.get()), (1, 1), "OK commits on down without later cancellation");
+            pointer!(RawButtonState::Released, ok); frame!();
+            assert_eq!(value(&tree), accepted);
+            assert!(frames.overlay_fragment(owner).unwrap().is_empty());
+            for (dismiss, expected_cancels) in [(cancel, 2), (Point::new(width as f32 - 4.0, height as f32 - 4.0), 3)] {
+                click!(trigger.center()); frame!();
+                click!(Point::new(preview.x + 41.0, preview.y + 29.0));
+                assert_ne!(value(&tree), accepted);
+                click!(dismiss); frame!();
+                assert_eq!(value(&tree), accepted);
+                assert_eq!((cancels.get(), commits.get()), (expected_cancels, 1));
+                assert_eq!(domains.primary_state().keyboard_mode, KeyboardAuthorityMode::Navigation);
+                assert!(domains.primary_state().pointer_capture_manager.active_pointers().is_empty());
+                assert!(frames.overlay_fragment(owner).unwrap().is_empty());
+            }
+            assert_eq!(tree.get_absolute_paint_rect(field), Some(trigger));
+            assert_eq!(tree.concrete_mount(owner), Some(mount));
+            let quiet = frame!(); assert!(!quiet.scene_built && !quiet.needs_next_frame);
+            let mut ppm = format!("P6\n{} {}\n255\n", physical_width, (height as f32*scale) as u32).into_bytes();
+            for p in rgba.chunks_exact(4) { ppm.extend_from_slice(&p[..3]); }
+            std::fs::write(output.join(format!("{}-{scale}x.ppm", if dark {"dark"} else {"light"})), ppm).unwrap();
+        }
+    }
+    for mut custom in [Theme::light(), Theme::dark()] {
+        custom.colors.accents.primary = Color::from_hex(0x935732);
+        assert!(custom.color_picker_popup_recipe().is_none());
+        custom.colors.borders.default = Color::from_hex(0x735124);
+        assert_eq!(custom.color_picker_instrument_edge(), custom.colors.borders.default);
+    }
+    println!("ColorPicker Metal evidence {}", output.display());
+}
+
+#[test]
+fn color_picker_sv_complete_parameter_identity_and_targets_real_metal() {
+    let (width, height, scale) = (320_u32, 240_u32, 1.25_f32);
+    let (mut renderer, mut compositor, first) = setup_with_size_and_scale(width, height, scale).unwrap();
+    assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+    let clear = Color::from_linear(0.04, 0.07, 0.10, 1.0);
+    let base = RectF::new(10.0, 8.0, 296.0, 216.0);
+    let hue = 0.11_f32;
+    let halves = [RectF::new(0.0, 0.0, 160.0, height as f32), RectF::new(160.0, 0.0, 160.0, height as f32)];
+    // Each pair differs in exactly one actual shader parameter; different
+    // scissor halves make both draws observable without changing their rects.
+    for (rect, h, radius) in [
+        (base.translate(7.0, 0.0), hue, 0.0),
+        (base.translate(0.0, 11.0), hue, 0.0),
+        (RectF::new(base.x, base.y, base.width + 10.0, base.height), hue, 0.0),
+        (RectF::new(base.x, base.y, base.width, base.height + 13.0), hue, 0.0),
+        (base, hue, 17.0),
+        (base, 0.42, 0.0),
+    ] {
+        let scene = |include: [bool; 2]| {
+            let mut b = SceneBuilder::new();
+            for (index, (rect, h, radius)) in [(base, hue, 0.0), (rect, h, radius)].into_iter().enumerate() {
+                if include[index] {
+                    b.begin_clip(halves[index], None);
+                    b.push_color_picker_sv(rect, h, radius, LAYER_CONTENT, None);
+                    b.end_clip();
+                }
+            }
+            let mut scene = b.build(); scene.clear_color = clear; scene
+        };
+        let combined = render_scene_at_scale(&mut renderer, &compositor, first, scene([true, true]), scale);
+        let left = render_scene_at_scale(&mut renderer, &compositor, first, scene([true, false]), scale);
+        let right = render_scene_at_scale(&mut renderer, &compositor, first, scene([false, true]), scale);
+        let physical_width = (width as f32 * scale) as usize;
+        for (index, pixel) in combined.chunks_exact(4).enumerate() {
+            let source = if index % physical_width < (160.0 * scale) as usize { &left } else { &right };
+            assert_eq!(pixel, &source[index * 4..index * 4 + 4], "rect={rect:?}, hue={h}, radius={radius}");
+        }
+    }
+
+    // Shared frame storage must not overwrite an earlier target's parameter
+    // slots, including a different target scale with the same logical inputs.
+    let second_scale = 2.0;
+    let viewport = RectF::new(0.0, 0.0, width as f32, height as f32);
+    let second = compositor.create_surface(0, viewport, SceneKey::BASE);
+    renderer.register_headless_render_target(second,
+        ((width as f32 * second_scale) as u32, (height as f32 * second_scale) as u32), second_scale).unwrap();
+    let scene = |rect: RectF| {
+        let mut b = SceneBuilder::new(); b.push_color_picker_sv(rect, hue, 13.0, LAYER_CONTENT, None);
+        let mut scene = b.build(); scene.clear_color = clear; scene
+    };
+    let a = scene(RectF::new(12.0, 14.0, 180.0, 172.0));
+    let b = scene(RectF::new(71.0, 39.0, 221.0, 187.0));
+    let render = |renderer: &mut WgpuRenderer, scenes: HashMap<SurfaceId, SceneGraph>, id| {
+        let plan = DrawPlanBuilder::new().build_multi(&scenes, compositor.snapshot_multi(),
+            &mut MeshCache::new(), |id| if id == second { second_scale } else { scale }, 0).unwrap();
+        let compiled = renderer.compile_multi(&plan).unwrap().expect_ready("actual SV target parameters");
+        read_compiled_surface(renderer, &compiled, id).unwrap()
+    };
+    let together = HashMap::from([(first, a.clone()), (second, b.clone())]);
+    let first_pixels = render(&mut renderer, together.clone(), first);
+    let second_pixels = render(&mut renderer, together, second);
+    assert_eq!(first_pixels, render(&mut renderer, HashMap::from([(first, a)]), first));
+    assert_eq!(second_pixels, render(&mut renderer, HashMap::from([(second, b)]), second));
+}
+
+#[test]
 fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
     use crate::core::appearance::InputSurfaceAppearance;
     use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};

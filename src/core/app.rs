@@ -5544,7 +5544,7 @@ struct RetainedWidgetScene {
     key_widget_map: HashMap<SceneNodeKey, u64>,
 }
 
-// Closed DateTimePicker/shared MenuSurface contribution. It is not a generic unclipped overlay
+// Closed DateTimePicker/ColorPickerField/shared MenuSurface contribution. It is not a generic unclipped overlay
 // export or a MAIN-affordance member. Original popup Z and input owner survive.
 #[derive(Clone)]
 struct DateTimeWindowPopup {
@@ -5554,6 +5554,9 @@ struct DateTimeWindowPopup {
 
 fn date_time_window_popup_open(widget: &dyn crate::core::widget::Widget) -> bool {
     crate::widgets::menu_surface::window_popup_open(widget) || widget
+        .as_any()
+        .downcast_ref::<crate::widgets::color_picker_field::ColorPickerField>()
+        .is_some_and(|picker| picker.window_popup_open()) || widget
         .as_any()
         .downcast_ref::<crate::widgets::date_time_picker::DateTimePicker>()
         .is_some_and(|picker| picker.window_popup_open())

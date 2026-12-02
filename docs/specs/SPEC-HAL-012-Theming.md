@@ -2251,3 +2251,68 @@ actual routed endpoint drag, release, keyboard focus/capture and
 Escape, identical resting material outside the mark, correct endpoint
 identity and retained quiet settlement. Do not substitute count-only
 scene assertions for endpoint identity or actual pixels.
+
+## ColorPicker instrument material refinement (2026-12-02)
+
+**Status:** Adopted / Binding. Apply the established ordinary popup
+material language to ColorPicker and ColorPickerField in Light and
+Dark. The current flat borderless-looking popup, rectangular marker
+and flat footer are rejected. This is a visual refinement, not adoption
+of unimplemented HAL-272 features.
+
+Use one independently enclosed popup shell. Stock body Light #FAFAFA,
+Dark #242627; one snapped physical exterior rim Light #96989B, Dark
+#141516; one physical inner band Light #FFFFFF to #E7E8E9, Dark
+#4B4F51 to #2B2D2F. Rounded outer radius 4 logical units, bounded by
+actual extent. Use the existing Theme-owned contact shadow recipe and
+ordinary analytic paint path, clipped at the actual viewport. Body
+and border must be truly visible over the underlying UI, not a shaped
+space with a text background span. Preserve overlay ownership and
+the existing popup allocation, anchor, padding and auto-flip behavior.
+No extra hit region for decorative shadow.
+
+Keep the existing actual HSV square, horizontal hue spectrum, gap,
+and selection mapping. Use the existing GPU gradient paths without
+changing color math, gradient stops or swatch value. Add one restrained
+physical edge to the square and hue strip in both embedded and inline
+presentation, using the corresponding resolved neutral input edge;
+retain existing radii. Replace the white-filled SV square marker with
+a transparent-center circular ring of the existing 10 logical unit
+diameter, centered on the exact selected S/V coordinate, with a white
+2 physical pixel inner stroke and black 1 physical pixel outer stroke
+as already specified by HAL-272. The hue indicator remains a vertical
+marker of the existing 3 logical unit width, centered on the actual
+hue, spanning the strip height, softly rounded (radius bounded by
+half width), with white face and thin dark contrast edge. Bound
+decorative coverage to the available picker/popup allocation;
+never clamp or move the underlying selected color to accommodate a
+marker. Preserve inline and embedded color selection and drag paths.
+
+In the existing footer use the already adopted DateTimePicker stock
+Light and Dark footer material and Cancel/Apply raised operation
+recipes (OK uses Apply face); ordinary primary text, same captions,
+existing hit rectangles, no redundant new enclosing button shells.
+Use actual local hover feedback on the footer operations through the
+existing owner. Keep current immediate pointer-down OK/Cancel
+operation semantics; do not invent a press/release or keyboard
+commit policy merely for visual feedback. Preserve current popup
+dismissal, rollback, callbacks and capture behavior. No child Button,
+SDF producer, alternate popup authority or new animation owner.
+
+For ordinary standalone trigger keep actual selected color unmodified,
+current allocation and anchor, add the same fine neutral resting rim
+and contact shadow as the ordinary input family where stock-admitted.
+Use the ordinary neutral Focus/Capture colors, rather than a vivid
+blue edge. Preserve explicit configured focus appearances and the
+existing integrated swatch/cell authority; no integrated shadow.
+Theme owns local optical values, existing custom appearance inputs
+remain effective. Preserve existing layout ownership, use existing
+overlay placement projection for final coordinates; no paint-driven
+semantic state or new independent geometry authority.
+
+Qualify the real Showcase ColorPickerField open/close in both themes,
+including actual SV/hue drag, OK and Cancel/dismissal, unchanged
+committed/draft values and geometry, actual visible shell, border,
+footer and marker at DPR 1/1.25/2, plus ordinary inline/integrated
+paths at the nearest existing tests. Native/Web use the same material
+and ordinary rendering route. No new unrelated color-picker features.

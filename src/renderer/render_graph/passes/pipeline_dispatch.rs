@@ -170,12 +170,12 @@ fn encode_batch<'a>(
                     state.current_pipeline = Some(PipelineId::ColorPickerSv);
                 }
 
-                let hue_bits = batch.key.texture_id.unwrap_or(0);
+                let params_hash = batch.key.texture_id.expect("HAL272: SV batch parameter identity");
                 let params_offset = draw_data
                     .color_picker_sv_params_offsets
-                    .get(&hue_bits)
+                    .get(&params_hash)
                     .copied()
-                    .unwrap_or(0);
+                    .expect("HAL272: SV batch has its prepared parameter slot");
                 pass.set_bind_group(
                     1,
                     render_resources.color_picker_sv_params_bind_group,

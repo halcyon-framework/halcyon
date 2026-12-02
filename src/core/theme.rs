@@ -2217,6 +2217,11 @@ pub(crate) struct DateTimePopupRecipe {
     pub hover: Color,
 }
 
+pub(crate) struct ColorPickerPopupRecipe {
+    pub surface: InsetSurfaceRecipe,
+    pub footer: GradientDef,
+}
+
 pub(crate) struct DataViewBandRecipe {
     pub header: GradientDef,
     pub footer: GradientDef,
@@ -2766,6 +2771,40 @@ impl Theme {
             range,
             hover: self.colors.list.row_hover,
         })
+    }
+
+    pub(crate) fn color_picker_popup_recipe(&self) -> Option<ColorPickerPopupRecipe> {
+        let defaults = self.stock_material_colors();
+        // The legacy custom OK face and Cancel surface retain their authority.
+        if self.colors.accents.primary != defaults.accents.primary
+            || self.colors.surfaces.level1 != defaults.surfaces.level1
+        {
+            return None;
+        }
+        let popup = self.date_time_popup_recipe()?;
+        let style = self.input_chrome(ControlChromeState::Idle);
+        let input = self.input_surface_recipe(&style)?;
+        Some(ColorPickerPopupRecipe {
+            surface: InsetSurfaceRecipe {
+                edge: style.chrome.border_color,
+                face: Self::vertical_control_gradient(popup.body, popup.body),
+                inner_edge: input.inner_edge,
+            },
+            footer: popup.footer,
+        })
+    }
+
+    pub(crate) fn color_picker_instrument_edge(&self) -> Color {
+        let defaults = self.stock_material_colors();
+        if self.colors.borders.default == defaults.borders.default {
+            self.input_chrome(ControlChromeState::Idle).chrome.border_color
+        } else {
+            self.colors.borders.default
+        }
+    }
+
+    pub(crate) fn color_picker_marker_colors(&self) -> (Color, Color) {
+        (Color::WHITE, Color::BLACK)
     }
 
     pub(crate) fn date_time_popup_operation_recipe(

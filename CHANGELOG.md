@@ -4,6 +4,8 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **ColorPicker materials and lifecycle** — Refine the stock Light and Dark shell, swatch, markers and Cancel/OK faces; preserve window-popup visibility, cancel uncommitted dismissal exactly once, and isolate simultaneous SV shader parameters without changing HSV math.
+
 - **TODO theme toolbar** — Replace the tour with a compact sun/moon action menu, align the command group to the trailing edge, and offer Light, Dark and opt-in System appearance through the App's observed primary-window color scheme. Existing explicit theme selection and text menu triggers remain supported.
 - **Residual Escape** — After Capture is released, a distinct root Navigation Escape can dismiss the current focus cue while preserving its owner, value and focus memory. Accepted focus, navigation or activation restores the cue; existing structural and row-dismissal owners retain priority.
 - **Showcase Plot** — Restore the adjacent chart and ladder without the intervening toolbar; retain the Plot tools, qualified commands and keyboard shortcuts.

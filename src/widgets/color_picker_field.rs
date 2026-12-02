@@ -5,8 +5,9 @@ use std::cell::Cell;
 
 use crate::core::event::{CancellationReason, Event, EventPhase, KeyCode, PointerButton, PointerEventKind, PointerId};
 use crate::core::layout::{Constraints, LayoutResult};
-use crate::core::math::{Point, RectF, Size};
-use crate::core::paint::{Color, RoundedCorners, TextBackgroundSpan};
+use crate::core::math::{Point, RectF, Size, snap_to_physical};
+use crate::core::paint::{Color, LAYER_OVERLAY, RoundedCorners};
+use crate::core::theme::{ControlChromeState, InsetSurfaceRecipe};
 use crate::core::popup::compute_popup_rect;
 use crate::core::widget::{EventContext, LayoutContext, PaintContext, Widget, WidgetDowncast};
 use crate::core::widget_tree::{NodeId, OverlayHitRegion};
@@ -20,6 +21,7 @@ pub struct ColorPickerField {
     popup_open: bool,
     focused: bool,
     hovered: bool,
+    hovered_operation: Option<bool>,
     in_capture: bool,
     cached_trigger_rect: Cell<RectF>,
     cached_open_above: Cell<bool>,
@@ -60,6 +62,7 @@ impl ColorPickerField {
             popup_open: false,
             focused: false,
             hovered: false,
+            hovered_operation: None,
             in_capture: false,
             cached_trigger_rect: Cell::new(RectF::zero()),
             cached_open_above: Cell::new(false),
@@ -93,6 +96,10 @@ impl ColorPickerField {
         self.enabled
     }
 
+    pub(crate) fn window_popup_open(&self) -> bool {
+        self.enabled && self.popup_open
+    }
+
     /// Project a committed color. If open, the new value also becomes the
     /// baseline restored by Cancel or an availability transition.
     pub fn set_color(&mut self, color: Color) {
@@ -110,11 +117,42 @@ impl ColorPickerField {
         self.enabled = enabled;
     }
 
-    fn retire_popup(&mut self) {
-        if std::mem::take(&mut self.popup_open) {
+    fn retire_popup(&mut self) -> bool {
+        self.hovered_operation = None;
+        let was_open = std::mem::take(&mut self.popup_open);
+        if was_open {
             self.picker.set_color(self.pre_open_color);
         }
         self.picker.end_drag();
+        was_open
+    }
+
+    fn cancel_popup(&mut self) {
+        if self.retire_popup() {
+            if let Some(callback) = self.on_cancelled.as_ref() {
+                callback();
+            }
+        }
+    }
+
+    fn paint_plate(cx: &mut PaintContext, rect: RectF, radius: f32, recipe: &InsetSurfaceRecipe, z: u32) {
+        let scale = cx.scale_factor;
+        let x = snap_to_physical(rect.x, scale);
+        let y = snap_to_physical(rect.y, scale);
+        let bounds = RectF::new(x, y,
+            (snap_to_physical(rect.right(), scale) - x).max(0.0),
+            (snap_to_physical(rect.bottom(), scale) - y).max(0.0));
+        let extent = bounds.width.min(bounds.height);
+        if extent <= 0.0 { return; }
+        let radius = radius.min(extent * 0.5);
+        cx.scene.push_rounded_rect(bounds, recipe.edge, RoundedCorners::uniform(radius), z, None);
+        for (index, gradient) in [&recipe.inner_edge, &recipe.face].into_iter().enumerate() {
+            let inset = cx.one_px() * (index as f32 + 1.0);
+            if extent > 2.0 * inset {
+                cx.scene.push_gradient_rect(bounds.expand(-inset), (radius - inset).max(0.0),
+                    gradient, z + index as u32 + 1, None);
+            }
+        }
     }
 
     pub fn color(&self) -> Color {
@@ -225,10 +263,23 @@ impl Widget for ColorPickerField {
         let fill_color = self.picker.color();
 
         // Border
+        let material = t.color_picker_popup_recipe().is_some();
+        let state = if !self.enabled { ControlChromeState::Disabled }
+            else if cx.has_capture() { ControlChromeState::Captured }
+            else if cx.has_focus_cue() { ControlChromeState::Focused }
+            else { ControlChromeState::Idle };
         let (border_color, border_width) = disabled.map_or_else(
-            || t.control_border(cx.has_focus_cue(), cx.has_capture(), false),
+            || if material {
+                let chrome = t.ordinary_input_chrome(state).chrome;
+                (chrome.border_color, chrome.border_width)
+            } else { t.control_border(cx.has_focus_cue(), cx.has_capture(), false) },
             |chrome| (chrome.border_color, chrome.border_width),
         );
+
+        if material {
+            let (offset, blur, color) = t.control_contact_shadow();
+            cx.paint_drop_shadow_spread(rect, geom.swatch_radius, offset, 0.0, blur, color, 1);
+        }
 
         // Swatch fill
         cx.scene.push_rounded_rect(
@@ -243,7 +294,11 @@ impl Widget for ColorPickerField {
         cx.scene.push_border_rounded_rect(
             rect,
             border_color,
-            border_width,
+            if material && matches!(state, ControlChromeState::Idle | ControlChromeState::Disabled) {
+                cx.one_px()
+            } else if material {
+                (border_width * cx.scale_factor).round().max(1.0) / cx.scale_factor
+            } else { border_width },
             RoundedCorners::uniform(geom.swatch_radius),
             3,
             None,
@@ -284,38 +339,28 @@ impl Widget for ColorPickerField {
             widget_id: tree_widget_id,
         });
 
-        // Popup border
-        {
-            use crate::core::paint::LAYER_OVERLAY;
-            cx.scene.push_border_rect(
-                popup_rect,
-                cx.theme.colors.borders.default,
-                1.0,
-                LAYER_OVERLAY,
-                None,
-            );
+        let material = cx.theme.color_picker_popup_recipe();
+        let radius = if material.is_some() { 4.0_f32.min(popup_w.min(popup_h) * 0.5) } else { 0.0 };
+        let pixel = cx.one_px();
+        cx.scene.begin_clip(RectF::new(0.0, 0.0, viewport_w, viewport_h), None);
+        if let Some(recipe) = material.as_ref() {
+            let (offset, blur, color) = cx.theme.control_contact_shadow();
+            cx.paint_drop_shadow_spread(popup_rect, radius, offset, 0.0, blur, color, LAYER_OVERLAY);
+            Self::paint_plate(cx, popup_rect, radius, &recipe.surface, LAYER_OVERLAY + 1);
+        } else {
+            cx.scene.push_rect(popup_rect, cx.theme.colors.surfaces.content, LAYER_OVERLAY + 1, None);
+            cx.scene.push_border_rect(popup_rect, cx.theme.colors.borders.default, pixel, LAYER_OVERLAY + 2, None);
         }
 
-        // Popup background — MUST be text pipeline (overlay pass has no text rendering)
-        {
-            use crate::core::paint::{LAYER_OVERLAY, TextBackgroundSpan};
-            let bg_color = cx.theme.colors.surfaces.content;
-            let bg_run = cx.text_engine.shape(" ", cx.theme.typography.font_size);
-            cx.scene.push_text_with_backgrounds(
-                &bg_run,
-                popup_rect.x,
-                popup_rect.y,
-                bg_color,
-                vec![TextBackgroundSpan {
-                    x_offset: 0.0,
-                    y_offset: 0.0,
-                    width: popup_w,
-                    height: popup_h,
-                    color: bg_color,
-                }],
-                LAYER_OVERLAY + 1,
-                None,
-            );
+        // All content is inside the real shell. No rectangular text background
+        // can cover its lower rim or rounded corners.
+        let inset = if material.is_some() { 2.0 * pixel } else { pixel };
+        let face = popup_rect.expand(-inset);
+        cx.scene.begin_clip(face, Some(RoundedCorners::uniform((radius - inset).max(0.0))));
+        if let Some(recipe) = material.as_ref() {
+            let footer_y = popup_rect.y + pad + picker_inner_h;
+            let footer = RectF::new(popup_rect.x, footer_y, popup_w, popup_rect.bottom() - footer_y);
+            cx.scene.push_gradient_rect(footer, 0.0, &recipe.footer, LAYER_OVERLAY + 4, None);
         }
 
         // Picker content rect (inset by popup_padding)
@@ -325,59 +370,34 @@ impl Widget for ColorPickerField {
         self.picker.paint(cx, picker_rect, &[]);
 
         // Button bar: OK (right) and Cancel (left of OK)
-        use crate::core::paint::LAYER_OVERLAY;
         let bar_y = popup_rect.y + pad + sv + geom.strip_gap + geom.hue_strip_height + 4.0;
         let btn_h = 20.0;
         let btn_w = 50.0;
         let btn_gap = 6.0;
 
-        // OK button — unified: background span + text in one call
         let ok_x = popup_rect.x + popup_w - pad - btn_w;
-        let ok_run = cx.text_engine.shape("OK", cx.theme.typography.font_size);
-        let (ok_tw, _) = cx.text_engine.measure("OK", cx.theme.typography.font_size);
-        let ok_text_x = ok_x + (btn_w - ok_tw) / 2.0;
-        let ok_text_y = bar_y + (btn_h - ok_run.height) / 2.0;
-        cx.scene.push_text_with_backgrounds(
-            &ok_run,
-            ok_text_x,
-            ok_text_y,
-            Color::WHITE,
-            vec![TextBackgroundSpan {
-                x_offset: ok_x - ok_text_x,
-                y_offset: -(btn_h - ok_run.height) / 2.0,
-                width: btn_w,
-                height: btn_h,
-                color: cx.theme.colors.accents.primary,
-            }],
-            LAYER_OVERLAY + 2,
-            None,
-        );
-
-        // Cancel button — unified: background span + text in one call
         let cancel_x = ok_x - btn_gap - btn_w;
-        let cancel_run = cx
-            .text_engine
-            .shape("Cancel", cx.theme.typography.font_size);
-        let (cancel_tw, _) = cx
-            .text_engine
-            .measure("Cancel", cx.theme.typography.font_size);
-        let cancel_text_x = cancel_x + (btn_w - cancel_tw) / 2.0;
-        let cancel_text_y = bar_y + (btn_h - cancel_run.height) / 2.0;
-        cx.scene.push_text_with_backgrounds(
-            &cancel_run,
-            cancel_text_x,
-            cancel_text_y,
-            cx.theme.colors.typography.primary,
-            vec![TextBackgroundSpan {
-                x_offset: cancel_x - cancel_text_x,
-                y_offset: -(btn_h - cancel_run.height) / 2.0,
-                width: btn_w,
-                height: btn_h,
-                color: cx.theme.colors.surfaces.level1,
-            }],
-            LAYER_OVERLAY + 2,
-            None,
-        );
+        for (label, apply, x) in [("Cancel", false, cancel_x), ("OK", true, ok_x)] {
+            let cell = RectF::new(x, bar_y, btn_w, btn_h);
+            let text_color = if material.is_some() {
+                let state = if self.hovered_operation == Some(apply) {
+                    ControlChromeState::Hovered
+                } else { ControlChromeState::Idle };
+                let operation = cx.theme.date_time_popup_operation_recipe(apply, state);
+                Self::paint_plate(cx, cell, 3.0, &operation, LAYER_OVERLAY + 5);
+                cx.theme.colors.typography.primary
+            } else {
+                let fill = if apply { cx.theme.colors.accents.primary }
+                    else { cx.theme.colors.surfaces.level1 };
+                cx.scene.push_rect(cell, fill, LAYER_OVERLAY + 5, None);
+                if apply { Color::WHITE } else { cx.theme.colors.typography.primary }
+            };
+            let run = cx.text_engine.shape(label, cx.theme.typography.font_size);
+            cx.scene.push_text_with_backgrounds(&run, cell.x + (cell.width - run.width) * 0.5,
+                cell.y + (cell.height - run.height) * 0.5, text_color, Vec::new(), LAYER_OVERLAY + 8, None);
+        }
+        cx.scene.end_clip(); // Shell content.
+        cx.scene.end_clip(); // Actual viewport, including the contact shadow.
 
         // Cache button rects in popup-local coordinates for hit-testing.
         self.cached_ok_rect.set(RectF::new(
@@ -418,6 +438,16 @@ impl Widget for ColorPickerField {
                                 && popup_local_x < popup_w
                                 && popup_local_y >= 0.0
                                 && popup_local_y < popup_h;
+                            let point = Point::new(popup_local_x, popup_local_y);
+                            let hovered = if in_popup && self.cached_ok_rect.get().contains(point) {
+                                Some(true)
+                            } else if in_popup && self.cached_cancel_rect.get().contains(point) {
+                                Some(false)
+                            } else { None };
+                            if self.hovered_operation != hovered {
+                                self.hovered_operation = hovered;
+                                cx.invalidate_paint();
+                            }
                             if in_popup {
                                 let mut translated = pe.clone();
                                 translated.local_pos = (popup_local_x - pad, popup_local_y - pad);
@@ -452,6 +482,8 @@ impl Widget for ColorPickerField {
                                 if ok_r.width > 0.0 && ok_r.contains(click) {
                                     // OK = commit (keep current color)
                                     self.popup_open = false;
+                                    self.hovered_operation = None;
+                                    self.picker.end_drag();
                                     cx.release_keyboard_capture();
                                     let committed = self.picker.color();
                                     if let Some(cb) = self.on_committed.as_ref() {
@@ -461,13 +493,8 @@ impl Widget for ColorPickerField {
                                 }
                                 let cancel_r = self.cached_cancel_rect.get();
                                 if cancel_r.width > 0.0 && cancel_r.contains(click) {
-                                    // Cancel = revert
-                                    self.picker.set_color(self.pre_open_color);
-                                    self.popup_open = false;
+                                    self.cancel_popup();
                                     cx.release_keyboard_capture();
-                                    if let Some(cb) = self.on_cancelled.as_ref() {
-                                        cb();
-                                    }
                                     return true;
                                 }
 
@@ -479,12 +506,8 @@ impl Widget for ColorPickerField {
                                     EventPhase::Target,
                                 );
                             } else {
-                                // Outside popup — Cancel: revert to pre-open color
-                                self.picker.set_color(self.pre_open_color);
-                                self.popup_open = false;
-                                if let Some(cb) = self.on_cancelled.as_ref() {
-                                    cb();
-                                }
+                                self.cancel_popup();
+                                cx.release_keyboard_capture();
                                 return true;
                             }
                         } else {
@@ -519,13 +542,8 @@ impl Widget for ColorPickerField {
             }
             Event::Key(ke) if ke.is_down && self.popup_open => {
                 if ke.key_code == KeyCode::Escape {
-                    // Cancel: revert to pre-open color
-                    self.picker.set_color(self.pre_open_color);
-                    self.popup_open = false;
+                    self.cancel_popup();
                     cx.release_keyboard_capture();
-                    if let Some(cb) = self.on_cancelled.as_ref() {
-                        cb();
-                    }
                     return true;
                 }
                 false
@@ -576,11 +594,12 @@ impl Widget for ColorPickerField {
 
     fn on_capture_leave(&mut self, cx: &mut EventContext) {
         self.in_capture = false;
+        self.hovered_operation = None;
         if cx.is_availability_transition() {
             // The router delivers Capture leave before publishing disabled.
             self.retire_popup();
         } else {
-            self.popup_open = false;
+            self.cancel_popup();
         }
     }
 

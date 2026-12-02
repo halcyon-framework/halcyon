@@ -572,3 +572,50 @@ The following are permanently forbidden.
 - **Eyedropper**: screen pixel sampling — separate SPEC; requires OS capability gating (SPEC-HAL-139)
 - **Gradient builder**: multi-stop color editors — separate SPEC
 - **ColorSpace**: Lab, LCH, wide-gamut — separate SPEC when engine output profiles are defined
+
+## Scoped popup and SV instance correctness (2026-12-02)
+
+**Status:** Adopted / Binding correction to the existing implemented
+ColorPickerField/ColorPicker behavior, not an adoption of additional
+picker features. The window-popup contribution is admitted through
+the existing closed window-popup mechanism beside DateTimePicker and
+MenuSurface, retaining the actual ColorPickerField input owner,
+anchor, modal band, overlay hit regions and viewport clip. The
+instrument cannot be clipped by an unrelated ancestor ScrollArea
+once it is an actual admitted window popup. Decorative shadow does
+not extend its hit area. No generic overlay escape hatch.
+
+HAL-328 Category E retains keyboard Capture authority and its Escape
+precedence. Explicit OK consumes the open preview exactly once and
+keeps the selected value. Every ordinary uncommitted popup dismissal,
+including Capture leave through the actual App Escape path, restores
+the pre-open value, ends the drag, clears transient popup state and
+notifies the existing cancellation callback exactly once. Explicit
+Cancel and outside-click use that same owner settlement; an ordinary
+dismissal leaves no stale Capture. A later Capture-leave callback for
+an already settled popup must not repeat cancellation or undo an
+accepted OK. Preserve the existing availability-transition silent
+retirement law, focus identity, higher-priority pointer cancellation
+and framework Capture routing. Do not intercept Escape globally or
+add an alternative commit route. Existing public API and actual
+implemented input paths remain intact.
+
+Each SV draw must use its own complete existing shader parameters.
+Equal hue is not sufficient parameter identity: final projected rect
+origin, size and corner radius also affect the shader. The existing
+batch and uniform lookup must agree on the complete parameter
+identity; distinct simultaneous geometry cannot alias one another's
+uniform record. Use the existing renderer parameter-key/allocation
+mechanism and existing shader, not a second SV rendering path, hue
+perturbation, per-widget workaround or new global resource owner.
+Preserve existing HSV/gradient math. Verify equal-hue instruments at
+different positions/sizes with actual pixel witnesses, including
+inline and embedded popup together; do not make test hues different
+to avoid the failure.
+
+Close the two concrete defects exposed by the current visual
+qualification. Extend the nearest current owner/Metal/browser
+witnesses to prove real App Capture Escape rollback and cancellation
+once, explicit OK retention, subsequent popup re-entry, ordinary
+outside/Cancel behavior and simultaneous same-hue rendering. Reuse
+all unaffected existing visual qualification.

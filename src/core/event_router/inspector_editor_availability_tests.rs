@@ -408,8 +408,10 @@ fn inspector_color_picker_field_availability_cancels_drag_to_latest_projection()
         let mut f = Fixture::new(policy, false);
         let commits = Rc::new(Cell::new(0));
         let sink = Rc::clone(&commits);
+        let cancels = Rc::new(Cell::new(0));
         let mut color = ColorPickerField::new().with_color(Color::from_hex(0x527BA6));
         color.set_on_committed(move |_| sink.set(sink.get() + 1));
+        let sink = cancels.clone(); color.set_on_cancelled(move || sink.set(sink.get() + 1));
         let node = f.tree.add_child(f.root, Box::new(color), None, 0);
         f.frame();
         f.click(node);
@@ -421,8 +423,8 @@ fn inspector_color_picker_field_availability_cancels_drag_to_latest_projection()
         );
         let mut popup = None;
         visit(&f.retained.overlay_fragment(owner).unwrap(), &mut |node| {
-            if let SceneNode::BorderRect(node) = node
-                && node.z_index == LAYER_OVERLAY
+            if let SceneNode::RoundedRect(node) = node
+                && node.z_index == LAYER_OVERLAY + 1
             {
                 popup = Some(node.rect);
             }
@@ -463,6 +465,7 @@ fn inspector_color_picker_field_availability_cancels_drag_to_latest_projection()
             projected_hex
         );
         availability(&mut f, node, false);
+        assert_eq!(cancels.get(), 0, "availability retirement is silent");
         assert!(f.retained.overlay_fragment(owner).unwrap().is_empty());
         assert!(!mounted::<ColorPickerField>(&f, node).focusable());
         assert!(!mounted::<ColorPickerField>(&f, node).capture_eligible());
@@ -496,17 +499,101 @@ fn inspector_color_picker_field_availability_cancels_drag_to_latest_projection()
         let mut ok = None;
         visit(&f.retained.overlay_fragment(owner).unwrap(), &mut |node| {
             if let SceneNode::Text(text) = node && text.text == "OK" {
-                let bg = &text.backgrounds[0];
-                ok = Some(Point::new(text.position.x + bg.x_offset + bg.width * 0.5,
-                    text.position.y + bg.y_offset + bg.height * 0.5));
+                assert!(text.backgrounds.is_empty());
+                ok = Some(Point::new(text.position.x + 2.0, text.position.y + 2.0));
             }
         });
         let ok = ok.expect("the mounted popup has a real OK button");
         pointer_at(&mut f, ok, RawButtonState::Pressed);
+        assert_eq!(commits.get(), 1, "OK retains immediate pointer-down commit");
         pointer_at(&mut f, ok, RawButtonState::Released);
         f.frame();
         assert_eq!(commits.get(), 1);
+        assert_eq!(cancels.get(), 0);
         assert!(f.retained.overlay_fragment(owner).unwrap().is_empty());
         assert_eq!(mounted::<ColorPickerField>(&f, node).hex_string(), chosen);
+    }
+}
+
+#[test]
+fn color_picker_material_routed_preview_hover_commit_and_revert() {
+    use crate::core::theme::Theme;
+    for theme in [Theme::light(), Theme::dark()] {
+        for policy in POLICIES {
+            let mut f = Fixture::new(policy, false);
+            let commits = Rc::new(Cell::new(0));
+            let cancels = Rc::new(Cell::new(0));
+            let mut color = ColorPickerField::new().with_color(Color::from_hex(0xe3a322));
+            let sink = commits.clone(); color.set_on_committed(move |_| sink.set(sink.get() + 1));
+            let sink = cancels.clone(); color.set_on_cancelled(move || sink.set(sink.get() + 1));
+            let node = f.tree.add_child(f.root, Box::new(color), None, 0);
+            f.frame_with_theme(&theme);
+            let owner = f.owner(node);
+            let mount = f.tree.concrete_mount(owner).unwrap();
+            let trigger = f.tree.get_absolute_paint_rect(node).unwrap();
+            let mut baseline = mounted::<ColorPickerField>(&f, node).hex_string();
+            for operation in ["Cancel", "Escape", "Outside", "OK"] {
+                f.click(node);
+                f.frame_with_theme(&theme);
+                let mut popup = None;
+                let mut target = None;
+                visit(&f.retained.overlay_fragment(owner).unwrap(), &mut |node| match node {
+                    SceneNode::RoundedRect(n) if n.z_index == LAYER_OVERLAY + 1 => popup = Some(n.rect),
+                    SceneNode::Text(n) if n.text == operation => {
+                        assert!(n.backgrounds.is_empty());
+                        target = Some(Point::new(n.position.x + 2.0, n.position.y + 2.0));
+                    }
+                    _ => {}
+                });
+                let popup = popup.unwrap();
+                let geom = &theme.geometry.color_picker;
+                let origin = Point::new(popup.x + geom.popup_padding, popup.y + geom.popup_padding);
+                for pos in [Point::new(origin.x + geom.sv_size * 0.6, origin.y + geom.sv_size * 0.4),
+                    Point::new(origin.x + geom.sv_size * 0.7, origin.y + geom.sv_size + geom.strip_gap + geom.hue_strip_height * 0.5)] {
+                    pointer_at(&mut f, pos, RawButtonState::Pressed);
+                    pointer_at(&mut f, pos, RawButtonState::Released);
+                }
+                let preview = mounted::<ColorPickerField>(&f, node).hex_string();
+                assert_ne!(preview, baseline);
+                assert_eq!(commits.get(), 0, "preview and release never commit");
+                if let Some(target) = target {
+                    f.route(FusedInputEvent::PointerMove {
+                        window_id: WindowId::PRIMARY, time: Instant::now(), pos: target,
+                        delta: (0.0, 0.0), device: PointerDevice::Mouse, buttons: PointerButtonsState::default(),
+                    });
+                    f.frame_with_theme(&theme);
+                    assert_eq!(mounted::<ColorPickerField>(&f, node).hex_string(), preview);
+                    let mut hovered_face = false;
+                    let recipe = theme.date_time_popup_operation_recipe(operation == "OK", crate::core::theme::ControlChromeState::Hovered);
+                    visit(&f.retained.overlay_fragment(owner).unwrap(), &mut |node| {
+                        if let SceneNode::GradientRect(n) = node && n.rect.contains(target)
+                            && n.gradient.stops == recipe.face.stops { hovered_face = true; }
+                    });
+                    assert!(hovered_face, "the actual operation owns its local hover face");
+                    pointer_at(&mut f, target, RawButtonState::Pressed);
+                    assert_eq!(commits.get(), usize::from(operation == "OK"), "immediate down semantics");
+                    pointer_at(&mut f, target, RawButtonState::Released);
+                } else if operation == "Escape" {
+                    f.key(KeyCode::Escape, KeyState::Down, false);
+                    f.key(KeyCode::Escape, KeyState::Up, false);
+                } else {
+                    let outside = Point::new(490.0, 440.0);
+                    assert!(!popup.contains(outside));
+                    pointer_at(&mut f, outside, RawButtonState::Pressed);
+                    pointer_at(&mut f, outside, RawButtonState::Released);
+                }
+                f.frame_with_theme(&theme);
+                assert!(f.retained.overlay_fragment(owner).unwrap().is_empty());
+                assert_eq!(cancels.get(), if operation == "OK" { 3 } else {
+                    ["Cancel", "Escape", "Outside"].iter().position(|v| *v == operation).unwrap() + 1
+                });
+                if operation == "OK" { baseline = preview; }
+                assert_eq!(mounted::<ColorPickerField>(&f, node).hex_string(), baseline);
+                assert_eq!(f.tree.concrete_mount(owner), Some(mount.clone()));
+                assert_eq!(f.tree.get_absolute_paint_rect(node), Some(trigger));
+                let quiet = f.frame_with_theme(&theme);
+                assert!(!quiet.scene_built && !quiet.needs_next_frame);
+            }
+        }
     }
 }

@@ -4577,8 +4577,9 @@ impl WgpuRenderer {
 
         for prim in primitives {
             if let PrimitiveData::ColorPickerSv { rect, hue, radius } = &prim.data {
-                let hue_bits = hue.to_bits() as u64;
-                params_map.entry(hue_bits).or_insert_with(|| {
+                let params_hash = crate::renderer::batcher::color_picker_sv_params_hash(*rect, *hue, *radius);
+                debug_assert_eq!(prim.key.texture_id, Some(params_hash));
+                params_map.entry(params_hash).or_insert_with(|| {
                     let slot = param_slot;
                     param_slot += 1;
                     let params = ColorPickerSvParamsUniform {
@@ -4664,14 +4665,15 @@ impl WgpuRenderer {
     }
 
     /// SPEC-HAL-272: Write ColorPickerSv params to the uniform buffer.
-    /// Returns hue_bits → dynamic_offset_bytes map for draw-time binding.
+    /// Returns complete parameter hash → dynamic_offset_bytes for this target.
     fn upload_color_picker_sv_params(
         &mut self,
         params_map: &std::collections::HashMap<u64, (u32, ColorPickerSvParamsUniform)>,
+        base_slot: u32,
     ) -> std::collections::HashMap<u64, u32> {
         let mut offsets: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
-        for (hue_bits, (slot, params)) in params_map {
-            let byte_offset = *slot as u64 * COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT;
+        for (params_hash, (slot, params)) in params_map {
+            let byte_offset = (base_slot + *slot) as u64 * COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT;
             let mut padded = [0u8; COLOR_PICKER_SV_PARAMS_UNIFORM_ALIGNMENT as usize];
             let src = bytemuck::bytes_of(params);
             padded[..src.len()].copy_from_slice(src);
@@ -4680,7 +4682,7 @@ impl WgpuRenderer {
                 byte_offset,
                 &padded,
             );
-            offsets.insert(*hue_bits, byte_offset as u32);
+            offsets.insert(*params_hash, byte_offset as u32);
         }
         offsets
     }
@@ -7424,6 +7426,7 @@ impl WgpuRenderer {
         let mut global_color_picker_sv_index_offset: u32 = 0;
         let mut all_color_picker_sv_vertices: Vec<ColorPickerSvVertex> = Vec::new();
         let mut all_color_picker_sv_indices: Vec<u32> = Vec::new();
+        let mut color_picker_sv_param_count: u32 = 0;
         // SPEC-HAL-278: Separate RadialGauge vertex/index accumulation
         let mut global_radial_gauge_vertex_offset: u32 = 0;
         let mut global_radial_gauge_index_offset: u32 = 0;
@@ -7832,8 +7835,13 @@ impl WgpuRenderer {
                         &scene.primitives,
                         scale_factor,
                     );
+                let next_param_count = color_picker_sv_param_count + surf_cp_sv_params.len() as u32;
+                if next_param_count as usize > MAX_COLOR_PICKER_SV_PARAMS_PER_FRAME {
+                    return Err(crate::renderer::RendererSurfaceError::OutOfMemory.into());
+                }
                 let color_picker_sv_params_offsets =
-                    self.upload_color_picker_sv_params(&surf_cp_sv_params);
+                    self.upload_color_picker_sv_params(&surf_cp_sv_params, color_picker_sv_param_count);
+                color_picker_sv_param_count = next_param_count;
                 let surf_cp_sv_vertex_count = surf_cp_sv_verts.len() as u32;
                 let surf_cp_sv_index_count = surf_cp_sv_idxs.len() as u32;
                 all_color_picker_sv_vertices.extend(surf_cp_sv_verts);
