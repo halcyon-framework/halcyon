@@ -4,6 +4,11 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+## [0.274.0-beta] — 2026-12-02
+
+Local release candidate.
+
+- **Logging dependency** — Keep tracing-subscriber as a development dependency for examples and tests on native and Web targets.
 - **macOS resize** — Present Metal content with its native layer bounds in the same Core Animation transaction to prevent control and cell rescaling during window resize.
 - **ListView navigation after Escape** — Clear row focus and selection without moving the viewport. The next relative navigation resumes from the dismissed row in the current order.
 - **ColorPicker materials and lifecycle** — Refine the stock Light and Dark shell, swatch, markers and Cancel/OK faces; preserve window-popup visibility, cancel uncommitted dismissal exactly once, and isolate simultaneous SV shader parameters without changing HSV math.
@@ -33,7 +38,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [0.273.1-beta] — 2026-12-01
 
-Local release candidate.
+Published on crates.io.
 
 - **Package metadata** — Add the official website, documentation, author, discovery keywords and categories, and README badges.
 - **Package targets** — Remove the historical standalone demonstration executable. Preserve the library, examples, tests, and native conformance tool.

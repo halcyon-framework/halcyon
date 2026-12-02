@@ -1,6 +1,6 @@
 [package]
 name = "halcyon-rs"
-version = "0.273.1-beta"
+version = "0.274.0-beta"
 edition = "2024"
 license = "MIT"
 description = "A retained-mode, GPU-accelerated UI framework for building feature-rich applications in Rust."
@@ -37,7 +37,6 @@ glam = "0.30.10"
 lyon_tessellation = "=1.0.22"
 pollster = "0.4.0"
 tracing = "0.1.41"
-tracing-subscriber = "0.3.19"
 ttf-parser = "0.25"
 rustybuzz = "0.20"
 unicode-segmentation = "=1.12.0"
@@ -126,6 +125,9 @@ crate-type = ["cdylib"]
 name = "web_navigation_history"
 path = "examples/web_navigation_history.rs"
 crate-type = ["cdylib"]
+
+[dev-dependencies]
+tracing-subscriber = "0.3.19"
 
 # Native integration fixtures use process/system APIs and the test harness.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
