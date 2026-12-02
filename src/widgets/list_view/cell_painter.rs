@@ -82,7 +82,7 @@ pub(crate) fn paint_date_time_presentation(
     presentation: &crate::engines::cell_source::DateTimeCellPresentation,
     selected: bool,
     _font_size: f32,
-    _text_padding: f32,
+    text_padding: f32,
 ) {
     use crate::engines::cell_source::Severity;
     let font_size = cx.theme.typography.font_size;
@@ -104,7 +104,7 @@ pub(crate) fn paint_date_time_presentation(
     let text_y = rect.y + crate::core::text_engine::compute_control_text_baseline_y(
         rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset,
     ) - metrics.ascent;
-    cx.scene.push_text_with_backgrounds(&run, rect.x + cx.theme.geometry.text_field.padding_x,
+    cx.scene.push_text_with_backgrounds(&run, rect.x + text_padding,
         text_y, color, Vec::new(), 3, None);
 }
 

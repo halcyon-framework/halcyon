@@ -26,6 +26,90 @@ struct HeaderSource {
     requests: Rc<Cell<usize>>,
 }
 
+#[test]
+fn tabular_caption_alignment_list_titles_custom_cells_drag_and_clipping() {
+    use super::super::cell_painter::{CellPainter, DefaultCellPainter};
+    fn captions(nodes: &[SceneNode], out: &mut Vec<(String, Point, u32)>) {
+        for node in nodes {
+            match node {
+                SceneNode::Text(n) => out.push((n.text.clone(), n.position, n.z_index)),
+                SceneNode::RetainedFragment(n) => captions(&n.children, out),
+                SceneNode::Clip(n) => captions(&n.children, out),
+                SceneNode::Scroll(n) => captions(&n.children, out),
+                SceneNode::Layer(n) => captions(&n.children, out),
+                _ => {}
+            }
+        }
+    }
+    struct Painter(Rc<RefCell<Vec<f32>>>);
+    impl CellPainter for Painter {
+        fn paint_cell(&self, cx: &mut PaintContext, rect: RectF, row: RowId, column: ColumnId,
+            value: ValueState<CellValue>, shaped: Option<&GlyphRun>, selected: bool, size: f32, padding: f32) {
+            self.0.borrow_mut().push(padding);
+            DefaultCellPainter.paint_cell(cx, rect, row, column, value, shaped, selected, size, padding);
+        }
+    }
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut f = HeaderFixture::new(1200.0, false);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        f.list_mut().set_cell_painter(Box::new(Painter(seen.clone())));
+        for id in 1..=4 { f.list().core.borrow_mut().column_titles.insert(ColumnId::from_raw(id), format!("Title{id}")); }
+        f.tree.mark_subtree_dirty(f.root);
+        let draw = |f: &mut HeaderFixture| f.frames.frame_with_appearance(&mut f.tree, f.root,
+            Constraints::tight(Size::new(f.width, 192.0)), &theme, &mut f.text, &builtin_registry(), &f.domains, WindowId::PRIMARY);
+        let frame = draw(&mut f);
+        let padding = theme.geometry.text_field.padding_x;
+        let mut ink = Vec::new(); captions(&frame.scene_root, &mut ink);
+        for id in 1..=4 {
+            let column = ColumnId::from_raw(id);
+            let slot = f.list().core.borrow().cms.hts().column_layout().body_slots().find(|s| s.column_id == column).unwrap();
+            let title = ink.iter().find(|(s,_,_)| s == &format!("Title{id}")).unwrap();
+            let body = ink.iter().find(|(s,_,_)| s == &format!("Body {id}")).unwrap();
+            assert_eq!(title.1.x, slot.x + padding);
+            assert_eq!(body.1.x, title.1.x);
+            let view = f.tree.node(f.root).unwrap().widget.as_any().downcast_ref::<ListView<HeaderSource>>().unwrap();
+            let width = view.compute_auto_size_width(column, &mut f.text);
+            let (run, _) = view.shape_header_title(&mut f.text, &format!("Title{id}"));
+            assert!(width >= run.width + padding * 2.0);
+        }
+        assert!(!seen.borrow().is_empty());
+        assert!(seen.borrow().iter().all(|p| *p == padding), "custom painter receives the actual editor lane");
+        let slot = f.list().core.borrow().cms.hts().column_layout().body_slots().nth(1).unwrap();
+        f.down(slot.x + 20.0); f.up(slot.x + 20.0);
+        assert_eq!(f.requests.get(), 1, "ordinary sort activation is preserved");
+        f.list_mut().drag_state = ColumnDragState::Active {
+            column_id: slot.column_id, start_global_x: slot.x + 20.0,
+            current_global_x: slot.x + 44.0, order_snapshot: vec![],
+        };
+        f.tree.mark_paint_dirty(f.root);
+        let dragged = draw(&mut f);
+        let mut ghost = Vec::new(); captions(&dragged.scene_root, &mut ghost);
+        for caption in ["Title2", "Body 2"] {
+            let (_, point, _) = ghost.iter().find(|(s,_,z)| s == caption && *z == DRAG_GHOST_TEXT_LAYER).unwrap();
+            assert_eq!(point.x, slot.x + 24.0 + padding);
+        }
+        f.list_mut().set_column_combo_options(slot.column_id,
+            vec![("Body 2".into(), "Body 2".into())]);
+        assert!(f.list().test_cell_uses_combo_box_drag_proxy(slot.column_id,
+            &ValueState::Ready(CellValue::String("Body 2".into()))));
+        f.tree.mark_paint_dirty(f.root);
+        let choice_dragged = draw(&mut f);
+        let mut choice_ghost = Vec::new(); captions(&choice_dragged.scene_root, &mut choice_ghost);
+        for caption in ["Title2", "Body 2"] {
+            let (_, point, _) = choice_ghost.iter().find(|(s,_,z)| s == caption && *z == DRAG_GHOST_TEXT_LAYER).unwrap();
+            assert_eq!(point.x, slot.x + 24.0 + padding,
+                "the configured Choice proxy and plain ghost share one editor inset");
+        }
+        f.list_mut().drag_state = ColumnDragState::Idle;
+        f.width = 136.0; f.tree.mark_layout_dirty(f.root);
+        let narrow = draw(&mut f);
+        let mut labels = Vec::new();
+        assert_column_commands_exclude_settings(&narrow.scene_root, RectF::new(0.0,0.0,136.0,192.0),136.0,&mut labels);
+        let quiet = draw(&mut f);
+        assert!(!quiet.scene_built && !quiet.needs_next_frame);
+    }
+}
+
 impl DataSource for HeaderSource {
     fn row_ids(&self) -> &[RowId] {
         &self.rows
@@ -394,7 +478,7 @@ fn listview_header_settings_excludes_column_ink_and_drag_chrome() {
             (slot, core.horizontal_scroll_link.as_ref().unwrap().get())
         };
         let cell_left = rect.x + slot.x - scroll_x;
-        let title_left = cell_left + theme.list_geom.padding_x;
+        let title_left = cell_left + theme.geometry.text_field.padding_x;
         assert!(title_left < viewport.right(), "the viewport exposes part of the title");
         assert!(cell_left + slot.width > viewport.right(), "the slot is clipped in both cases");
         assert_eq!(title_left + title_width <= viewport.right(), readable);

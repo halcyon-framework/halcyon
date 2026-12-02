@@ -44,7 +44,7 @@ use crate::widgets::tabular_view::header::shape_stock_data_caption;
 use crate::widgets::tabular_view::row::RowId;
 
 use super::body::{
-    TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore, emit_activation,
+    TREE_INDENT_STEP, TreeTopologyIntent, TreeViewBody, TreeViewCore, emit_activation, tree_label_inset,
 };
 use super::footer::TreeViewFooter;
 
@@ -766,37 +766,33 @@ impl TreeView {
     ) -> f32 {
         let core = self.core.borrow();
 
-        // Start with header text width.
+        let is_tree_col = core.tree_column_id == Some(column_id);
+        let padding = if is_tree_col { self.tree_title_padding } else { self.data_title_padding };
+        // Header and body values already include their own leading lane.
         let mut max_width: f32 = 0.0;
         if let Some(title) = core.column_titles.get(&column_id) {
             let run = shape_stock_data_caption(text_engine, title, self.header_title_style.as_ref())
                 .unwrap_or_else(|| text_engine.shape(title, self.font_size));
-            max_width = run.width;
+            max_width = padding + run.width;
         }
 
         // Tree column: measure visible rows (indentation + icon + label).
-        let is_tree_col = core.tree_column_id == Some(column_id);
         let row_height = core.cms.hts().row_height();
         drop(core);
 
         if is_tree_col {
-            let icon_size = (row_height * 0.7).floor().clamp(12.0, 18.0);
-            let icon_gap = 3.0_f32;
-
             for vr in visible_rows {
                 if vr.label.is_empty() {
                     continue;
                 }
                 let indent = vr.depth as f32 * TREE_INDENT_STEP;
-                let prefix = indent + TREE_INDENT_STEP + icon_size + icon_gap;
+                let prefix = indent + tree_label_inset(row_height);
                 let run = text_engine.shape(&vr.label, self.font_size);
                 max_width = max_width.max(prefix + run.width);
             }
         }
 
-        // Reserve the same inset used to paint this column's title.
-        let padding = if is_tree_col { self.tree_title_padding } else { self.data_title_padding };
-        max_width + padding * 2.0
+        max_width + self.data_title_padding
     }
 
     // =========================================================================
@@ -1105,6 +1101,80 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tabular_caption_alignment_tree_title_uses_root_lane_after_scroll_and_resize() {
+        use crate::core::app::RetainedSceneTestHarness;
+        use crate::core::icons::builtin_registry;
+        use crate::core::scene::SceneNode;
+        use crate::core::theme::Theme;
+        use crate::core::widget_tree::WidgetTree;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use crate::widgets::scroll_area::ScrollArea;
+        use crate::widgets::tabular_view::column::{Column, ColumnModel};
+        fn captions(nodes: &[SceneNode], out: &mut Vec<(String, f32)>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(n) => out.push((n.text.clone(), n.position.x)),
+                    SceneNode::RetainedFragment(n) => captions(&n.children, out),
+                    SceneNode::Clip(n) => captions(&n.children, out),
+                    SceneNode::Scroll(n) => captions(&n.children, out),
+                    SceneNode::Layer(n) => captions(&n.children, out),
+                    _ => {}
+                }
+            }
+        }
+        for theme in [Theme::light(), Theme::dark()] {
+            for row_height in [20.0, 30.0] {
+                let mut view = TreeView::new();
+                view.set_row_height(row_height);
+                let nodes = (0..12).map(|id| NodeMeta {
+                    node_id: id, parent_index: (id > 0).then_some(0), depth: if id == 0 { 0 } else { 1 },
+                    has_children: id == 0, label: if id == 0 { "Root".into() } else { format!("Child{id}") },
+                }).collect();
+                view.set_tree_data(nodes); view.expand(0);
+                let mut columns = ColumnModel::new();
+                let tree_column = Column::new(170.0); let tree_id = tree_column.id;
+                let data_column = Column::new(140.0); let data_id = data_column.id;
+                columns.push(tree_column); columns.push(data_column);
+                view.set_columns(columns); view.set_tree_column(tree_id);
+                view.set_column_title(tree_id, "Tree"); view.set_column_title(data_id, "Value");
+                let link = view.horizontal_scroll_link();
+                let body = view.create_body_widget();
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(view), None, 0);
+                let scroll = tree.add_child(root, Box::new(ScrollArea::new_unwired().with_horizontal_scroll_link(link)), None, 0);
+                let body = tree.add_child(scroll, Box::new(body), None, 0);
+                tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().wire_content(body);
+                let mut frames = RetainedSceneTestHarness::new();
+                let mut text = FontManagerTextEngine::new();
+                for (width, offset) in [(320.0, 0.0), (250.0, row_height * 2.0), (320.0, 0.0)] {
+                    tree.node_mut(scroll).unwrap().widget.as_any_mut().downcast_mut::<ScrollArea>().unwrap().scroll_to(0.0, offset);
+                    tree.mark_layout_dirty(root);
+                    let frame = frames.frame(&mut tree, root, Constraints::tight(Size::new(width, 120.0)),
+                        &theme, &mut text, &builtin_registry());
+                    let mut ink = Vec::new(); captions(&frame.scene_root, &mut ink);
+                    let title = ink.iter().find(|(s,_)| s == "Tree").unwrap().1;
+                    assert_eq!(title, tree_label_inset(row_height));
+                    assert_eq!(ink.iter().find(|(s,_)| s == "Value").unwrap().1, 170.0 + theme.geometry.text_field.padding_x);
+                    if offset == 0.0 {
+                        assert_eq!(ink.iter().find(|(s,_)| s == "Root").unwrap().1, title);
+                        assert_eq!(ink.iter().find(|(s,_)| s == "Child1").unwrap().1, title + TREE_INDENT_STEP);
+                    } else {
+                        assert!(tree.node(scroll).unwrap().widget.as_any().downcast_ref::<ScrollArea>().unwrap().target_scroll_y() >= row_height);
+                    }
+                    let view = tree.node(root).unwrap().widget.as_any().downcast_ref::<TreeView>().unwrap();
+                    let rows = view.core.borrow().cms.hts_mut().visible_rows();
+                    let measured = view.compute_auto_size_width(tree_id, &rows, &mut text);
+                    let header = shape_stock_data_caption(&mut text, "Tree", theme.data_view_title_style().as_ref()).unwrap();
+                    assert!(measured >= title + header.width + theme.geometry.text_field.padding_x);
+                    assert_eq!(view.core.borrow().cms.hts().row_height(), row_height);
+                }
+                let quiet = frames.frame(&mut tree, root, Constraints::tight(Size::new(320.0, 120.0)), &theme, &mut text, &builtin_registry());
+                assert!(!quiet.scene_built && !quiet.needs_next_frame);
+            }
+        }
+    }
+
+    #[test]
     fn hal371_treeview_focus_owned_node_activation_callback_borrows() {
         let mut view = TreeView::new();
         let weak = Rc::downgrade(&view.core);
@@ -1215,7 +1285,7 @@ impl Widget for TreeView {
         // Cache theme values for event-path use (auto-size measurement).
         self.font_size = cx.theme.typography.font_size;
         self.header_title_style = cx.theme.data_view_title_style();
-        self.tree_title_padding = cx.theme.list_geom.padding_x;
+        self.tree_title_padding = tree_label_inset(self.core.borrow().cms.hts().row_height());
         // CellMechanicsSubstrate uses this same inset for data values and editors.
         self.data_title_padding = cx.theme.geometry.text_field.padding_x;
 

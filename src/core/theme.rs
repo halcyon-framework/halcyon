@@ -2330,6 +2330,48 @@ impl Theme {
         })
     }
 
+    /// HAL012: only ordinary writable text editors refine the stock input face.
+    pub(crate) fn text_editor_surface_recipe(
+        &self,
+        style: &InputChrome,
+        state: ControlChromeState,
+    ) -> Option<InputSurfaceRecipe> {
+        let stock = self.stock_material_colors();
+        if self.colors.controls.background != stock.controls.background
+            || self.colors.surfaces.content != stock.surfaces.content
+            || self.colors.borders.default != stock.borders.default
+        {
+            return None;
+        }
+        let mut recipe = self.input_surface_recipe(style)?;
+        let active = matches!(state, ControlChromeState::Focused | ControlChromeState::Captured);
+        let (top, bottom) = match (self.is_dark, active) {
+            (false, false) => (0xffffff, 0xf2f4f5),
+            (false, true) => (0xffffff, 0xffffff),
+            (true, false) => (0x272829, 0x1d1f20),
+            (true, true) => (0x323536, 0x292b2d),
+        };
+        recipe.face = Self::vertical_control_gradient(Color::from_hex(top), Color::from_hex(bottom));
+        Some(recipe)
+    }
+
+    pub(crate) fn text_editor_placeholder_color(&self, stock_editor: bool) -> Color {
+        let stock_color = self.colors.typography.muted == self.stock_material_colors().typography.muted;
+        let mut color = if stock_editor && stock_color {
+            self.colors.typography.secondary
+        } else {
+            self.colors.typography.muted
+        };
+        color.a = if stock_editor && stock_color
+            && self.typography.placeholder_opacity == TypographySpec::default().placeholder_opacity
+        {
+            0.90
+        } else {
+            self.typography.placeholder_opacity
+        };
+        color
+    }
+
     fn input_affordance_gradient(face: Color, affordance: Color) -> GradientDef {
         Self::vertical_control_gradient(face.lerp(affordance, 0.22), affordance)
     }

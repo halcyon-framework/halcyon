@@ -57,6 +57,15 @@ pub(super) const TREE_INDENT_STEP: f32 = 20.0;
 /// Width of tree control zone (disclosure triangle hit area).
 pub(super) const TREE_CONTROL_WIDTH: f32 = 16.0;
 
+fn tree_icon_size(row_height: f32) -> f32 {
+    (row_height * 0.7).floor().clamp(12.0, 18.0)
+}
+
+/// The hierarchy title and depth-zero values share the reserved body label lane.
+pub(super) fn tree_label_inset(row_height: f32) -> f32 {
+    TREE_INDENT_STEP + tree_icon_size(row_height) + 3.0
+}
+
 /// Width of guide lines (pixels).
 const GUIDE_LINE_WIDTH: f32 = 1.0;
 
@@ -1060,8 +1069,7 @@ impl Widget for TreeViewBody {
                         clip_depth += 1;
                     }
                     // --- Tree column: icon + text label (disclosure handled by child widget) ---
-                    let icon_size = (row_height * 0.7).floor().clamp(12.0, 18.0);
-                    let icon_gap = 3.0_f32;
+                    let icon_size = tree_icon_size(row_height);
                     let icon_x = cell_x + indent + TREE_INDENT_STEP;
                     let icon_y = row_y + (row_height - icon_size) / 2.0;
 
@@ -1100,8 +1108,8 @@ impl Widget for TreeViewBody {
                         }
                     }
 
-                    let text_x = cell_x + indent + TREE_INDENT_STEP + icon_size + icon_gap;
-                    let max_w = slot.width - indent - TREE_INDENT_STEP - icon_size - icon_gap;
+                    let text_x = cell_x + indent + tree_label_inset(row_height);
+                    let max_w = slot.width - indent - tree_label_inset(row_height);
                     if max_w > 0.0 && !vr.label.is_empty() {
                         let run = cx.text_engine.shape(&vr.label, font_size);
                         let text_y = row_y

@@ -176,6 +176,13 @@ impl Fields {
         mounted_mut::<ScrollArea>(tree, scroll).wire_content(content);
         let owner = Rc::new(Cell::new(task.id));
 
+        let completed_owner = Rc::clone(&owner);
+        let mut completed = Checkbox::new().with_label("Completed");
+        completed.set_checked(task.completed);
+        let completed = tree.add_child(root, Box::new(completed.on_toggle_changed(move |value| {
+            on_completion(completed_owner.get(), value);
+        })), None, 0);
+
         tree.add_child(root, Box::new(Label::new("Name")), None, 0);
         let name = tree.add_child(
             root,
@@ -228,39 +235,14 @@ impl Fields {
             }
         }
 
-        let state = field_row(tree, root);
-        let completion = field_slot(tree, state, Flex::row().with_align_items(Alignment::Center));
-        let completed_owner = Rc::clone(&owner);
-        let mut completed = Checkbox::new().with_label("Completed");
-        completed.set_checked(task.completed);
-        let completed = completed.on_toggle_changed(move |value| {
-            on_completion(completed_owner.get(), value);
-        });
-        let completed = tree.add_child(completion, Box::new(completed), None, 0);
-        let color_group = field_slot(
-            tree,
-            state,
-            Flex::row()
-                .with_spacing(6.0)
-                .with_align_items(Alignment::Center),
-        );
-        tree.add_child(color_group, Box::new(Label::new("Color")), None, 0);
-        let color_model = Rc::clone(model);
-        let color_owner = Rc::clone(&owner);
-        let mut color = ColorPickerField::new()
-            .with_color(task_color(&task))
-            .with_enabled(!task.completed);
-        color.set_on_committed(move |color| {
-            color_model.borrow_mut().edit(
-                color_owner.get(),
-                Edit::Color([color.r, color.g, color.b].map(srgb_byte)),
-            );
-        });
-        let color = tree.add_child(color_group, Box::new(color), None, 0);
-
         let schedule = field_row(tree, root);
         let due_column = field_column(tree, schedule, "Due date");
         let estimate_column = field_column(tree, schedule, "Estimate (min)");
+        // Schedule controls reserve their real intrinsic widths instead of the
+        // wider classification-field minimum. A complete field still wraps.
+        for column in [due_column, estimate_column] {
+            tree.set_flex(column, FlexParams::new(1.0, 0.0, 0.0));
+        }
         let date_model = Rc::clone(model);
         let date_owner = Rc::clone(&owner);
         let date = DateTimePicker::new(date_selection(task.due))
@@ -291,6 +273,20 @@ impl Fields {
             });
         estimate.set_disabled(task.completed);
         let estimate = tree.add_child(estimate_column, Box::new(estimate), None, 0);
+        let color_column = tree.add_child(schedule, Box::new(Flex::column().with_spacing(3.0)), None, 0);
+        tree.add_child(color_column, Box::new(Label::new("Color")), None, 0);
+        let color_model = Rc::clone(model);
+        let color_owner = Rc::clone(&owner);
+        let mut color = ColorPickerField::new()
+            .with_color(task_color(&task))
+            .with_enabled(!task.completed);
+        color.set_on_committed(move |color| {
+            color_model.borrow_mut().edit(
+                color_owner.get(),
+                Edit::Color([color.r, color.g, color.b].map(srgb_byte)),
+            );
+        });
+        let color = tree.add_child(color_column, Box::new(color), None, 0);
 
         tree.add_child(root, Box::new(Label::new("Tags")), None, 0);
         let tags = tree.add_child(root, Box::new(tags(model, &owner, &task)), None, 0);
@@ -531,6 +527,55 @@ impl TaskForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn todo_chrome_schedule_wraps_without_replacing_fields_or_values() {
+        use halcyon::core::app::{EngineTicker, layout_tree};
+        use halcyon::core::layout::Constraints;
+        use halcyon::core::math::Size;
+        use halcyon::core::rect_authority::LayoutAuthorityGuard;
+        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+        for dark in [false, true] {
+            let theme = crate::app::todo_theme(dark);
+            let stock = if dark { halcyon::core::theme::Theme::dark() } else { halcyon::core::theme::Theme::light() };
+            assert_eq!(theme.colors.accents.primary, stock.colors.accents.primary);
+            assert_eq!(theme.colors.accents.hover, stock.colors.accents.hover);
+            let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 12, 2).unwrap())));
+            let id = TaskId(10);
+            let original = model.borrow().task(id).unwrap().clone();
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column()), None, 0);
+            let form = TaskForm::mount(&mut tree, root, &model, id, |_,_| {});
+            tree.set_flex(form.root, FlexParams::flexible(1.0));
+            let fields = [form.fields.completed, form.fields.name, form.fields.date, form.fields.estimate, form.fields.color];
+            let identities = fields.map(|node| tree.widget_id_for_node(node).unwrap());
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let start = std::time::Instant::now();
+            let mut ticker = EngineTicker::new(start);
+            for (frame, width) in [320.0, 220.0, 320.0].into_iter().enumerate() {
+                ticker.begin_frame_at(start + std::time::Duration::from_millis(frame as u64 * 16));
+                {
+                    let _layout = LayoutAuthorityGuard::enter();
+                    layout_tree(&mut tree, root, Constraints::tight(Size::new(width, 620.0)),
+                        &theme, &mut text, None);
+                }
+                let [completed, name, due, estimate, color] = fields.map(|node| tree.get_absolute_paint_rect(node).unwrap());
+                assert!(completed.bottom() <= name.y);
+                assert_eq!(color.height, name.height);
+                assert_eq!(color.height, theme.geometry.text_field.height);
+                if width == 320.0 {
+                    assert_eq!(due.y, estimate.y);
+                    assert!(due.right() <= estimate.x);
+                    assert_eq!(due.y, color.y);
+                    assert!(estimate.right() <= color.x);
+                } else {
+                    assert!(estimate.y >= due.bottom() || color.y >= due.bottom(), "complete fields wrap without squeezing their controls");
+                }
+                assert_eq!(fields.map(|node| tree.widget_id_for_node(node).unwrap()), identities);
+                assert_eq!(model.borrow().task(id).unwrap(), &original);
+            }
+        }
+    }
 
     #[test]
     fn color_commit_round_trips_rgb_bytes() {

@@ -2146,7 +2146,10 @@ impl Widget for TextArea {
             chrome_state,
             ControlChromeState::Focused | ControlChromeState::Captured
         );
-        let recipe = (!integrated).then(|| t.input_surface_recipe(&style)).flatten();
+        let editor_recipe = (!integrated && self.config.is_enabled && !self.config.is_read_only)
+            .then(|| t.text_editor_surface_recipe(&style, chrome_state)).flatten();
+        let stock_editor = editor_recipe.is_some();
+        let recipe = editor_recipe.or_else(|| (!integrated).then(|| t.input_surface_recipe(&style)).flatten());
         crate::widgets::text_field::paint_bounded_input_surface(cx, rect, &style, emphasized, recipe.as_ref());
         emit_rect_count += if integrated {
             1
@@ -2320,8 +2323,7 @@ impl Widget for TextArea {
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                let mut color = t.colors.typography.muted;
-                color.a = t.typography.placeholder_opacity;
+                let color = t.text_editor_placeholder_color(stock_editor);
                 let mut placeholder_cache = TextLayoutCache::new(font_size, color);
                 placeholder_cache.rebuild(placeholder, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
                 let mut line_y = 0.0;

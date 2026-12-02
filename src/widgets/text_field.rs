@@ -2873,9 +2873,12 @@ impl TextField {
             t.input_chrome(chrome_state)
         };
         let content_color = style.chrome.content_color;
-        let surface_recipe = ordinary_shell
-            .then(|| t.input_surface_recipe(&style))
-            .flatten();
+        let editor_recipe = (ordinary_shell && !self.composite_role
+            && self.config.is_enabled && !self.config.is_read_only)
+            .then(|| t.text_editor_surface_recipe(&style, chrome_state)).flatten();
+        let stock_editor = editor_recipe.is_some();
+        let surface_recipe = editor_recipe.or_else(|| ordinary_shell
+            .then(|| t.input_surface_recipe(&style)).flatten());
         // A stock host can contribute a face at CONTENT+3.
         let above_host_face = self.composite_role && standalone
             && (!t.is_dark() || t.has_input_surface_recipe(&style));
@@ -3193,8 +3196,7 @@ impl TextField {
             }
         } else if let Some(ref placeholder) = self.config.placeholder {
             if !placeholder.is_empty() {
-                let mut color = t.colors.typography.muted;
-                color.a = t.typography.placeholder_opacity;
+                let color = t.text_editor_placeholder_color(stock_editor);
                 let mut placeholder_cache = TextLayoutCache::new(font_size, color);
                 placeholder_cache.rebuild(placeholder, 0, Self::SINGLE_LINE_LAYOUT_WIDTH, cx.text_engine);
                 let placeholder_x = align_x_for(placeholder_cache.content_width() - placeholder_cache.caret_thickness());

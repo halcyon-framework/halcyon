@@ -11,11 +11,9 @@ use super::overlays::{
 use super::tour::{TodoTour, TourAction, TourControls, TourHint};
 use chrono::Local;
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::appearance::SwitchAppearance;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams, Justification};
 use halcyon::core::math::Point;
-use halcyon::core::paint::Color;
 use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
 use halcyon::engines::cell_source::Severity;
@@ -27,6 +25,7 @@ use halcyon::runtime::actions::{
 };
 use halcyon::widgets::divider::Divider;
 use halcyon::widgets::dropdown_menu::DropdownMenu;
+use halcyon::widgets::flex_spacer::FlexSpacer;
 use halcyon::widgets::list_view::{ListView, RowId};
 use halcyon::widgets::progress_bar::ProgressBar;
 use halcyon::widgets::readout::LabelValueReadout;
@@ -34,7 +33,6 @@ use halcyon::widgets::segmented_control::{Segment, SegmentedControl};
 use halcyon::widgets::split_pane::{
     SplitPane, SplitPaneDividerVisibility, SplitPaneInteractionPolicy,
 };
-use halcyon::widgets::switch::Switch;
 use halcyon::widgets::tabular_view::data_adapter::{OrderRevision, SortOperation};
 use halcyon::widgets::tabular_view::intents::SortDirection;
 use halcyon::widgets::tooltip_host::TooltipHost;
@@ -284,6 +282,7 @@ struct Mounted {
     search: NodeId,
     counts: [NodeId; 4],
     sort: NodeId,
+    theme: NodeId,
     new_task: NodeId,
     tour: TourMount,
     projects: NodeId,
@@ -501,6 +500,7 @@ pub struct TodoScreen {
     status: String,
     actions_menu: PlannerMenu,
     sort_menu: PlannerMenu,
+    theme_menu: PlannerMenu,
     task_context: Option<TaskContextMenu>,
     tour: TodoTour,
     delete: Option<PendingDelete>,
@@ -521,6 +521,7 @@ impl TodoScreen {
             status: String::new(),
             actions_menu: PlannerMenu::new(),
             sort_menu: PlannerMenu::new(),
+            theme_menu: PlannerMenu::new(),
             task_context: None,
             tour: TodoTour::new(),
             delete: None,
@@ -555,6 +556,9 @@ impl TodoScreen {
         if let Some(command) = self.sort_menu.result() {
             self.settle_command(cx, command);
         }
+        if let Some(command) = self.theme_menu.result() {
+            self.settle_command(cx, command);
+        }
     }
 
     fn settle_command(&mut self, cx: &mut ScreenContext<'_>, command: MenuCommand) {
@@ -565,6 +569,7 @@ impl TodoScreen {
                     mount.request_sort(tree, field, direction);
                 }
             }
+            MenuCommand::Theme(dark) => self.settle(cx, Intent::Theme(dark)),
         }
     }
 
@@ -817,6 +822,10 @@ impl TodoScreen {
             tree.mark_paint_dirty(mount.sort);
             self.tour.signal(TourAction::FilterOrSort);
         }
+        if let Some(items) = self.theme_menu.prepare_theme(self.dark) {
+            mounted_mut::<DropdownMenu>(tree, mount.theme).set_actions(items);
+            tree.mark_paint_dirty(mount.theme);
+        }
     }
 
     fn publish_command_facts(&mut self, cx: &mut ScreenContext<'_>) {
@@ -843,6 +852,18 @@ impl TodoScreen {
         let controls = self.tour.controls();
         if guide.controls != controls {
             tree.replace_widget_only(guide.primary, Box::new(tour_primary(controls, &self.intents)));
+            let tip = tree.parent(guide.primary).expect("mounted tour TooltipHost");
+            mounted_mut::<TooltipHost>(tree, tip).set_text(match controls {
+                TourControls::Start => "Quick tour",
+                TourControls::Next => "Next tour step",
+                TourControls::Finish => "Finish tour",
+            });
+            tree.set_flex(tip, if controls == TourControls::Start {
+                FlexParams::fixed(28.0)
+            } else {
+                FlexParams::new(0.0, 0.0, 0.0)
+            });
+            tree.mark_paint_dirty(tip);
             if controls == TourControls::Start {
                 if let Some(end) = guide.end.take() {
                     tree.remove_node(end);
@@ -889,7 +910,7 @@ fn segments(
 
 fn tour_primary(controls: TourControls, intents: &Rc<RefCell<Vec<Intent>>>) -> Button {
     let (label, intent): (_, fn() -> Intent) = match controls {
-        TourControls::Start => ("Quick tour", || Intent::TourStart),
+        TourControls::Start => ("?", || Intent::TourStart),
         TourControls::Next => ("Next", || Intent::TourNext),
         TourControls::Finish => ("Finish", || Intent::TourNext),
     };
@@ -1022,78 +1043,12 @@ impl Screen for TodoScreen {
         if let Some(menu) = self.task_context.take() {
             menu.dismiss();
         }
-        let root = cx.mount_child(Box::new(
-            Flex::column()
-                .with_padding(EdgeInsets::new(6.0, 12.0, 4.0, 12.0))
-                .with_spacing(7.0),
-        ));
+        let root = cx.mount_child(Box::new(Flex::column()));
+        let padding = cx.app.theme.padding.m;
         let tree = &mut *cx.tree;
-        let header = tree.add_child(
-            root,
-            Box::new(
-                Flex::row()
-                    .with_align_items(Alignment::Center)
-                    .with_justify_content(Justification::SpaceBetween)
-                    .with_spacing(14.0)
-                    .with_wrap(),
-            ),
-            None,
-            0,
-        );
-        let stats = tree.add_child(
-            header,
-            Box::new(
-                Flex::row()
-                    .with_spacing(8.0)
-                    .with_align_items(Alignment::Center),
-            ),
-            None,
-            0,
-        );
-        let intents = Rc::clone(&self.intents);
-        let thumb = Color::from_hex(0xF1F2F3);
-        let appearance = SwitchAppearance::try_new(
-            Color::from_hex(0x55585C),
-            Color::from_hex(0x4A6F98),
-            thumb,
-            thumb,
-        )
-        .expect("valid TODO switch palette");
-        let theme = Switch::on(self.dark)
-            .with_label("Dark theme")
-            .with_switch_appearance(appearance)
-            .on_toggle_changed(move |dark| {
-                intents.borrow_mut().push(Intent::Theme(dark));
-            });
-        let chrome = tree.add_child(header, Box::new(Flex::row().with_spacing(12.0)
-            .with_align_items(Alignment::Center)), None, 0);
-        let tour_strip = tree.add_child(chrome, Box::new(Flex::row().with_align_items(Alignment::Center)), None, 0);
-        let tour_buttons = tree.add_child(tour_strip, Box::new(Flex::row().with_spacing(6.0)
-            .with_align_items(Alignment::Center)), None, 0);
-        let tour_button = tree.add_child(tour_buttons,
-            Box::new(tour_primary(TourControls::Start, &self.intents)), None, 0);
-        let tour_hint = tree.add_child(tour_strip, Box::new(TourHint::new(root)), None, 0);
-        tree.add_child(chrome, Box::new(theme), None, 0);
-
-        let counts = [
-            ("Total", Severity::Neutral),
-            ("Today", Severity::Warning),
-            ("Overdue", Severity::Error),
-            ("Completed", Severity::Success),
-        ]
-        .map(|(name, severity)| {
-            tree.add_child(
-                stats,
-                Box::new(LabelValueReadout::new(name, "0").with_severity(severity)),
-                None,
-                0,
-            )
-        });
-
         let toolbar = halcyon::widgets::Toolbar::new()
             .with_overflow(halcyon::widgets::ToolbarOverflow::Wrap)
-            .with_group_spacing(12.0).with_padding(EdgeInsets::zero())
-            .with_appearance(halcyon::widgets::ToolbarAppearance::Transparent).with_attached_edge(None)
+            .with_group_spacing(4.0)
             .mount(tree, root);
         tree.set_flex(toolbar.toolbar, FlexParams::new(0.0, 0.0, 0.0));
         let toolbar = toolbar.content;
@@ -1101,7 +1056,7 @@ impl Screen for TodoScreen {
             .with_placeholder("Search tasks")
             .with_text(self.model.borrow().filters().query.as_str());
         let search = tree.add_child(toolbar, Box::new(search), None, 0);
-        tree.set_flex(search, FlexParams::fixed(248.0));
+        tree.set_flex(search, FlexParams::fixed(180.0));
         let status = segments(&["All", "Open", "Completed"], 0, &self.intents, |i| {
             Intent::Status(StatusFilter::ALL[i])
         });
@@ -1113,9 +1068,11 @@ impl Screen for TodoScreen {
             |i| Intent::Date(DateFilter::ALL[i]),
         );
         tree.add_child(toolbar, Box::new(date), None, 0);
+        let space = tree.add_child(toolbar, Box::new(FlexSpacer::new()), None, 0);
+        tree.set_flex(space, FlexParams::flexible(1.0));
         let commands = tree.add_child(
             toolbar,
-            Box::new(halcyon::widgets::ToolbarGroup::new().with_spacing(8.0)),
+            Box::new(halcyon::widgets::ToolbarGroup::new().with_spacing(4.0)),
             None,
             0,
         );
@@ -1151,6 +1108,19 @@ impl Screen for TodoScreen {
             0,
         );
         tree.set_flex(sort, FlexParams::fixed(64.0));
+
+        let utility = tree.add_child(toolbar,
+            Box::new(halcyon::widgets::ToolbarGroup::new().with_spacing(4.0)), None, 0);
+        let theme = tree.add_child(utility,
+            Box::new(self.theme_menu.trigger("Theme", false)), None, 0);
+        tree.set_flex(theme, FlexParams::fixed(70.0));
+        let tour_buttons = tree.add_child(utility, Box::new(Flex::row().with_spacing(4.0)
+            .with_align_items(Alignment::Center)), None, 0);
+        let tour_tip = tree.add_child(tour_buttons, Box::new(TooltipHost::new("Quick tour")), None, 0);
+        tree.set_flex(tour_tip, FlexParams::fixed(28.0));
+        let tour_button = tree.add_child(tour_tip,
+            Box::new(tour_primary(TourControls::Start, &self.intents)), None, 0);
+        let tour_hint = tree.add_child(utility, Box::new(TourHint::new(root)), None, 0);
 
         let split = tree.add_child(root, Box::new(Label::new("")), None, 0);
         tree.set_flex(split, FlexParams::flexible(1.0));
@@ -1201,13 +1171,17 @@ impl Screen for TodoScreen {
                 Flex::row()
                     .with_align_items(Alignment::Center)
                     .with_wrap()
-                    .with_spacing(24.0),
+                    .with_padding(EdgeInsets::new(4.0, padding, 4.0, padding))
+                    .with_justify_content(Justification::End)
+                    .with_spacing(8.0),
             ),
             None,
             0,
         );
+        let leading = tree.add_child(footer, Box::new(Flex::row()
+            .with_spacing(12.0).with_align_items(Alignment::Center)), None, 0);
         let completion_group = tree.add_child(
-            footer,
+            leading,
             Box::new(
                 Flex::row()
                     .with_spacing(12.0)
@@ -1225,14 +1199,24 @@ impl Screen for TodoScreen {
             None,
             0,
         );
-        let matches = tree.add_child(footer, Box::new(Label::new("").with_size(12.0)), None, 0);
-        let status = tree.add_child(footer, Box::new(Label::new("").with_size(12.0)), None, 0);
+        let matches = tree.add_child(leading, Box::new(Label::new("").with_size(12.0)), None, 0);
+        let status = tree.add_child(leading, Box::new(Label::new("").with_size(12.0)), None, 0);
+        let space = tree.add_child(footer, Box::new(FlexSpacer::new()), None, 0);
+        tree.set_flex(space, FlexParams::flexible(1.0));
+        let stats = tree.add_child(footer, Box::new(Flex::row().with_spacing(8.0)
+            .with_align_items(Alignment::Center)), None, 0);
+        let counts = [
+            ("Total", Severity::Neutral), ("Today", Severity::Warning),
+            ("Overdue", Severity::Error), ("Completed", Severity::Success),
+        ].map(|(name, severity)| tree.add_child(stats,
+            Box::new(LabelValueReadout::new(name, "0").with_severity(severity)), None, 0));
 
         let mut mounted = Mounted {
             actions,
             search,
             counts,
             sort,
+            theme,
             new_task,
             tour: TourMount { viewport: root, hint: tour_hint, buttons: tour_buttons,
                 primary: tour_button, end: None, controls: TourControls::Start },
@@ -1267,6 +1251,7 @@ impl Screen for TodoScreen {
     fn on_leave(&mut self, cx: &mut ScreenContext<'_>) {
         self.actions_menu.dismiss();
         self.sort_menu.dismiss();
+        self.theme_menu.dismiss();
         self.tour.end();
         self.action_provider = None;
         self.published_commands = None;

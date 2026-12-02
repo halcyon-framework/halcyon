@@ -21,6 +21,174 @@ use crate::widgets::{
 use std::io::Write;
 
 #[test]
+fn text_editor_state_material_retained_faces_and_placeholders_real_metal() {
+    use crate::core::appearance::InputSurfaceAppearance;
+    use crate::core::paint::{Color, ColorStop, GradientDef, GradientKind, SurfaceGradient};
+    use crate::runtime::actions::ActionId;
+
+    fn leaves<'a>(nodes: &'a [SceneNode], out: &mut Vec<&'a SceneNode>) {
+        for node in nodes {
+            match node {
+                SceneNode::RetainedFragment(n) => leaves(&n.children, out),
+                SceneNode::Clip(n) => leaves(&n.children, out),
+                SceneNode::Scroll(n) => leaves(&n.children, out),
+                SceneNode::Layer(n) => leaves(&n.children, out),
+                _ => out.push(node),
+            }
+        }
+    }
+    fn face(nodes: &[SceneNode]) -> crate::core::scene::GradientRectNode {
+        let mut out = Vec::new();
+        leaves(nodes, &mut out);
+        out.into_iter().filter_map(|n| match n {
+            SceneNode::GradientRect(n) => Some(n), _ => None,
+        }).max_by_key(|n| n.z_index).unwrap().clone()
+    }
+    fn encoded(value: f32) -> u8 {
+        let encoded = if value <= 0.0031308 { 12.92 * value }
+            else { 1.055 * value.powf(1.0 / 2.4) - 0.055 };
+        (encoded.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+    let output = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("target/evidence/text-editor-state/{}", std::process::id()));
+    std::fs::create_dir_all(&output).unwrap();
+    for dark in [false, true] {
+        for scale in [1.0_f32, 1.25, 2.0] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let (width, height) = (280, 300);
+            let (mut renderer, compositor, surface) = setup_with_size_and_scale(width, height, scale).unwrap();
+            assert_eq!(renderer.headless_adapter_for_test().backend, wgpu::Backend::Metal);
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(Flex::column().with_spacing(12.0)
+                .with_padding(EdgeInsets::all(12.0)).with_align_items(Alignment::Stretch)), None, 0);
+            let custom_color = Color::from_hex(0x446655);
+            let gradient = SurfaceGradient::new(GradientDef { kind: GradientKind::Linear,
+                p0: (0.0, 0.0), p1: (0.0, 1.0), stops: vec![
+                    ColorStop { offset: 0.0, color: custom_color }, ColorStop { offset: 1.0, color: custom_color },
+                ] }).unwrap();
+            let custom = InputSurfaceAppearance::try_new(gradient, custom_color, custom_color,
+                custom_color, custom_color, custom_color, 3.0).unwrap();
+            let ids = [
+                tree.add_child(root, Box::new(TextField::new().with_placeholder("Search")), None, 0),
+                tree.add_child(root, Box::new(TextArea::new().with_placeholder("Notes").with_fixed_height(64.0)), None, 0),
+                tree.add_child(root, Box::new(TextField::new().with_placeholder("Read only").with_read_only(true)), None, 0),
+                tree.add_child(root, Box::new(TextField::new().with_placeholder("Disabled").with_enabled(false)), None, 0),
+                tree.add_child(root, Box::new(TextField::new().with_placeholder("Custom").with_input_surface_appearance(custom)), None, 0),
+            ];
+            let owners = ids.map(|id| tree.widget_id_for_node(id).unwrap());
+            let mounts = owners.map(|owner| tree.concrete_mount(owner).unwrap());
+            let mut frames = RetainedSceneTestHarness::new_at_scale(scale);
+            let mut text = FontManagerTextEngine::new_with_system_ui();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let icons = builtin_registry();
+            let bounds = Constraints::tight(Size::new(width as f32, height as f32));
+            let mut frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+            let geometry = ids.map(|id| tree.get_absolute_paint_rect(id).unwrap());
+            let mut last_scene = frame.scene_root.clone();
+            let mut render = |nodes: Vec<SceneNode>| {
+                let mut scene = SceneGraph::new(); scene.clear_color = theme.colors.surfaces.base0.into(); scene.root = nodes;
+                render_scene_at_scale(&mut renderer, &compositor, surface, scene, scale)
+            };
+            for (index, label) in ["Search", "Notes", "Read only", "Disabled", "Custom"].into_iter().enumerate() {
+                let local = frames.local_fragment(owners[index]).unwrap();
+                let mut items = Vec::new(); leaves(&local, &mut items);
+                let glyph = items.into_iter().find_map(|n| match n {
+                    SceneNode::Text(n) if n.text == label => Some(n), _ => None,
+                }).unwrap();
+                let expected = if index < 2 { theme.colors.typography.secondary.with_alpha(0.90) }
+                    else { theme.colors.typography.muted.with_alpha(theme.typography.placeholder_opacity) };
+                assert_eq!(glyph.color, crate::core::scene::Color::from(expected));
+            }
+            assert_eq!(face(&frames.local_fragment(owners[4]).unwrap()).gradient.stops[0].color, custom_color);
+            let idle = render(last_scene.clone());
+            for (index, node) in ids[..2].iter().copied().enumerate() {
+                for state in 0..3 {
+                    if state == 1 {
+                        router.request_focus_for_widget(&mut tree, owners[index], domains.primary_state_mut());
+                        assert_eq!(domains.primary_state().focus_manager.focused(), Some(owners[index]));
+                    } else if state == 2 {
+                        assert!(router.handle_engine_action(&mut tree, ActionId::ENTER_WIDGET, Some(root),
+                            domains.primary_state_mut(), &mut text, None));
+                    }
+                    if state > 0 {
+                        frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+                        assert!(frame.scene_built, "authority change must invalidate the actual owner");
+                        last_scene = frame.scene_root.clone();
+                    }
+                    let local = frames.local_fragment(owners[index]).unwrap();
+                    let face = face(&local);
+                    let colors = match (dark, state > 0) {
+                        (false, false) => [0xffffff, 0xf2f4f5], (false, true) => [0xffffff, 0xffffff],
+                        (true, false) => [0x272829, 0x1d1f20], (true, true) => [0x323536, 0x292b2d],
+                    }.map(Color::from_hex);
+                    assert_eq!(face.gradient.stops.first().unwrap().color, colors[0]);
+                    assert_eq!(face.gradient.stops.last().unwrap().color, colors[1]);
+                    let rgba = if state == 0 { idle.clone() } else { render(last_scene.clone()) };
+                    let origin = geometry[index];
+                    assert!(origin.contains(face.rect.center()), "the retained fragment keeps its admitted paint coordinates");
+                    let physical_width = (width as f32 * scale) as usize;
+                    for phase in [0.25, 0.75] {
+                        let x = ((face.rect.right() - 10.0) * scale).floor() as usize;
+                        let y = ((face.rect.y + face.rect.height * phase) * scale).floor() as usize;
+                        let t = (((y as f32 + 0.5) / scale - face.rect.y) / face.rect.height).clamp(0.0, 1.0);
+                        let expected = colors[0].lerp(colors[1], t);
+                        let expected = [expected.r, expected.g, expected.b].map(encoded);
+                        let i = (y * physical_width + x) * 4;
+                        assert!(rgba[i..i+3].iter().zip(expected).all(|(a,b)| a.abs_diff(b) <= 1),
+                            "dark={dark}, scale={scale}, state={state}, face pixel {:?} != {expected:?}", &rgba[i..i+3]);
+                    }
+                    assert_eq!(tree.get_absolute_paint_rect(node).unwrap(), origin);
+                    assert_eq!(tree.concrete_mount(owners[index]), Some(mounts[index].clone()));
+                    if state == 1 {
+                        let quiet = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+                        assert!(!quiet.scene_built && !quiet.needs_next_frame, "a static face needs no continuous work");
+                    }
+                }
+                router.clear_focus(&mut tree, domains.primary_state_mut());
+                frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+                assert!(frame.scene_built);
+                last_scene = frame.scene_root;
+            }
+            assert_eq!(render(last_scene.clone()), idle, "rest is restored after real authority loss");
+            let mut fusion = InputFusion::new();
+            for enabled in [false, true] {
+                tree.request_widget_enabled(ids[0], enabled).unwrap();
+                let report = settle_test_widget_availability(&mut tree, &mut router, &mut fusion,
+                    domains.primary_state_mut(), &mut BindingRegistry::new(), &mut text);
+                assert!(report.rejected.is_empty());
+                frame = frames.frame_with_appearance(&mut tree, root, bounds, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+                assert!(frame.scene_built);
+                if enabled { assert_eq!(render(frame.scene_root), idle); }
+                else {
+                    let face = face(&frames.local_fragment(owners[0]).unwrap());
+                    assert_eq!(face.gradient.stops[0].color, Color::from_hex(if dark { 0x272829 } else { 0xfafafa }));
+                }
+                assert_eq!(ids.map(|id| tree.get_absolute_paint_rect(id).unwrap()), geometry);
+            }
+            let mut ppm = format!("P6\n{} {}\n255\n", (width as f32*scale) as usize, (height as f32*scale) as usize).into_bytes();
+            for p in idle.chunks_exact(4) { ppm.extend_from_slice(&p[..3]); }
+            std::fs::write(output.join(format!("{}-{scale}x.ppm", if dark {"dark"} else {"light"})), ppm).unwrap();
+        }
+    }
+    println!("Text editor Metal evidence {}", output.display());
+}
+
+#[test]
+fn text_editor_state_material_preserves_theme_placeholder_overrides() {
+    use crate::core::paint::Color;
+    for mut theme in [Theme::light(), Theme::dark()] {
+        theme.typography.placeholder_opacity = 0.31;
+        assert_eq!(theme.text_editor_placeholder_color(true), theme.colors.typography.secondary.with_alpha(0.31));
+        theme.colors.typography.muted = Color::from_hex(0x786040);
+        assert_eq!(theme.text_editor_placeholder_color(true), theme.colors.typography.muted.with_alpha(0.31));
+        theme.colors.surfaces.content = Color::from_hex(0x405060);
+        let style = theme.ordinary_input_chrome(ControlChromeState::Focused);
+        assert!(theme.text_editor_surface_recipe(&style, ControlChromeState::Focused).is_none());
+    }
+}
+
+#[test]
 fn mechanical_selector_silhouettes_and_retained_output_real_metal() {
     use crate::core::scene::GradientRectNode;
     use crate::model::{breadcrumbs::breadcrumbs_sink, tab_bar::tab_bar_sink};

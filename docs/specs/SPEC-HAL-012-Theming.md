@@ -2193,3 +2193,21 @@ feature-gated production path. Source acceptance and rendered
 evidence do not substitute for the maintainer's subjective optical
 review. No release, remote publication, Website mutation or
 Action System/Toolbar implementation is implied.
+
+## TODO review: readable editors and tabular caption alignment (2026-12-02)
+
+**Status:** Adopted. This scoped refinement supersedes the earlier stock editor face and tabular caption inset values only where stated below. Existing material ownership, interaction contracts, explicit appearance precedence and all unaffected recipes remain binding.
+
+### Ordinary text editor states
+
+For the stock standalone, enabled, writable TextField and TextArea, use a Light idle face gradient from #FFFFFF to #F2F4F5 and a solid #FFFFFF face during eligible Focus or Capture. Keep the existing Dark idle face (#272829 to #1D1F20), using #323536 to #292B2D during eligible Focus or Capture. The existing Theme-owned input recipe and paint path own these faces; retain the admitted directional perimeter, shadow and independent neutral authority cues. Focus eligibility and actual keyboard Capture remain governed by their existing owners; hover cannot fabricate Focus or Capture. Use the existing state resolution and local retained paint invalidation when the face changes. No geometry change or extra painter.
+
+For these ordinary enabled writable editors, the stock placeholder uses the theme secondary text color at 0.90 opacity instead of the muted role at 0.45. Preserve explicit configured placeholder opacity/color inputs and nonstock appearance resolution. Preserve the existing disabled, read-only, embedded, cell-integrated, explicit-surface and other control paths, including their distinct availability cues, caret, selection, editing and input behavior. Do not globally recolor every control or force a stock recipe over a custom appearance.
+
+### Tabular caption lanes
+
+For ordinary ListView data columns, use the existing resolved text-editor horizontal inset (Theme geometry.text_field.padding_x) as the common leading data-caption lane for header titles and ordinary data captions. Supply that same lane through the existing custom cell-painter text_padding parameter. Preserve custom painter ownership, explicit custom content drawing, normal list geometry outside the tabular data path, column widths, sorting affordance reservations, clipping, virtualization and resident editor geometry. Apply the same title/content lane to the existing drag representation and width measurement paths wherever they project that caption. Do not infer the header lane by inspecting visible rows or transient editor residency.
+
+TreeView data columns retain their existing aligned editor/data inset. The hierarchy-column title aligns with the depth-zero label lane (after the existing reserved disclosure and icon lane), independent of the currently visible nodes, depth and expansion state. Reuse the body-owned hierarchy geometry inputs; do not offset individual rows, change indentation or add a new column role. Keep measurement and visible title placement consistent. Header and body continue to consume their authoritative column slots without reading each other's transient geometry.
+
+Qualify the actual native Light and Dark rendering and affected retained-state, clipping, editing, resize, sort and hierarchy paths. No new rendering pipeline, layout owner or public appearance API.

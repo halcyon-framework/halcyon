@@ -2069,7 +2069,7 @@ impl<S: DataSource> ListView<S> {
         };
 
         let font_size = cx.theme.typography.font_size;
-        let text_padding = cx.theme.list_geom.padding_x;
+        let text_padding = cx.theme.geometry.text_field.padding_x;
         let header_background = cx.theme.colors.list.header_background;
         let pinned_tint = cx.theme.data_view_pinned_tint();
         let bands = cx.theme.data_view_band_recipe();
@@ -2570,7 +2570,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
         // Cache theme values for event handling (auto-size uses these).
         self.font_size = cx.theme.typography.font_size;
         self.header_title_style = cx.theme.data_view_title_style();
-        self.text_padding = cx.theme.list_geom.padding_x;
+        self.text_padding = cx.theme.geometry.text_field.padding_x;
         // Geometry uses the engine's current allocation scale before body
         // layout and edge preparation, never a previous Paint's cached DPR.
         if let Some(scale) = cx.tree.current_geometry_scale() {
@@ -2762,7 +2762,7 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
 
             let base_x = rect.x.floor();
             let font_size = cx.theme.typography.font_size;
-            let text_padding = cx.theme.list_geom.padding_x;
+            let text_padding = cx.theme.geometry.text_field.padding_x;
 
             // Find dragged column slot for width and original position.
             let dragged_slot = {
@@ -2951,13 +2951,8 @@ impl<S: DataSource + 'static> Widget for ListView<S> {
                         Self::drag_cell_presentation(&core, *column_id, &cell_value);
 
                     if use_combo_box_proxy {
-                        let control_rect = RectF::new(
-                            ghost_x + text_padding,
-                            row_viewport_y,
-                            (ghost_width - text_padding * 2.0).max(0.0),
-                            row_height,
-                        );
-                        Self::paint_combo_box_drag_proxy(cx, control_rect, &text);
+                        // The proxy owns the editor inset within the full cell.
+                        Self::paint_combo_box_drag_proxy(cx, row_rect, &text);
                     } else if !text.is_empty() {
                         let cell_clip =
                             RectF::new(ghost_x, row_viewport_y, ghost_width, row_height);

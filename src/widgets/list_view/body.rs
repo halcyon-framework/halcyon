@@ -832,7 +832,7 @@ impl<S: DataSource + 'static> Widget for ListViewBody<S> {
         // expanded region (FORBID-313-SELECTION-OVERLAY-BLEED-1).
         let collapsed_h = core.item_height;
         let font_size = cx.theme.typography.font_size;
-        let text_padding = cx.theme.list_geom.padding_x;
+        let text_padding = cx.theme.geometry.text_field.padding_x;
         // Body paint is in ScrollArea content space. ScrollArea owns viewport
         // clipping; body-internal column clips must span logical content.
         let body_clip_height = self

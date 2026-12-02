@@ -29,6 +29,7 @@ use halcyon::runtime::actions::{ActionDefinition, ActionExposure, ActionId, Acti
 pub(super) enum MenuCommand {
     Tasks(TaskCommand, TaskTargets),
     Sort(SortField, SortDirection),
+    Theme(bool),
 }
 
 #[derive(Clone, Copy)]
@@ -194,6 +195,7 @@ pub(super) struct PlannerMenu {
 enum MenuFacts {
     Task(Option<(TaskId, bool, Option<String>)>),
     Sort(SortField, SortDirection),
+    Theme(bool),
 }
 
 impl PlannerMenu {
@@ -355,6 +357,23 @@ impl PlannerMenu {
                 submenu: Some(combined),
             },
         ])
+    }
+
+    pub(super) fn prepare_theme(&mut self, dark: bool) -> Option<Vec<MenuItem>> {
+        let facts = MenuFacts::Theme(dark);
+        if self.handle.borrow().is_open() || self.prepared.as_ref() == Some(&facts) {
+            return None;
+        }
+        self.prepared = Some(facts);
+        let choices = [(300, "Light".into(), MenuCommand::Theme(false)),
+            (301, "Dark".into(), MenuCommand::Theme(true))];
+        let mut items = self.prepare(&[&choices]);
+        for item in &mut items {
+            if let MenuItem::ActionRow { id, icon, .. } = item {
+                *icon = (*id == if dark { 301 } else { 300 }).then_some(IconId::CHECK);
+            }
+        }
+        Some(items)
     }
 
     fn prepare(&mut self, groups: &[&[(MenuItemId, String, MenuCommand)]]) -> Vec<MenuItem> {
@@ -636,6 +655,7 @@ mod tests {
         use halcyon::core::scene::{SceneNode, SceneSwapchain};
         use halcyon::core::widget_tree::WidgetTree;
         use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+        use halcyon::runtime::actions::{ActionClaim, ActionOutcome};
         use std::collections::VecDeque;
         use std::sync::{Arc, mpsc};
         use std::time::{Duration, Instant};
@@ -649,6 +669,8 @@ mod tests {
                 SceneNode::RetainedFragment(node) => caption(&node.children, label),
                 SceneNode::Clip(node) => caption(&node.children, label),
                 SceneNode::Layer(node) => caption(&node.children, label),
+                SceneNode::Scroll(node) => caption(&node.children, label)
+                    .map(|point| Point::new(point.x - node.offset.0, point.y - node.offset.1)),
                 _ => None,
             })
         }
@@ -667,6 +689,16 @@ mod tests {
         }
 
         impl Screen for ObservedTodo {
+            fn action_definitions(&self) -> &[ActionDefinition] { self.todo.action_definitions() }
+            fn default_action_request(&self, id: ActionId) -> Option<ActionRequest> { self.todo.default_action_request(id) }
+            fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
+                self.todo.evaluate_action(request, subject)
+            }
+            fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
+                self.todo.execute_action(cx, request, subject)
+            }
+            fn on_enter(&mut self, cx: &mut ScreenContext<'_>) { self.todo.on_enter(cx); }
+
             fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
                 self.todo.build(cx)
             }
