@@ -6928,7 +6928,14 @@ impl WgpuRenderer {
         &self,
         window: Arc<winit::window::Window>,
     ) -> Result<wgpu::Surface<'static>, RendererInitError> {
-        Ok(self.instance.create_surface(window)?)
+        let surface = self.instance.create_surface(window)?;
+        #[cfg(target_os = "macos")]
+        if let Some(metal) = unsafe { surface.as_hal::<wgpu::hal::api::Metal>() } {
+            // Present the drawable with its native layer bounds during resize.
+            // The Metal backend already owns the scheduled transaction present.
+            metal.render_layer().lock().setPresentsWithTransaction(true);
+        }
+        Ok(surface)
     }
 
     /// SPEC-HAL-081B: Register a render target for rendering.

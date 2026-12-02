@@ -148,3 +148,39 @@ Any such change requires its own governing authority and proof.
 ## Coordinated retained-composition presentation boundary (HAL-403, 2026-11-30)
 
 [HAL-403](SPEC-HAL-403-Damage-Aware-Retained-Surface-Composition.md) retains complete composed pixels on a private renderer texture, not the acquired swapchain image. Its local repair and full terminal identity transfer use established acquisition, original-command submission and presentation authority. No change to presentation policy, queue depth, animation cadence, visibility, frame admission or wakes; no assumption of preserved swapchain contents or required platform damage/partial-present support. An authorized re-presentation may use a complete current retained result; optional retention cannot suppress required presentation or demand a new frame. Region-local composition and full-extent output transport are distinct costs. No new power, scanout or physical cadence guarantee follows.
+
+## 7. macOS Metal transaction presentation (2026-12-02)
+
+**Status:** Adopted / Binding platform-specific correction under HAL-030.
+HAL-030 section 7.3's historical exclusion of macOS does not prohibit
+this native transaction policy. This is not present-mode switching.
+
+The canonical WgpuRenderer native macOS window-surface creation path
+selects CAMetalLayer.presentsWithTransaction = true on an actual Metal
+surface, once at creation. Native layer bounds and drawable
+presentation must use the existing backend transaction-present route.
+The current WGPU Metal backend owns command-buffer commit, wait until
+scheduled, and drawable present; Halcyon must not introduce another
+command buffer, explicit GPU completion wait, independent transaction,
+resize state machine, or presentation owner. Preserve the thread and
+native window lifecycle of the established presentation path. Other
+backends, iOS, Web and offscreen targets are unchanged.
+
+This narrowly admits the corresponding renderer surface-creation
+change under HAL-081B; registration/reconfigure still use the same
+AutoVsync configuration and desired maximum frame latency of 2. All
+existing acquisition, submission, retained composition, error recovery,
+frame admission, timing and pacing contracts remain in force. Do not
+alter widget geometry or PM-008 projection to compensate for a native
+compositor mismatch.
+
+The observed resize evidence establishes a substantial reduction of
+the measured face-width fluctuation and stable row-pair spacing, not
+pixel identity or physical live-drag equivalence. Because the flag
+also applies in steady state, qualify its effect on the existing
+high-refresh Metal cadence with one bounded before/after ordinary
+continuous example observation without screen recording. Preserve
+the previously adopted queue-depth benefit; if a material new
+presentation stall is observed, report it before acceptance rather
+than hiding it with scheduling changes. Reuse existing resize and
+build evidence; no new cross-platform proof campaign.

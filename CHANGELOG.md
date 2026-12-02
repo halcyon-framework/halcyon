@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **macOS resize** — Present Metal content with its native layer bounds in the same Core Animation transaction to prevent control and cell rescaling during window resize.
 - **ListView navigation after Escape** — Clear row focus and selection without moving the viewport. The next relative navigation resumes from the dismissed row in the current order.
 - **ColorPicker materials and lifecycle** — Refine the stock Light and Dark shell, swatch, markers and Cancel/OK faces; preserve window-popup visibility, cancel uncommitted dismissal exactly once, and isolate simultaneous SV shader parameters without changing HSV math.
 
