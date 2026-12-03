@@ -753,3 +753,163 @@ All existing permanent prohibitions remain in force. Any actual future
 constitutional amendment must independently comply with HAL-002A.
 The design-policy status of this document asserts no new runtime
 implementation and no conformance result for the overall DX program.
+
+## 12. Public API and diagnostics qualification - 2026-12-03
+
+**Status: Binding refinement of INV-406-06/07/10 and section 8.**
+
+This section makes the public-quality criteria concrete without creating a
+second API/diagnostics authority. Individual technical SPECs still own exact
+types, outcomes and behavior. Source examples below refer to revision
+2a8fb722de2a4aa22faf5235b5c84ea0ec2e220f.
+
+### 12.1 Required public operation facts
+
+For each new or materially changed public operation, its owning contract and
+rustdoc must make these applicable facts recoverable:
+
+| Fact | Required information |
+| --- | --- |
+| Identity | What the argument identifies; which lifetime/scope it belongs to; whether replacement preserves it. |
+| Ownership | What is moved, borrowed, retained or merely observed, including callback captures. |
+| Execution | Which existing owner and phase admit the operation; whether an intent is queued or an effect occurs now. |
+| Result | What success proves, ordinary absence/refusal, any partial effects and resource disposition. |
+| Invalidation | Which owner reports real effects and when retained output becomes current. |
+| Cost | Material allocation, erasure, lookup, copying, queueing or wake behavior; no unmeasured "zero-cost" claim. |
+| Compatibility | Existing consumers and capability paths preserved; any actual source or semantic migration identified. |
+| Qualification | Complete normal use and the adverse boundary needed to establish the claim. |
+
+Do not force all these facts into every function name or parameter list.
+Use ordinary Rust types and item documentation. The goal is a locally readable
+contract, not a universal descriptor object.
+
+A type parameter should preserve information the caller already knows, not
+force the caller to spell unrelated engine types. An erased boundary is
+appropriate for actual heterogeneous storage; its checked recovery and
+remaining runtime errors must remain explicit.
+
+New generic handles must not acquire accidental Clone/Eq/Hash/Send/Sync bounds
+from the referenced widget type when their owner contract promises metadata
+semantics. Conversely, an API must not promise cross-thread UI access merely
+because an identity value is Send. Qualify the actual bounds in an external
+consumer context.
+
+### 12.2 Error and diagnostic contract
+
+**INV-406-ERR.** A failure must be distinguishable when its difference changes
+the consumer's lawful next action.
+
+| Condition | Contract and handling distinction |
+| --- | --- |
+| Ordinary absence | Option or the owning typed absence outcome where absence is expected; no fabricated default object. |
+| Stale/retired target | Explicit retirement/cancellation outcome where the owner admits it; never resolve a successor by numeric slot or current focus. |
+| Wrong tree/type/owner | Diagnose the actual integration mismatch; do not silently classify every failure as harmless retirement. |
+| Wrong phase or missing required context | Identify the required operation boundary; do not perform a delayed hidden retry. |
+| Unsupported operation | State the capability boundary; no successful no-op masquerading as support. |
+| Domain validation/conflict | Preserve the application's outcome and original subject; do not convert it into a framework access error. |
+| Partial application | Report actual completed effects and remaining failure; no rollback or replay promise without an owning transaction. |
+| Hard invariant | Preserve existing all-build seal/construction/identity failures; no catch-and-continue policy for arbitrarily mutated state. |
+| Intentional transport drop | Preserve the exact owning policy, including HAL-162's release behavior; this section does not mandate logging or side effects for every drop. |
+
+New recoverable error types at ordinary public fallible boundaries implement
+Debug, Display and std::error::Error and preserve an underlying cause where
+one exists and the owner permits it. Machine handling uses the declared
+variants/outcomes, not parsing Display strings. Do not combine independent
+subsystems into one global error enum merely to meet this requirement.
+
+Diagnostics identify the operation, relevant type/scope/lifetime condition and
+the next lawful boundary where that is actionable. They do not dump model
+contents, full text edits, secrets or raw internal pointers. Existing tracing
+and error propagation are sufficient; no second global logger is introduced.
+
+Actual examples illustrate why one blanket return convention is insufficient:
+
+- [WidgetTree::node_mut](../../src/core/widget_tree.rs) returns Option for
+  missing storage. That legacy surface alone cannot explain a typed mount
+  mismatch; HAL-407 supplies a separate checked contract.
+- [WidgetAvailabilityError](../../src/core/widget_availability.rs) already
+  distinguishes unavailable tree/target, unsupported widget/read-only and
+  obsolete mount. Preserve those semantic distinctions rather than collapsing
+  them into an uninformative boolean.
+- [SignalBus::enqueue](../../src/core/signal_bus.rs) returns false when an older
+  envelope was dropped while accepting the new one. Documentation must state
+  that exact meaning; false must not be reinterpreted as "nothing enqueued".
+- HAL-410's additive construction bridge preserves old implementations but
+  moves the missing-both-overrides diagnostic to runtime. That explicit
+  tradeoff must not be advertised as an unchanged compile-time guarantee.
+
+No bulk renaming, enum migration or release change follows from these examples.
+Correct a public shape in the owner unit that has established the real problem
+and compatibility boundary.
+
+### 12.3 Compatibility and evidence
+
+"Additive" is not automatic proof of source compatibility. Check external
+implementors, trait object use, type inference, method resolution, exhaustive
+matches where relevant, feature/target combinations and legitimate erased
+consumers affected by the actual change. Do not broaden the test matrix to
+unrelated capabilities.
+
+Use a compiling external consumer to establish imports, public visibility,
+trait bounds and required context. A compile-failure witness establishes only
+the static restriction it exercises. Retired mounts, wrong-tree handles,
+phase refusal, cleanup and invalidation still require their real owner paths.
+
+Keep code safety and public ownership separate from syntax convenience.
+New unsafe code, implicit authority or a global registry cannot be justified
+solely by making a sample shorter. Internal implementation quality is
+qualified through clear owner boundaries, reuse of the real identity/effect
+mechanisms, bounded resource behavior and relevant failure paths. A style-only
+rewrite is not an internal-quality result.
+
+### 12.4 Human and tool qualification
+
+The public API must be usable by an experienced Rust developer through its
+ordinary imports, rustdoc, supported examples and guide path. Knowledge of
+private doctrine, source internals or a previous design conversation is not a
+precondition for routine use.
+
+An agent successfully reconstructing the design from the repository is not
+evidence that a human can discover the API. An actual human review must be
+identified as such; an agent-authored exercise must not be reported as one.
+Record the concrete missing concept, error, documentation detour or unsupported
+step, rather than inventing a universal DX score.
+
+HAL-309 owns the corresponding documentation and learning qualification.
+The technical owner remains responsible when a clear guide exposes an
+unnecessary API obligation that documentation cannot remove.
+
+## 13. Adopted family map - 2026-12-03
+
+This table maps the nine research areas to their current owning documents.
+It is not a second guide index, an implementation-status registry or a claim
+that every investigated capability is delivered.
+
+| Research area | Adopted contract and present boundary |
+| --- | --- |
+| Design foundations | HAL-406, including the public API/diagnostic qualification above. |
+| Typed widget access | [HAL-407](SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md), with scoped HAL-087/HAL-354 references; additive API awaiting implementation. |
+| Component composition | [HAL-408](SPEC-HAL-408-Component-Composition-and-Lifecycle.md); ordinary independent Rust composition, no mandatory component runtime. |
+| Lifecycle and dynamic composition | HAL-408; actual tree lifecycle, candidate cleanup and explicit resource ownership. |
+| Application state and data flow | [HAL-409](SPEC-HAL-409-Application-State-and-Communication.md), with the scoped HAL-207 amendment; domain/draft/request ownership and projection. |
+| Events, actions and communication | HAL-409 integrates the existing HAL-020 and HAL-161/162 owners without introducing another bus. |
+| Application, Screen and Window integration | [HAL-410](SPEC-HAL-410-Application-Screen-and-Window-Integration.md), with the scoped HAL-018 amendment; exact mount bridge/modal update and explicit retained-child-window gap. |
+| Public API quality and diagnostics | HAL-406 section 12; individual exact failure types and effects stay in their technical owners. |
+| Documentation and qualification | [HAL-309](SPEC-HAL-309-Documentation-System.md) section 17 and the paired witnesses in each technical SPEC. |
+
+The reusable source mechanisms, accepted new design and qualified runtime
+remain separate. In particular:
+
+- Full retained child-view attachment requires the owner reconciliation
+  identified in HAL-410 section 5.2. Existing MWA foundations remain intact;
+  the higher-level capability cannot be counted as delivered.
+- The legacy always-rebuild default remains unchanged. Its remaining consumer
+  ceremony is identified in HAL-410; no speculative automatic scheduler is
+  approved to remove it.
+- Transactional preservation of an old Screen on failed replacement is not
+  supplied by the existing remove-before-build path. If required for a real
+  workflow, it needs its own candidate/publication contract.
+
+These are explicit limits of this family, not hidden implementation choices
+delegated to an executor. The bounded accepted improvements can be implemented
+and qualified without claiming the entire stress scenario has been solved.

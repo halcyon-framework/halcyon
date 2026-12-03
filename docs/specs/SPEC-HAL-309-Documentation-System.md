@@ -1,6 +1,6 @@
 # SPEC-HAL-309: **Documentation System**
 
-### *AI-First Reference Documentation for Halcyon*
+### *Human-First Reference Documentation for Halcyon*
 
 **Author:** JC
 **Status:** Adopted
@@ -17,11 +17,11 @@ is not documented for consumers. Every new session, human or AI, starts with
 rediscovery: reading `mod.rs`, grepping for symbols, guessing at APIs, asking
 questions the codebase already answers.
 
-The primary consumers of Halcyon documentation are AI agents building
-applications on Halcyon. Human developers benefit from the same corpus, but
-the structure is optimized for how LLMs consume information: dense, shallow,
-searchable, revision-pinned, with complete type signatures and runnable
-examples.
+The primary usability requirement is that a Rust developer can understand and
+use Halcyon's public API directly from its documentation. The same canonical
+corpus supports AI consumers without requiring a separate API or documentation
+system. Preserve precise signatures, searchable topics, revision-pinned facts
+and complete examples; explain their ownership, lifecycle and practical use.
 
 At adoption, the pre-existing material did not satisfy this:
 
@@ -293,14 +293,15 @@ Every canonical guide is a statement about one exact revision:
 
 ---
 
-# 9. AI-First Design Principles
+# 9. Documentation Design Principles
 
 **9.1 Self-contained topics.** One file per topic. A guide must be
 self-sufficient for its topic; cross-references add depth, they never
 substitute for the critical information in place.
 
-**9.2 Complete examples.** Every code example compiles if dropped into a
-file. No pseudocode, no elided `use` lines, no `// ...` in critical paths.
+**9.2 Complete consumer examples.** Supported usage has complete, verified
+source with real imports and no omitted critical setup. Focused excerpts and
+normative API declarations carry the explicit classification of section 17.3.
 
 **9.3 Shallow structure.** Canonical guides sit flat under `docs/guide/`;
 only the three non-canonical subdirectories of §3 exist.
@@ -402,14 +403,16 @@ cover every public widget module in `src/widgets/mod.rs` at the catalog's
 verified revision. A public widget module absent from all of them means the
 catalog is incomplete.
 
-**INV-309-1:** Every code example in the docs must compile. No pseudocode,
-no elisions in critical paths.
+**INV-309-1:** Examples advertised as runnable usage must compile against their
+stated public API and target. Exact reference signatures, compile-failure
+examples and normative design fixtures are classified under section 17.3;
+none may be misrepresented as an executed consumer program.
 
 **INV-309-2:** Root `CHANGELOG.md` is updated with every commit that changes
 behavior. Documentation-only commits are exempt.
 
-**INV-309-3:** Docs are markdown. No HTML, no generated sites. AI agents
-read markdown directly.
+**INV-309-3:** The canonical guide corpus is Markdown, with no HTML or generated
+sites. Developers and agents can read the same source directly.
 
 **INV-309-4:** Every document under `docs/guide/` carries the §6 metadata
 block with an exact 40-character revision.
@@ -517,3 +520,193 @@ must explain framework behavior independently of private consumers and execution
 history. Exact API names, adopted requirements, original conformance obligations
 and qualified evidence remain preserved. Historical packet retirement requires
 complete integration of any incorporated normative scope.
+
+**2026-12-03 - Human-first API and documentation direction.**
+Under the maintainer's developer-experience mandate, replaced the AI-primary
+audience declaration with direct human usability while preserving the same
+precise, searchable, revision-pinned corpus for tools. Added section 17 and
+qualified the runnable-example rule to distinguish consumer programs from
+explicit normative API declarations. HAL-406 remains the design/quality owner;
+this SPEC retains documentation-system authority.
+
+# 17. Human-first documentation and consumer qualification
+
+**Status: Binding scoped addition; public guide rewriting and runtime
+qualification are not claimed by this amendment.**
+
+This section makes the human-first direction operational. It preserves the
+existing authority hierarchy, document classes, flat guide structure, metadata,
+single index, claim classification and exact source/release distinctions.
+
+## 17.1 Reader contract
+
+An experienced Rust developer must be able to start with a concrete task,
+identify the ordinary public API, understand its ownership and lifetime, run
+the complete supported example and make a small meaningful change without
+reading private work doctrine, prior conversations or framework internals.
+
+The same documentation remains useful to agents because its types, semantics,
+sources and examples are precise. Human usability is not obtained by removing
+technical facts, hiding failure handling or replacing reference material with
+marketing prose.
+
+Explain what the developer owns and what the engine owns before introducing
+internal machinery. A view struct containing WidgetHandles identifies
+tree-owned mounts; it does not contain Widget references. Explain that fact
+where the view struct first appears. Do not require the reader to infer it
+from the word "handle" or an isolated update closure.
+
+A beginner path may assume ordinary Rust competence and explain Halcyon's
+specific model. It must not repeatedly teach language basics while leaving
+framework lifecycle or effects unexplained.
+
+## 17.2 Task progression and complete context
+
+Maintain the existing guide index as the sole navigation/registry owner.
+Reader paths lead from tasks to the appropriate guide, rustdoc and actual
+example. They do not become a second compulsory curriculum or require all
+SPECs as prerequisite reading.
+
+The following progression supplies the minimal connected explanation for the
+DX program. Update existing topics rather than create parallel ones:
+
+| Developer task | Required connected explanation |
+| --- | --- |
+| Start an application | Exact dependency/source version, imports, entry point, configuration, target command and visible result. |
+| Add one interaction | Where the control emits intent, where application state changes and how the current retained output updates. |
+| Read a view struct | Ownership of model, composition object, tree-owned Widgets and stored identities; why the fields exist. |
+| Extract a reusable part | Complete component module, host integration, explicit inputs/outputs and layout responsibility. |
+| Mount two instances | Instance-local state/binding scope and explicit shared model ownership. |
+| Add/remove a dynamic part | Lawful structural boundary, candidate failure cleanup, retirement and stale work disposition. |
+| Consume asynchronous data | Owned ingress, bounded processing, request/subject/revision checks, cancellation and narrow invalidation. |
+| Use Screens/modals/windows | Actual lifecycle and update behavior, navigation/domain ownership, supported MWA surface and stated limits. |
+| Diagnose an error | A realistic failure, its typed outcome, cause and lawful handling; distinguish stale work from an integration defect. |
+
+Every step must name the actual context/phase the code runs in. A function
+body that cannot be placed in an application without guessing its owner is
+not a complete learning example.
+
+Complete context does not require copying a whole application into every
+reference page. Keep one canonical runnable source for a given example.
+A guide may show a focused excerpt when it identifies the exact complete
+source and explains the immediate owner/lifetime/effect context locally.
+The critical path must not depend on omitted setup, private helper code or
+invented APIs.
+
+Small examples and the Scientific Research Workbench's relevant intersections
+use the same ownership model. Introductory material does not hide a second
+architecture that becomes mandatory once a user adds another component.
+
+New general DX examples use neutral application domains, such as a sample
+counter, a document editor or a scientific dataset inspector. Existing
+domain-specific demonstrations retain their actual capabilities; they are
+not silently deleted or recast as generic proof.
+
+## 17.3 Code and availability classification
+
+This section qualifies section 9.2 and INV-309-1. Code has an explicit purpose:
+
+| Code form | Obligation |
+| --- | --- |
+| Runnable consumer program/module | Complete source, real imports/dependencies and exact target/version; compilation is verified before it is advertised as runnable. |
+| Focused usage excerpt | Exact reference to the complete verified consumer source; local explanation of necessary owner, inputs, effects and failure handling. |
+| API declaration/reference signature | Exact item and containing type/module are identified; it is not misrepresented as a standalone program. |
+| Compile-failure example | The intended rejected operation and actual compiler check are identified; it is not a working usage recipe. |
+| Normative design declaration/fixture | Explicitly states proposed/adopted design and implementation status; it is not a claim that the current crate exports or runs it. |
+
+An adopted SPEC may define an API before implementation. Its design fixture
+must be coherent and complete for its stated scope; it must not be pasted
+into a current usage guide as though adoption made it executable.
+
+Before promotion to supported usage, qualify that fixture against the actual
+implemented public surface. Record compilation separately from runtime,
+input, layout/paint, platform and physical-presentation evidence. A successful
+small prototype proves only its stated property, not the complete framework
+integration.
+
+Do not mark incomplete usage code ignored merely to obtain a green docs run.
+Do not place future API in a released-crate tutorial without an explicit
+availability boundary. Unsupported native/browser/multi-window steps must be
+identified at the step where a developer would otherwise rely on them.
+
+The exact owning SPEC decides runtime failure policy. Documentation must not
+rewrite intentional signal drops into errors, recoverable retirement into
+panic, or queued acceptance into completed execution for narrative convenience.
+
+## 17.4 Item documentation and discoverability
+
+Rustdoc remains the item-level owner. For new or changed APIs, document the
+applicable contract facts from HAL-406 section 12: purpose, identity/ownership,
+lawful context, results/errors, partial effects, invalidation and material
+costs. Explain why an unusual signature exists rather than repeating its
+tokens in prose.
+
+Public imports and reexports must be shown as used by an external crate.
+Reference material may present the signature first; task-oriented learning
+material begins with the task and the complete flow. Preserve exact type and
+method names and link between the two without maintaining competing examples.
+
+Document whether a returned value means an effect occurred, an intent was
+accepted, a value was unchanged, or an earlier message was dropped. Explain
+what cloning or dropping a handle does. State any deliberate separation
+between current mount, request relevance and window/domain eligibility.
+
+Error examples demonstrate actual typed handling. Do not normalize
+unwrap/expect as the policy for expected dynamic retirement. When an example
+asserts a fixed-lifetime invariant, identify that invariant and explain why
+a dynamic consumer handles it differently.
+
+No generic API reference can conceal an essential operation-specific rule.
+Composite editor access, sealed structural roles, action target admission and
+single-surface binding each link to and summarize their actual supported seam.
+
+## 17.5 Qualification from the consumer's position
+
+Use the paired minimal and relevant SRW witnesses of HAL-406 and the technical
+SPEC governing the change. Qualification begins at public entry points.
+A package/source checkout, exact features and target are stated; unpublished
+private context must not be needed to reproduce a public usage claim.
+
+For an affected workflow, record:
+
+1. The developer's task and the documentation entry point used.
+2. The public source/example and exact API version.
+3. The concepts and steps needed from start to observable result.
+4. Any missing definition, private-source detour, misleading error or
+   unsupported step actually encountered.
+5. The evidence for normal use and the relevant failure/lifetime path.
+
+A human usability review is described as human only when a human performed
+it. An agent check can establish compilation, link correctness or a documented
+workflow attempt, but cannot stand in for observed human comprehension.
+Do not invent completion times, participant counts or satisfaction scores.
+
+A first success that cannot be extended to a second independent component is
+insufficient. Equally, a sophisticated stress demonstration does not excuse a
+minimal example that requires internal knowledge or unexplained scaffolding.
+
+Mechanical checks should cover the real risk: exported example compilation,
+broken source/API links, required metadata and a negative type/lifetime case
+when it is part of the contract. Runtime checks exercise actual visible or
+interaction behavior when claimed. Do not require a full renderer suite for
+a prose-only correction or count tests unrelated to the changed claim.
+
+## 17.6 Completion and current migration boundary
+
+A public API improvement is complete only with its affected rustdoc, connected
+guide/example path, compatibility explanation and actual qualification under
+the owning technical SPEC. A new SPEC, complete-looking snippet or successful
+build alone does not establish developer usability.
+
+This amendment changes the governing documentation contract. It does not
+declare the existing guide corpus fully rewritten, current or human-qualified.
+Retain existing pins and the guide index's actual records until each affected
+guide is reviewed against its supported source/release.
+
+The HAL-407 through HAL-410 design programs remain normative fixtures pending
+implementation. They must not be advertised as current published-crate usage.
+The retained child-window attachment gap recorded in HAL-410 remains visible;
+scene-only child output is not a substitute for a promised retained UI path.
+
+No second documentation authority, separate AI-only API manual, new publication
+pipeline, Website change or implicit release is created by this amendment.
