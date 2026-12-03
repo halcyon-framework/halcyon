@@ -872,3 +872,17 @@ Actual Safari startup has shown reserved blank Priority cells and date fallback 
 ## Coordinated damage-aware pixel composition (HAL-403, 2026-11-30)
 
 Section 4.4's statement that this SPEC does not require partial GPU repaint is preserved for its existing CPU retention scope and extended by the separate binding [HAL-403](SPEC-HAL-403-Damage-Aware-Retained-Surface-Composition.md) initial execution profile. A qualified local repair must reconstruct the exact current damage union from an admitted seed and replay intersecting ordinary ordered draws, retaining complete current pixels elsewhere. Full ordinary composition is the required fallback when that proof/admission fails. The renderer owns the additional pixel-content witness; widget paint invalidation is neither exact physical damage nor source-content equality. No widget damage API, independent frame demand, changed Timeline, alternate scene selection, skipped complete admission or assumed swapchain preservation follows. INV-354-FRAME-1 through FRAME-5, the current scene-choice cutoff and mandatory diff/dispatch order remain unchanged.
+
+## Typed application mutation and effect collection (2026-12-03)
+
+Binding additive integration: [HAL-407](SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md)
+qualifies a mounted application target, borrows its widget for one operation,
+and applies explicitly collected invalidation after that borrow ends. The
+collector reports the actual local or inherited effect under sections 2 and 6;
+it creates no frame request, new phase or second dirty-state authority. Arbitrary
+mutable access cannot infer every property's dependencies. Unchanged operations
+remain clean and known paint-only changes must not be promoted to layout.
+
+This addition preserves all effective lifecycle, phase, role-owner and cache
+contracts, and adopts no Proposed HAL-363/364 clause. HAL-407's public surface
+requires implementation and qualification; this cross-reference asserts neither.

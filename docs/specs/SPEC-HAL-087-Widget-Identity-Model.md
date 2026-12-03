@@ -56,6 +56,16 @@ private nonwrapping mount generation qualified by tree lifetime; this is the
 HAL-354 G1 mount qualification, not a second routing ID or a widget-local ID.
 These source/API facts do not establish G1 executable or native conformance.
 
+### Typed application access - 2026-12-03
+
+Binding additive extension: [HAL-407](SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md)
+defines `WidgetHandle<W>` and checked application reads/mutations of the existing
+concrete mount. It reuses this document's tree ownership and mount lineage;
+it introduces no routing ID, widget owner, implicit successor binding or
+permission to replace a downcast whole value. Required operation owners and
+registered internal editor restrictions remain effective. Existing public APIs
+are preserved. Adoption of the access contract is not an implementation claim.
+
 ## Implementation
 
 ### Stage 1 (Implemented)
