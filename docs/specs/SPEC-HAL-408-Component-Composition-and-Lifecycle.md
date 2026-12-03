@@ -1,0 +1,478 @@
+# SPEC-HAL-408: Component Composition and Lifecycle
+
+- **Author:** JC
+- **Date:** 2026-12-03
+- **Status:** Binding - composition and lifecycle contract. New API implementation and consumer qualification are not claimed.
+- **Layer:** Application composition over the existing WidgetTree and App lifecycle.
+- **Depends on:** HAL-002, HAL-002A, HAL-087, HAL-101's adopted editor contract, HAL-148, HAL-154, HAL-207, HAL-354, HAL-406 and HAL-407.
+- **Related work:** [Developer workflows (#9)](https://github.com/halcyon-framework/halcyon/issues/9) and [public API design (#10)](https://github.com/halcyon-framework/halcyon/issues/10).
+
+## 1. Consumer problem and decision
+
+A developer should be able to build a small inspector, understand it locally,
+publish it as an ordinary Rust crate, mount several instances and combine it
+with independently developed components. The containing application must not
+need the inspector's private node layout, internal widget types or source code.
+
+A component may grow to contain a dynamic collection of other components.
+That increase in composition must not require every constituent to share a
+global application enum, inherit a framework base class or adopt one storage,
+subscription, dependency-injection or reactive architecture.
+
+This SPEC defines the ownership and lifetime contract for that composition.
+It deliberately reuses ordinary Rust objects/functions and the existing tree
+and App boundaries. It does not introduce a mandatory Component trait,
+component registry, virtual tree, second scheduler or plugin host.
+
+### 1.1 Inspected baseline
+
+Source observations refer to revision
+68061914dc9dc6cb5f45b2ea7c2495b14ada2e11.
+
+| Existing source/contract | Reused mechanism and limit |
+| --- | --- |
+| [application-structure.md](../guide/application-structure.md), Parent mounting | A parent can reborrow its existing App/tree into a ScreenFrameContext with an explicit child parent. Module boundaries are recommendations, not runtime authorities. |
+| [app.rs](../../src/core/app.rs), ScreenFrameContext | Construction already has an explicit tree and parent_node; mount_child transfers a Box into that tree. |
+| [widget_tree.rs](../../src/core/widget_tree.rs), add_child/remove_node | The tree owns installation, structural links, mount hooks, concrete mount retirement and engine removal bookkeeping. |
+| widget_tree.rs, set_flex | Layout properties have their existing tree-owned mutation and invalidation path. |
+| [app_root.rs](../../src/core/app/app_root.rs), rebuild_active_view | App currently discovers exactly one newly installed root for each built Screen; ordinary composition must fit that boundary. |
+| HAL-154 and the adopted HAL-101 clauses | Required structural roles have explicit assembly/sealing and qualified editor access; they are not arbitrary application component slots. |
+| [HAL-407](SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | The adopted typed identity/access surface supplies mount-qualified handles; it is not yet a qualified implementation at this revision. |
+| [HAL-402](SPEC-HAL-402-Tree-Owned-Composite-Widget-Construction.md) | Withdrawn historical proposal. It grants no new construction or transaction authority. |
+
+The old Screen::build return value and manual lifecycle forwarding remain
+integration obligations. Their existence does not justify recreating the
+withdrawn composite-construction architecture.
+
+## 2. Component boundary
+
+**INV-408-LOCAL.** A reusable component's public contract MUST be sufficient to
+construct, use and retire it without accessing its private descendants.
+
+A component is an application composition unit. It may contain ordinary owned
+application data, other composition objects, mount handles and explicit ports.
+It is not necessarily a Widget or Screen. A Widget remains the engine-owned
+layout/input/paint participant and cannot own another mounted Widget.
+
+A component contract declares:
+
+1. Construction inputs, required explicit services and supported host location.
+2. Public input values and operations, including their lawful call boundary.
+3. Owned outputs or intents and who accepts them.
+4. Any externally attachable roots or named slots, including layout responsibility.
+5. The lifetime of registrations, jobs, drafts and pending operations it owns.
+6. Failure, retirement and remount behavior.
+
+These facts belong in the ordinary Rust API and its documentation. They do
+not require a runtime descriptor, reflection schema or standard method names.
+
+The application may compose concrete types, enums or its own object-safe trait
+where heterogeneity actually exists. A shared business enum covering every
+component, a central downcast table and changes to framework source are not
+requirements for installing an ordinary new component crate.
+
+### 2.1 Encapsulation and layout
+
+Private handles stay private. A public root handle is an attachment/identity
+boundary, not permission to inspect arbitrary child types or overwrite sealed
+roles. A named public slot has an explicit owner and lifetime.
+
+The containing layout owns placement and constraints for a component root.
+The component owns layout of its private descendants. Neither party writes
+authoritative geometry computed by the engine. A component requiring multiple
+public roots must declare their ownership and joint retirement; a component
+used directly as an App-managed Screen must satisfy that Screen's root contract.
+
+Host and component must not both remove the same subtree independently.
+A parent may own removal of the whole subtree while children own retirement
+of their application resources. That division is explicit, not inferred from
+which Rust object is dropped first.
+
+### 2.2 Independent instances
+
+Two instances of the same component may present the same domain object.
+Their mounts, local editing state, subscriptions, pending requests and public
+ports remain distinct unless the application explicitly shares a particular
+owner. A document key is not a component instance identity.
+
+Shared domain state is allowed through explicit application ownership.
+Two views may receive the same immutable snapshot without sharing widget
+ownership, focus, selection, editing session or Undo authority.
+
+Nesting depth must not change the meaning of a component's input or output.
+A parent translates or routes an owned output explicitly; it does not
+reinterpret private widget callbacks through a global service locator.
+
+## 3. Construction and publication
+
+**INV-408-PUBLISH.** Construction does not publish a usable component until its
+declared required parts and registrations are ready.
+
+These are logical lifecycle states, not a required framework enum:
+
+| State | Legal observations and obligations |
+| --- | --- |
+| Prepared | Owned configuration/data is validated; no mounted identity is promised. |
+| Constructing | Candidate widgets belong to the real tree; temporary candidate handles stay inside the constructing owner. |
+| Mounted | Required structure is complete and sealed when its existing owner requires; public ports may be published. |
+| Retiring | New component-addressed work is refused; outstanding work is cancelled, detached or retained according to its actual owner. |
+| Retired | No public port admits work for this instance; captured old mounts cannot identify a successor. |
+
+The existing App phase/owner decides when construction or removal is legal.
+A function named mount is not a capability to mutate during input routing,
+Screen::update, Layout or Paint. Ordinary state-only updates remain at their
+existing admitted mutation boundary.
+
+A parent creates its actual intended container and mounts ordinary children
+beneath it using the existing construction context. It may reborrow that
+context for a child; the child gets no second App, renderer, frame loop or tree.
+A retained reference to that temporary context is forbidden.
+
+### 3.1 Required structure and dynamic collections
+
+HAL-154's required role wiring remains single-assignment and sealed by its
+existing first-layout boundary. A reusable component must finish required
+wiring before publishing readiness; missing wiring is not a recoverable
+"empty component" convention. Genuine replacement follows the existing mount
+transition, not assignment through an arbitrary mutable Widget reference.
+
+An ordinary dynamic child collection is not automatically a sealed role.
+It may add/remove members at the lawful structural boundary under its actual
+owner. A role-specific contract can restrict that operation. Removing a
+required editor/content child beneath a surviving sealed host is not made
+legal by calling that child a component.
+
+HAL-101's layout-discovered editor declarations remain pure manifests whose
+application occurs at the existing subsequent structural boundary. They do
+not authorize generic lazy child installation during Layout or an extra
+layout pass.
+
+### 3.2 Partial initialization and failure
+
+Fallible preparation should precede tree mutation where the dependency allows
+it. If later construction fails, the constructing owner MUST retire the
+candidate subtree and candidate-owned registrations before returning failure
+or allowing ordinary input/layout to observe it as a complete component.
+
+Cleanup uses the real WidgetTree removal and the actual registration owners.
+It does not replace widgets with sentinels, silently leave half a component
+mounted, suppress removal bookkeeping or catch an arbitrary partially mutated
+panic and continue.
+
+An ordinary Result failure must preserve independently mounted siblings and
+their application resources. The implementation may use private Rust guards
+for application resources; their Drop cannot acquire hidden tree access.
+Explicit tree cleanup happens while the legitimate construction owner has
+the borrow.
+
+No universal rollback is promised. A component must not perform an irreversible
+domain effect as an unacknowledged side effect of mounting. If its public
+operation explicitly includes an external effect, its owner defines acceptance,
+compensation and failure. Undoing that effect is not WidgetTree's job.
+
+When preserving a previous view during a failed replacement is required, the
+application prepares the candidate and defines the publication decision
+explicitly. The baseline App Screen rebuild removes the old root before build;
+this SPEC does not pretend that path already provides transactional replacement
+or restores a mutated Screen object on failure.
+
+## 4. Mounted operation and communication
+
+A component exposes domain-meaningful inputs/outputs wherever those concepts
+exist: a selected dataset, draft changes, a requested analysis or a selection
+projection. The host should not need "find the third Label and set its text".
+
+HAL-407 provides scoped access for the component's private mounted widgets.
+A state update validates the handle at use and reports actual semantic
+invalidation. Equal inputs may produce no work. A simple component may retain
+its last projection to avoid repeated formatting or dirtying; that cache is
+derived state, never a competing domain authority.
+
+A collection update is not automatically an atomic transaction. Earlier
+successful projections remain applied if a later target is retired.
+Domain commit and per-view projection have separate outcomes. No helper
+replays already applied callbacks or silently advances a failed projection's
+revision.
+
+Widget callbacks produce the existing lawful values/intents. They do not call
+another component while keeping an active widget/tree borrow. A subsequent
+application owner settles the intent and calls the next component with the
+appropriate bounded context. HAL-207, HAL-020 and existing event routing keep
+their own semantics.
+
+## 5. Retirement, remount and resources
+
+**INV-408-RETIRE.** The lifetime owner MUST end admission for the retiring
+instance before a queued operation can be applied to a successor instance.
+
+An ordinary removal has the following owner responsibilities. Their
+implementation can share the existing settlement operation; they are not new
+frame phases.
+
+1. Withdraw or invalidate the instance's externally addressable ports and
+   pending activation qualifications through their actual owners.
+2. Decide the disposition of owned subscriptions, requests, timers and work.
+   Cancel component-owned work; detach or retain work owned by a longer-lived
+   document/application according to that owner's contract.
+3. Remove the owned subtree at the lawful structural boundary. Let the tree,
+   router, editor, action, signal and rendering owners perform their existing
+   removal/retirement bookkeeping.
+4. Drop application composition state and resources that have no remaining
+   owner. Do not retain retired widgets through caches or callbacks.
+
+A normal Rust Drop can release an owned sender, cancellation token or RAII
+registration. It cannot itself mutate a retained tree through a stored
+reference, raw pointer, global registry or hidden callback. Dropping a view
+struct containing handles does not remove its widgets.
+
+A parent removing the whole subtree may retire descendants together. It must
+still dispose of descendants' external resources. Repeated teardown must not
+remove a new occupant of a recycled NodeId. Revalidate a mount handle immediately
+before a separate removal; never resolve once and defer a raw slot.
+
+Mount, visibility and semantic session are distinct lifetimes. Hiding a tab
+need not destroy it. Destroying a view need not destroy its document or job.
+Keeping a widget mounted need not keep its original editing request current.
+
+Restoration uses application-owned durable identifiers and data. A remount
+captures fresh handles and creates fresh admission lifetime. It never revives
+old subscriptions, gesture continuations or stale results merely because the
+same document, title or Rust type appears again.
+
+## 6. Complete reusable composition module
+
+This complete module specifies consumer use of the existing construction API
+and adopted HAL-407 access API. It is a design fixture, not a compilation claim
+against the inspected release. The application calls mount/unmount only from
+its lawful structural owner and update from its retained update boundary.
+
+The example deliberately needs no framework Component trait. Each readout
+keeps its own private status handle and projection cache. The pair owns its
+root and the two composition objects. The surrounding Screen keeps the
+returned pair and forwards explicit application values to update.
+
+```rust
+use halcyon::core::app::ScreenFrameContext;
+use halcyon::core::layout::FlexParams;
+use halcyon::core::widget_tree::{
+    WidgetAccessError, WidgetHandle, WidgetTree,
+};
+use halcyon::prelude::{Flex, Label};
+
+#[derive(Debug)]
+pub enum MountError {
+    EmptyTitle,
+    Access(WidgetAccessError),
+}
+
+impl From<WidgetAccessError> for MountError {
+    fn from(error: WidgetAccessError) -> Self {
+        Self::Access(error)
+    }
+}
+
+struct Readout {
+    status: WidgetHandle<Label>,
+    displayed: u64,
+}
+
+impl Readout {
+    fn mount(
+        cx: &mut ScreenFrameContext<'_>,
+        title: &str,
+        initial: u64,
+    ) -> Result<Self, MountError> {
+        if title.trim().is_empty() {
+            return Err(MountError::EmptyTitle);
+        }
+        let root = cx.mount_child(Box::new(Flex::column()));
+        let result = (|| {
+            let caption = cx.tree.add_child(
+                root, Box::new(Label::new(title)), None, 0,
+            );
+            cx.tree.set_flex(caption, FlexParams::fixed(24.0));
+            let status = cx.tree.add_child(
+                root, Box::new(Label::new(format!("Samples: {initial}"))),
+                None, 0,
+            );
+            cx.tree.set_flex(status, FlexParams::fixed(24.0));
+            Ok(Self {
+                status: cx.tree.widget_handle::<Label>(status)?,
+                displayed: initial,
+            })
+        })();
+        if result.is_err() {
+            cx.tree.remove_node(root);
+        }
+        result
+    }
+
+    fn show(
+        &mut self,
+        tree: &mut WidgetTree,
+        samples: u64,
+    ) -> Result<(), WidgetAccessError> {
+        if samples == self.displayed {
+            return Ok(());
+        }
+        let text = format!("Samples: {samples}");
+        tree.update_widget(&self.status, |label, invalidation| {
+            invalidation.invalidate_layout();
+            label.set_text(text);
+        })?;
+        self.displayed = samples;
+        Ok(())
+    }
+}
+
+pub struct ReadoutPair {
+    root: WidgetHandle<Flex>,
+    left: Readout,
+    right: Readout,
+}
+
+impl ReadoutPair {
+    pub fn mount(
+        cx: &mut ScreenFrameContext<'_>,
+        titles: [&str; 2],
+        samples: [u64; 2],
+    ) -> Result<Self, MountError> {
+        let root = cx.mount_child(Box::new(Flex::column()));
+        let result = (|| {
+            let root_handle = cx.tree.widget_handle::<Flex>(root)?;
+            let mut child_cx = ScreenFrameContext {
+                app: &mut *cx.app,
+                tree: &mut *cx.tree,
+                parent_node: root,
+            };
+            let left = Readout::mount(&mut child_cx, titles[0], samples[0])?;
+            let right = Readout::mount(&mut child_cx, titles[1], samples[1])?;
+            Ok(Self { root: root_handle, left, right })
+        })();
+        if result.is_err() {
+            cx.tree.remove_node(root);
+        }
+        result
+    }
+
+    pub fn update(
+        &mut self,
+        tree: &mut WidgetTree,
+        samples: [u64; 2],
+    ) -> Result<(), WidgetAccessError> {
+        self.left.show(tree, samples[0])?;
+        self.right.show(tree, samples[1])
+    }
+
+    pub fn unmount(&mut self, tree: &mut WidgetTree)
+        -> Result<(), WidgetAccessError>
+    {
+        let node = tree.resolve_widget(&self.root)?;
+        tree.remove_node(node);
+        Ok(())
+    }
+}
+```
+
+All raw NodeIds above are immediate construction/removal locals under the same
+tree borrow. No asynchronous work retains them. If the second title is empty,
+the first candidate readout and the pair root are removed before failure
+returns; an already mounted neighboring pair is untouched. The example has
+no external registrations to compensate.
+
+The private Readout need not store a root because its parent owns removal of
+the complete pair. A standalone independently removable Readout would retain
+its own root handle and declare that ownership. That difference follows from
+use, not from a mandatory framework base type.
+
+If a parent Screen removes the pair's entire subtree itself, it drops the
+pair object after that removal rather than invoking unmount again. On a separate successful unmount,
+the caller drops the pair; on failure it still owns the pair and can handle
+the error without losing its cleanup responsibility. Expected retirement errors in a dynamic host are handled explicitly. Wrong-tree/type
+errors expose integration defects and are not silently treated as successful
+removal.
+
+The module is intentionally narrower than a complete App: HAL-407 supplies a
+complete entry-point-to-update application, while this witness isolates
+reusable composition and candidate cleanup. Qualification must embed this
+module into a real App, then into a parent owned by a separate consumer crate.
+An isolated function test alone does not establish that integration.
+
+## 7. Extension and dynamic composition boundary
+
+Independent component crates may define their own concrete state, public input
+and output types, constructors and optional application traits. An application
+may choose a factory at runtime and mount the returned ordinary component.
+That does not require loading executable libraries at runtime.
+
+A heterogeneous host may erase its own component behavior behind an object-safe
+trait and retain an erased root handle for placement. The component retains
+concrete private widget handles. Checked erasure at the host boundary must not
+become repeated consumer downcasting into private descendants.
+
+No binary ABI, sandbox, dynamic-library unloading, version negotiation,
+untrusted-code execution or hot replacement of executable code is adopted.
+Those capabilities would require their own explicit requirements and owners.
+An external component cannot obtain global input, navigation, render, theme
+or window authority by declaring itself an extension.
+
+The Scientific Research Workbench's extension pressure is satisfied only when
+separately developed components can participate through documented public
+contracts. A demonstration that modifies framework internals for each component
+does not qualify independence.
+
+## 8. Qualification
+
+Qualify the complete small application and these relevant SRW intersections.
+The criteria below are obligations for implementation/consumer qualification,
+not assertions that the current source has passed them.
+
+| Witness | Required result |
+| --- | --- |
+| Two instances | Same component type, same domain key, different local drafts and mount handles; no cross-update or cross-removal. |
+| Independent crate | Construct/use/retire through public API with private fields inaccessible; no framework-source edit or hidden global registration. |
+| Nested composition | Three independently understandable levels; parent knows public ports and roots, not private topology. |
+| Heterogeneous dynamic collection | Different ordinary component types inserted/removed through the host's public boundary; no compulsory application-wide message enum. |
+| Partial construction | Failure after a sibling candidate is installed removes only the candidate unit, retires registrations and leaves established neighbors usable. |
+| Role integrity | Ordinary dynamic children work; removing/rebinding a sealed required role is rejected by its existing owner. |
+| Repeated retirement | Subtree removal retires old handles and external subscriptions; same-slot successor never receives predecessor work. |
+| Different resource lifetimes | A view-owned request cancels while an explicitly document-owned analysis continues after view removal. |
+| Borrow and phase | No UI references escape construction/update; structural work is deferred from routed callbacks and never occurs during Layout/Paint. |
+| Projection failure | A failed target does not replay prior successful updates or advance its own cached revision. |
+| Long-running use | Repeated mount/remove and failed initialization do not accumulate engine-held retired resources or component registrations. |
+| Empty/simple case | A two-widget component has no mandatory registry, service container, type erasure or asynchronous machinery. |
+
+For the SRW terminal sequence, retire inspector E1, fail E2's construction,
+then mount E3 for the old document with a new mount and the preserved
+document-owned draft. Late E1 work must not enter E3; E2 leaves no resident
+subtree or subscription; the longer-lived document job follows its own owner.
+
+## 9. Authority and compatibility
+
+| Governing authority | Preserved boundary |
+| --- | --- |
+| HAL-002 A/C | The real WidgetTree owns widgets; persistent relations are identifiers, not UI references. |
+| HAL-002 B/D | Existing construction, deferred mutation, data ingress and action settlement own execution order. |
+| HAL-002 E/F | Components add no renderer, geometry, focus, capture, frame or window owner. |
+| HAL-087/HAL-148/HAL-407 | Stable tree identity, concrete mount validity and application instance identity remain distinct. |
+| HAL-101/HAL-154 | Qualified editor transactions and sealed required structural roles remain authoritative. |
+| HAL-207 | Application binding, snapshots and widget/model isolation remain authoritative. |
+| HAL-354 | Real property/topology effects use existing invalidation and retained projection. |
+| HAL-018 | App-managed Screen construction and navigation remain with the actual App owner; the historical Draft is not adopted wholesale. |
+
+This SPEC does not remove existing constructors, Screen implementations,
+callbacks or node APIs. It does not revive HAL-402 or prescribe a new
+application architecture. Any future convenience surface must remove
+demonstrated consumer work while preserving these ownership and failure laws.
+
+## 10. Delivery status
+
+This document establishes a concrete composition/lifecycle contract over
+existing mechanisms and HAL-407's additive design. The included consumer
+module is not yet compiled against an implemented HAL-407. No complete SRW,
+runtime extension host, transactional Screen rebuild or universal component
+rollback is claimed.
+
+Implementation acceptance requires real public consumer integration,
+lifetime/failure witnesses and documentation of the supported boundary.
+Document adoption alone does not complete issues #8-#12.
