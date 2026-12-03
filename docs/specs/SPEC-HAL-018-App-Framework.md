@@ -834,3 +834,26 @@ all other apps' defaults. Verify the policy transition owner, actual initial
 native preference, and actual browser preference-change delivery; disclose
 unobserved native OS-change delivery rather than altering the user's OS
 settings to manufacture proof.
+
+# 21. Screen construction and retained update - Binding addition (2026-12-03)
+
+[SPEC-HAL-410](SPEC-HAL-410-Application-Screen-and-Window-Integration.md)
+supplies the complete adopted additive Screen construction/integration
+contract. App invokes unit-returning Screen::mount; its default bridges to
+existing build implementations. New mount-only implementations need no
+Screen-owned placeholder Widget. Actual WidgetTree ownership and the one-root
+insertion-delta invariant remain authoritative. Missing both overrides is an
+explicit all-build construction failure; object safety and legacy signatures
+are preserved.
+
+The ordinary retained traversal updates the active mounted base Screen and
+each mounted modal once, base first then modals bottom to top, after each
+entry's construction decision. This adds the missing modal update obligation
+without extending covered-modal input or action eligibility. The legacy
+rebuild-flag default and existing action settlement remain unchanged.
+
+This addition supersedes the older borrowed-root description only for these
+construction semantics. It does not adopt unrelated Draft provisions, replace
+navigation authorities, provide transactional rebuild rollback or declare
+full retained child-window composition implemented. HAL-410 records the actual
+MWA boundary and the unresolved retained-attachment design obligations.
