@@ -576,3 +576,25 @@ enrollment owns the actual command relationship. INV-207-B1/B2, all
 FormBinder ownership and primitive value rules, current editor policy,
 cross-domain exclusions and lock/phase rules remain unchanged. No
 generalized enabled/value-binding graph is introduced by this clause.
+
+## Composed application binding lifetime - 2026-12-03
+
+**Status: Binding; composition qualification under HAL-409.**
+
+[SPEC-HAL-409](SPEC-HAL-409-Application-State-and-Communication.md) defines
+application state ownership, delayed-result admission and the relationship
+between primitive values, actions and cross-window transport. Its section 3.1
+qualifies sections 9.4 and 9.10 here: an application composition object may
+own its FormBinder within the host Screen's single-surface scope and consume
+it from that Screen's existing lawful settlement boundary.
+
+BindingKey/string equality is store-local, not a global component identity.
+Retired writers and pending changes cannot enter a successor component or
+editing session through key reuse. A fresh binder for a fresh instance is
+an ordinary sufficient isolation pattern; shared storage needs an explicit
+supported lifetime policy. No automatic baseline unregister/generation API
+is claimed. Primitive final-value transfer, model isolation, lock boundaries
+and all navigation/focus/overlay/cross-surface exclusions remain unchanged.
+
+This addition does not turn FormBinder into a command bus, async executor,
+model store or cross-window synchronization owner.

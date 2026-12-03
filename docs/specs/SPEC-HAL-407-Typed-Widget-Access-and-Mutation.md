@@ -325,6 +325,8 @@ This is the complete minimal application against the adopted contract, not
 a claim that the new API compiles against the baseline release. It preserves
 the inspected program's window size, material choice, padding, spacing, fixed
 child heights, checked count increment and existing App/Screen lifecycle.
+The callback records pending activations; the Screen owns the count and applies
+those activations in flush_pending_actions, preserving HAL-207's model boundary.
 
 ```rust
 use halcyon::core::app::{
@@ -346,7 +348,8 @@ fn main() {
     App::new(config).run(HelloWorld {
         placeholder: Label::new(""),
         rebuild: true,
-        clicks: Rc::new(Cell::new(0)),
+        clicks: 0,
+        pending_clicks: Rc::new(Cell::new(0)),
         status: None,
         displayed_clicks: 0,
     });
@@ -355,7 +358,8 @@ fn main() {
 struct HelloWorld {
     placeholder: Label,
     rebuild: bool,
-    clicks: Rc<Cell<u64>>,
+    clicks: u64,
+    pending_clicks: Rc<Cell<u64>>,
     status: Option<WidgetHandle<Label>>,
     displayed_clicks: u64,
 }
@@ -375,16 +379,17 @@ impl Screen for HelloWorld {
         );
         cx.tree.set_flex(greeting, FlexParams::fixed(24.0));
 
-        let clicks = Rc::clone(&self.clicks);
+        let pending_clicks = Rc::clone(&self.pending_clicks);
         let button = Button::with_text("Click me").on_click(move || {
-            clicks.set(
-                clicks.get().checked_add(1).expect("click count overflow"),
+            pending_clicks.set(
+                pending_clicks.get().checked_add(1)
+                    .expect("pending click count overflow"),
             );
         });
         let button = cx.tree.add_child(column, Box::new(button), None, 0);
         cx.tree.set_flex(button, FlexParams::fixed(42.0));
 
-        self.displayed_clicks = self.clicks.get();
+        self.displayed_clicks = self.clicks;
         let status = cx.tree.add_child(
             column,
             Box::new(Label::new(format!("Clicks: {}", self.displayed_clicks))),
@@ -407,8 +412,14 @@ impl Screen for HelloWorld {
         false
     }
 
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        let pending = self.pending_clicks.replace(0);
+        self.clicks = self.clicks.checked_add(pending)
+            .expect("click count overflow");
+    }
+
     fn update(&mut self, tree: &mut WidgetTree) {
-        let clicks = self.clicks.get();
+        let clicks = self.clicks;
         if clicks == self.displayed_clicks {
             return;
         }
@@ -433,14 +444,20 @@ impl Screen for HelloWorld {
 }
 ```
 
+The callback-owned Cell stores only an exact count of pending unbound Button
+activations, not the application count or a reference to its model. Settlement
+consumes them once; multiple independent clicks are not lost through a boolean
+flag. This is a local intent sink, not primitive value binding or a second
+Action System. The Screen's scalar count is the application authority.
+
 The handle is captured once at actual installation; updates need no caller
 downcast or raw-slot assumption. It identifies the tree-owned Label and does
 not contain that Label. A rebuild deliberately captures a successor handle.
 
 Label's intrinsic text measurement can change, so this operation reports layout
 invalidation. The cached displayed count advances only after successful update.
-The two expect calls assert this particular application's fresh-construction
-and fixed-mount invariants. They are not the error policy for dynamic inspectors.
+The handle-capture and update expect calls assert this application's
+fresh-construction and fixed-mount invariants. They are not the error policy for dynamic inspectors.
 A dynamically retired target must instead be handled through the explicit
 WidgetAccessError disposition appropriate to that component's operation.
 
