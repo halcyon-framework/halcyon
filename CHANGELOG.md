@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Completed task Priority** — Release a nonready resident Choice's paint claim so the real subdued read-only caption remains visible after completion, filtering and reflow. Preserve its value and resident identity for genuine editor reentry.
 - **Closed ListView construction** — Mount a configured ListView through the consumed recipe with its existing ScrollArea, body, footer and shared scroll coordination. TODO uses qualified host/body identity for its precise updates; Showcase retains its virtualized 10,000-row source and resident Choice editors.
 - **Scoped construction results** — Build Flex children with ordinary loops and branches, return named outputs, and preserve explicit sibling placement through recipes. TODO's footer uses named handles; Showcase System Gauges use scoped construction and checked paint-only updates.
 - **Consumed widget composition** — Build ordinary Widget/Flex subtrees with owned tuple recipes and opt-in typed captures. Hello World construction and the complete TODO footer use the new API; footer projection keeps precise paint/layout effects and existing mounts.

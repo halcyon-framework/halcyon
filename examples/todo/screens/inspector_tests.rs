@@ -65,6 +65,7 @@ struct Observation {
     table: (TreeWidgetId, TreeWidgetId, RectF),
     cells: Vec<(TreeWidgetId, WidgetInternalId, RectF)>,
     priority: [Option<ChoiceCell>; 2],
+    readonly_priority_caption: Option<Point>,
     second_done: Option<RectF>,
     second_task: Task,
     priority_header: Option<Point>,
@@ -407,6 +408,26 @@ impl Screen for ObservedTodo {
             return;
         }
         let planner = self.todo.model.borrow();
+        let readonly_priority_caption = if planner.task(TaskId(1)).is_some_and(|task| task.completed) {
+            rows[1].zip(caption(&frame.scene.root, "Priority")).and_then(|(row, header)| {
+                fn in_lane(nodes: &[SceneNode], text: &str, row: Point, header: Point) -> Option<Point> {
+                    nodes.iter().find_map(|node| match node {
+                        SceneNode::Text(label) if label.text == text
+                            && (label.position.x - header.x).abs() < 0.1
+                            && (label.position.y - row.y).abs() < 4.0 => Some(label.position),
+                        SceneNode::RetainedFragment(fragment) => in_lane(&fragment.children, text, row, header),
+                        SceneNode::Clip(clip) => in_lane(&clip.children, text, row, header),
+                        SceneNode::Layer(layer) => in_lane(&layer.children, text, row, header),
+                        SceneNode::Scroll(scroll) => in_lane(&scroll.children, text,
+                            Point::new(row.x + scroll.offset.0, row.y + scroll.offset.1),
+                            Point::new(header.x + scroll.offset.0, header.y + scroll.offset.1))
+                            .map(|p| Point::new(p.x - scroll.offset.0, p.y - scroll.offset.1)),
+                        _ => None,
+                    })
+                }
+                in_lane(&frame.scene.root, planner.task(TaskId(1)).unwrap().priority.name(), row, header)
+            })
+        } else { None };
         let (focused, priority_sorted, selection) = tree.read_widget(mount.tasks.handle(), |list| (
             list.focused_row().map(|id| TaskId(id.raw())),
             list.applied_sort().is_some_and(|sort| !sort.spec.terms.is_empty()),
@@ -417,6 +438,7 @@ impl Screen for ObservedTodo {
         let observation = Observation {
             input, rows, form, cells,
             priority,
+            readonly_priority_caption,
             second_done,
             second_task: planner.task(TaskId(1)).unwrap().clone(),
             priority_header: caption(&frame.scene.root, "Priority"),
@@ -853,6 +875,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         state.second_task.completed && state.priority[1].is_none() && state.priority_popup_option.is_none()
     });
     assert_eq!(completed.second_task.priority.name(), original_priority);
+    assert!(completed.readonly_priority_caption.is_some(), "completed row retains its actual read-only Priority in the header-aligned data lane");
     assert_eq!(completed.form.unwrap().draft.title, pending_title);
     click(old_option);
     let stale = wait("routed press at the former option", &|_| true);
@@ -863,6 +886,30 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let hidden = wait("completed task filtered out", &|state| state.rows[1].is_none());
     click(label_hit(hidden.all_filter.unwrap()));
     let restored = wait("completed task restored", &|state| state.second_done.is_some());
+    assert_eq!(restored.second_task, completed.second_task);
+    assert!(restored.priority[1].is_none());
+    assert!(restored.readonly_priority_caption.is_some(), "filtered/restored completed row retains its read-only Priority caption");
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![
+        RawInputEvent::Resize { window_id: WindowId::PRIMARY, width: 720.0, height: 660.0 },
+        RawInputEvent::PointerMoved { window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+            position: pointer.get(), delta: (0.0, 0.0) },
+    ], time, pointer.get());
+    let caption_narrow = wait("read-only Priority after narrow reflow", &|state| {
+        state.table.2.width < restored.table.2.width && state.readonly_priority_caption.is_some()
+    });
+    assert_eq!(caption_narrow.second_task, completed.second_task);
+    assert!(caption_narrow.priority[1].is_none());
+    assert_eq!((caption_narrow.table.0, caption_narrow.table.1), (restored.table.0, restored.table.1));
+    let time = clock.get() + Duration::from_millis(250);
+    send(vec![
+        RawInputEvent::Resize { window_id: WindowId::PRIMARY, width: 1080.0, height: 660.0 },
+        RawInputEvent::PointerMoved { window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+            position: pointer.get(), delta: (0.0, 0.0) },
+    ], time, pointer.get());
+    let restored = wait("read-only Priority after wide reflow", &|state| {
+        state.table.2 == restored.table.2 && state.readonly_priority_caption.is_some()
+    });
     assert_eq!(restored.second_task, completed.second_task);
     assert!(restored.priority[1].is_none());
     click(center(restored.second_done.unwrap()));

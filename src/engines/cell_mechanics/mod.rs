@@ -1568,9 +1568,10 @@ impl CellMechanicsSubstrate {
                     row_id: node_id,
                     column_id,
                 })
-                .is_some_and(|mounted| {
-                    matches!(mounted.target, ResidentCellTarget::Choice(_)) || mounted.ready
-                })
+                // A policy-retired resident keeps its identity but has no
+                // visible editor. Prospective editable roles are reserved by
+                // the body; a readable nonediting cell returns to its painter.
+                .is_some_and(|mounted| mounted.ready)
     }
 
     pub(crate) fn resident_family(&self, key: CompositeChoiceRoleKey) -> Option<ResidentCellFamily> {
@@ -1922,8 +1923,9 @@ mod drag_reorder_editor_parking_tests {
         CellMechanicsSubstrate, CompositeChoiceAdmission, CompositeChoiceManifest,
         CompositeChoiceMountFacts, CompositeChoiceReadiness, CompositeChoiceRole,
         CompositeChoiceRoleKey, CompositeChoiceSettlement, CompositeChoiceWork,
-        ResidentCellSpec, ResidentCellTarget,
+        ResidentCellFamily, ResidentCellSpec, ResidentCellTarget,
     };
+    use crate::core::composite_text_edit::CompositeEditOutcome;
     use crate::core::layout::{Constraints, LayoutResult};
     use crate::core::math::{RectF, Size};
     use crate::core::paint::{Color, PaintSink, TextBackgroundSpan};
@@ -2081,6 +2083,42 @@ mod drag_reorder_editor_parking_tests {
             widget_key: WidgetKey::U64(row_id),
             rect: RectF::new(0.0, 0.0, 80.0, 24.0),
         }
+    }
+
+    #[test]
+    fn readable_choice_policy_retirement_releases_paint_claim_and_reuses_resident() {
+        let mut cms = CellMechanicsSubstrate::default();
+        cms.set_editor_factory(Box::new(crate::widgets::cell_editor_factory::DefaultCellEditorFactory::new()));
+        let role = choice_role(1, ColumnId::new());
+        let work = cms.collect_composite_choices(
+            Some(CompositeChoiceManifest { provider_revision: OrderRevision(1), roles: vec![role.clone()] }),
+            OrderRevision(1), &HashMap::new(),
+            |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")), Rc::new(|_, _| {}),
+        );
+        let CompositeChoiceWork::Mount { widget, key, .. } = work.into_iter().next().unwrap() else { panic!("initial Choice mount") };
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(FixedWidget::new()), None, 0);
+        let node = tree.add_child(root, widget, Some(key), 0);
+        let owner = tree.widget_id_for_node(node).unwrap();
+        let target = ResidentCellTarget::Choice(tree.composite_editor_id(owner).unwrap());
+        cms.settle_composite_choice(CompositeChoiceSettlement::Mounted { role: role.key, node, owner, target: target.clone() });
+        let mounts = HashMap::from([(role.key, CompositeChoiceMountFacts { target: target.clone(), pinned: false })]);
+        assert!(cms.has_always_mounted_editor(role.key.row_id, role.key.column_id));
+        let work = cms.collect_composite_choices(None, OrderRevision(1), &mounts,
+            |_, _| CompositeChoiceAdmission::NonReady(CompositeChoiceReadiness::PolicyDenied), Rc::new(|_, _| {}));
+        assert!(matches!(work.as_slice(), [CompositeChoiceWork::NonReady { role: key, target: Some(_), reason: CompositeChoiceReadiness::PolicyDenied }] if *key == role.key));
+        cms.settle_composite_choice(CompositeChoiceSettlement::NonReady { role: role.key, reason: CompositeChoiceReadiness::PolicyDenied });
+        assert!(!cms.composite_choice_ready(role.key));
+        assert!(target.valid(&tree));
+        assert_eq!(cms.resident_family(role.key), Some(ResidentCellFamily::Choice));
+        assert!(!cms.has_always_mounted_editor(role.key.row_id, role.key.column_id),
+            "a retained but nonready Choice has no visible editor; the readable cell painter owns its caption");
+        let work = cms.collect_composite_choices(None, OrderRevision(1), &mounts,
+            |_, _| CompositeChoiceAdmission::Ready(choice_spec("High")), Rc::new(|_, _| {}));
+        assert!(matches!(work.as_slice(), [CompositeChoiceWork::Sync { target: current, .. }] if current == &target));
+        cms.settle_composite_choice(CompositeChoiceSettlement::Synced { role: role.key, outcome: CompositeEditOutcome::Unchanged });
+        assert!(cms.has_always_mounted_editor(role.key.row_id, role.key.column_id));
+        assert_eq!(tree.widget_id_for_node(node), Some(owner));
     }
 
     fn choice_spec(value: &str) -> ResidentCellSpec {
