@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Confirmed row deletion** — Retire deleted identities from shared working, committed and range selection while preserving living filtered selections. TODO refreshes the real ListView before projecting its footer; provider-qualified neighbor recovery changes focus only.
 - **Hosted TODO** — Run the canonical TODO under a parent Screen with its own Workspace header and allocated child frame, explicit lifecycle/action forwarding, and shared native/Web entries.
 - **Owned form values** — Transfer typed owned input through FormBinder slots without model captures or widget polling. TODO inspector sessions isolate subjects and settle all fields before commands; Search uses its own binder. TextArea emits changed user text, and native/browser TextField IME commits share one notification owner.
 - **Screen mounting and modal updates** — Construct Screens with a unit-returning `mount` hook while preserving legacy `build` implementations. Retained traversal updates the active base and every mounted modal once in order; Hello World and TODO's NewTask modal no longer need placeholder widgets.

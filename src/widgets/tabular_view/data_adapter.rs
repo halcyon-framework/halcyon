@@ -45,6 +45,7 @@
 //! - RowHost widget lifecycle (specific to ListView's rendering approach)
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 use super::column::ColumnId;
 use super::intents::SortDirection;
@@ -541,6 +542,20 @@ pub trait DataSource {
         )
     }
 
+    /// Testify to a former-position neighbor after confirmed row removal (HAL-178A).
+    ///
+    /// `revision` is the current adopted order, not the removed row's old ordinal.
+    /// `Ready(Some(row))` proposes a current survivor; the adapter revalidates it.
+    /// `Ready(None)` confirms no neighbor. `Missing` (the compatibility default)
+    /// supplies no former-position testimony and does not imply an empty universe.
+    fn removal_neighbor(
+        &self,
+        _revision: OrderRevision,
+        _removed_row: RowId,
+    ) -> ValueState<Option<RowId>> {
+        ValueState::Missing
+    }
+
     /// Map one visible column to its provider-owned sort key.
     fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {
         Some(SortKey::Column(column))
@@ -767,6 +782,39 @@ impl<S: DataSource> DataAdapter<S> {
     /// Resolve a RowId to an ephemeral ordinal in the current revision.
     pub fn locate_row(&self, row_id: RowId) -> ValueState<Option<usize>> {
         self.source.locate_row(self.current_order_revision, row_id)
+    }
+
+    /// Accept only coherent current provider testimony, never a cached/local neighbor.
+    pub(crate) fn removal_neighbor(&self, removed: RowId, dead: &HashSet<RowId>) -> Option<RowId> {
+        let revision = self.current_order_revision;
+        if self.source.order_revision() != revision {
+            return None;
+        }
+        let ValueState::Ready(Some(candidate)) = self.source.removal_neighbor(revision, removed)
+        else {
+            return None;
+        };
+        if dead.contains(&candidate) || self.source.order_revision() != revision {
+            return None;
+        }
+        let ValueState::Ready(Some(ordinal)) = self.source.locate_row(revision, candidate) else {
+            return None;
+        };
+        if self.source.order_revision() != revision {
+            return None;
+        }
+        let ValueState::Ready(window) = self.source.order_window(OrderWindowRequest {
+            revision,
+            start: ordinal,
+            length: 1,
+        }) else {
+            return None;
+        };
+        (self.source.order_revision() == revision
+            && window.revision == revision
+            && window.start == ordinal
+            && window.row_ids.as_slice() == [candidate])
+        .then_some(candidate)
     }
 
     pub fn sort_key_for_column(&self, column: ColumnId) -> Option<SortKey> {

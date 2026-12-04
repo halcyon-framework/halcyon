@@ -66,6 +66,91 @@ mod context_tests {
     }
 
     #[test]
+    fn confirmed_deletion_refreshes_real_selection_before_the_same_footer_projection() {
+        let mut todo = TodoScreen::new();
+        let mut app = AppContext::new(todo_theme(false));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        {
+            let mut cx = ScreenFrameContext {
+                app: &mut app,
+                tree: &mut tree,
+                parent_node: root,
+            };
+            let _ = todo.build(&mut cx);
+        }
+        let mounted = todo.mounted.as_mut().unwrap();
+        let host = tree.resolve_widget(mounted.tasks.handle()).unwrap();
+        let body = mounted.tasks.body_node(&tree).unwrap();
+        let status = mounted.status.clone();
+        // Normal ListView interaction policy, not a second selection owner.
+        let owner = tree.widget_id_for_node(host).unwrap();
+        let tree_ptr = &mut tree as *mut WidgetTree;
+        let mut event_cx = EventContext::new(
+            owner,
+            tree_ptr,
+            0,
+            std::ptr::null_mut(),
+            None,
+            None,
+            false,
+            false,
+            KeyboardAuthorityMode::Navigation,
+        );
+        let event = Event::Key(KeyEvent {
+            key_code: KeyCode::Home,
+            physical_key: PhysicalKeyCode::Unknown,
+            is_down: true,
+            is_repeat: false,
+            modifiers: Modifiers::default(),
+            text: None,
+        });
+        assert!(tree.node_mut(host).unwrap().widget_mut().handle_event(
+            &mut event_cx,
+            &event,
+            EventPhase::Target
+        ));
+        assert_eq!(
+            tree.read_widget(mounted.tasks.handle(), ListView::selection_count)
+                .unwrap(),
+            1
+        );
+        let selected = tree
+            .read_widget(mounted.tasks.handle(), ListView::focused_row)
+            .unwrap()
+            .unwrap();
+        mounted.project(&mut tree, &todo.model, "");
+        assert!(
+            tree.read_widget(&status, |l| l.text.starts_with("1 task selected"))
+                .unwrap()
+        );
+        assert!(todo.model.borrow_mut().delete(TaskId(selected.raw())));
+        // Exactly one call: no layout/second update may conceal a stale count or dead focus.
+        mounted.project(&mut tree, &todo.model, "Task deleted.");
+        assert_eq!(
+            tree.read_widget(mounted.tasks.handle(), ListView::selection_count)
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            tree.read_widget(mounted.tasks.handle(), ListView::focused_row)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            tree.read_widget(&status, |l| l.text.clone()).unwrap(),
+            "0 tasks selected · Task deleted."
+        );
+        assert_eq!(
+            tree.read_widget(&mounted.counts[0], |r| r.value().to_owned())
+                .unwrap(),
+            "71"
+        );
+        assert_eq!(tree.resolve_widget(mounted.tasks.handle()).unwrap(), host);
+        assert_eq!(mounted.tasks.body_node(&tree).unwrap(), body);
+    }
+
+    #[test]
     fn typed_form_cancel_retires_pending_action_binding_metadata() {
         let mut todo = TodoScreen::new();
         let mut app = AppContext::new(todo_theme(false));
@@ -598,6 +683,16 @@ impl Mounted {
             }
         }
 
+        // Settle provider deaths before observing this projection's real selection/focus.
+        let version = model.borrow().order_input_revision();
+        if self.order_input != version {
+            tree.update_widget(self.tasks.handle(), |list, _| list.refresh_visible_cells())
+                .expect("current TODO task ListView refresh");
+            let body = self.tasks.body_node(tree).expect("current TODO task body");
+            tree.mark_paint_dirty(body);
+            self.order_input = version;
+        }
+
         let focused_row = tree.read_widget(self.tasks.handle(), ListView::focused_row)
             .expect("current TODO task ListView focus");
         let selected = tree.read_widget(self.tasks.handle(), ListView::selection_count)
@@ -610,7 +705,6 @@ impl Mounted {
             planner.select(TaskId(row.raw()));
         }
         let selection_available = planner.current().is_some();
-        let version = planner.order_input_revision();
         let counts = planner.counts();
         let matching = planner.matching_count();
         drop(planner);
@@ -621,13 +715,6 @@ impl Mounted {
                 .expect("mounted DropdownMenu supports ordinary availability");
         }
 
-        if self.order_input != version {
-            self.order_input = version;
-            tree.update_widget(self.tasks.handle(), |list, _| list.refresh_visible_cells())
-                .expect("current TODO task ListView refresh");
-            let body = self.tasks.body_node(tree).expect("current TODO task body");
-            tree.mark_paint_dirty(body);
-        }
         let revision = tree.read_widget(self.tasks.handle(), |list| list.applied_sort()
             .map(|snapshot| snapshot.order_revision)).expect("current TODO task sort snapshot");
         if self.order_revision != revision {

@@ -1307,6 +1307,15 @@ impl<S: DataSource> ListViewCore<S> {
             return;
         }
 
+        let dead: HashSet<_> = result.removed_rows.iter().copied().collect();
+        let removed_focus = self.selection.focus_key.filter(|row| dead.contains(row));
+        self.selection.retire_confirmed(&dead);
+        if let Some(removed) = removed_focus
+            && let Some(neighbor) = self.adapter.removal_neighbor(removed, &dead)
+        {
+            self.selection.restore_focus_after_retirement(neighbor);
+        }
+
         if result.base_order_replaced {
             if self.adapter.uses_windowed_order() {
                 self.row_ids.clear();

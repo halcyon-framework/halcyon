@@ -266,8 +266,12 @@ impl TaskSource {
         let order: Vec<_> = ids.iter().map(|id| RowId::from_raw(id.0)).collect();
         // Keep the last published completion of known tasks while they are filtered out.
         let mut completion_changes = Vec::new();
+        let mut removed_rows = Vec::new();
         self.completion_by_task.retain(|id, previous| {
-            let Some(task) = model.task(*id) else { return false };
+            let Some(task) = model.task(*id) else {
+                removed_rows.push(RowId::from_raw(id.0));
+                return false;
+            };
             if *previous != task.completed {
                 *previous = task.completed;
                 completion_changes.push(RowId::from_raw(id.0));
@@ -345,6 +349,11 @@ impl TaskSource {
             );
         }
         drop(model);
+
+        if !removed_rows.is_empty() {
+            self.invalidations
+                .push(DataInvalidationEvent::RowsRemoved { rows: removed_rows });
+        }
 
         if order != self.order || spec != self.applied.spec || self.applied.order_revision.0 == 0 {
             self.applied = AppliedSortSnapshot {
@@ -742,6 +751,43 @@ mod tests {
     use super::*;
     use chrono::NaiveDate;
     use halcyon::widgets::tabular_view::data_adapter::SortRequestId;
+
+    #[test]
+    fn confirmed_deletion_of_known_hidden_task_emits_death_without_filter_death() {
+        let model = Rc::new(RefCell::new(Planner::new(
+            NaiveDate::from_ymd_opt(2026, 12, 4).unwrap(),
+        )));
+        let mut source = TaskSource::new(model.clone(), |_, _| {});
+        let row = RowId::from_raw(1);
+        model
+            .borrow_mut()
+            .filter(|filters| filters.query = "No such task".into());
+        let hidden = source.drain_invalidation_events();
+        assert!(source.row_ids().is_empty());
+        assert!(
+            hidden
+                .iter()
+                .any(|e| matches!(e, DataInvalidationEvent::BaseOrderReplaced))
+        );
+        assert!(
+            !hidden
+                .iter()
+                .any(|e| matches!(e, DataInvalidationEvent::RowsRemoved { .. }))
+        );
+        assert!(source.completion_by_task.contains_key(&TaskId(1)));
+        assert!(model.borrow_mut().delete(TaskId(1)));
+        let deleted = source.drain_invalidation_events();
+        assert!(
+            deleted.iter().any(
+                |e| matches!(e, DataInvalidationEvent::RowsRemoved { rows } if rows == &[row])
+            )
+        );
+        assert!(!source.completion_by_task.contains_key(&TaskId(1)));
+        assert!(
+            source.drain_invalidation_events().is_empty(),
+            "death is delivered once"
+        );
+    }
 
     #[test]
     fn row_presentation_uses_committed_status_and_civil_date_with_exact_invalidation() {

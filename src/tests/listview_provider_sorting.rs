@@ -1,10 +1,11 @@
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::widgets::list_view::ListView;
 use crate::widgets::tabular_view::column::{Column, ColumnId};
 use crate::widgets::tabular_view::data_adapter::{
-    AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, DataInvalidationEvent,
+    AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, DataAdapter, DataInvalidationEvent,
     DataSource, Extent, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest,
     SortCapability, SortExactness, SortKey, SortOperation, SortRequest, SortRequestOutcome,
     SortSpec, SortTerm, UniverseMode, ValueState,
@@ -233,5 +234,300 @@ fn provider_cycle_replaces_order_and_preserves_row_identity_selection() {
     assert_eq!(
         core.borrow().cms.hts().base_row_order_epoch(),
         initial_epoch + 3
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevisionBreak {
+    None,
+    Query,
+    Locate,
+    Window,
+}
+
+/// Controlled provider testimony exercises the actual adapter/Core synchronization boundary.
+struct RemovalSource {
+    rows: Vec<RowId>,
+    revision: Cell<u64>,
+    events: Vec<DataInvalidationEvent>,
+    answer: ValueState<Option<RowId>>,
+    location: Option<ValueState<Option<usize>>>,
+    window: Option<ValueState<OrderWindow>>,
+    drift: RevisionBreak,
+    queries: Rc<Cell<usize>>,
+}
+
+impl RemovalSource {
+    fn new() -> Self {
+        Self {
+            rows: (1..=4).map(RowId::from_raw).collect(),
+            revision: Cell::new(1),
+            events: Vec::new(),
+            answer: ValueState::Missing,
+            location: None,
+            window: None,
+            drift: RevisionBreak::None,
+            queries: Rc::new(Cell::new(0)),
+        }
+    }
+    fn replace(&mut self, rows: &[u64], dead: &[u64]) {
+        self.rows = rows.iter().copied().map(RowId::from_raw).collect();
+        self.revision.set(self.revision.get() + 1);
+        self.events.push(DataInvalidationEvent::BaseOrderReplaced);
+        if !dead.is_empty() {
+            self.events.push(DataInvalidationEvent::RowsRemoved {
+                rows: dead.iter().copied().map(RowId::from_raw).collect(),
+            });
+        }
+    }
+    fn drift_at(&self, phase: RevisionBreak) {
+        if self.drift == phase {
+            self.revision.set(self.revision.get() + 1);
+        }
+    }
+}
+
+impl DataSource for RemovalSource {
+    fn row_ids(&self) -> &[RowId] {
+        &self.rows
+    }
+    fn order_revision(&self) -> OrderRevision {
+        OrderRevision(self.revision.get())
+    }
+    fn extent(&self) -> Extent {
+        Extent::Exact(self.rows.len())
+    }
+    fn mode(&self) -> UniverseMode {
+        UniverseMode::Live
+    }
+    fn read_cell(&self, row: RowId, _: ColumnId) -> ValueState<CellValue> {
+        ValueState::Ready(CellValue::Int(row.raw() as i64))
+    }
+    fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities {
+        CellCapabilities::default()
+    }
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        std::mem::take(&mut self.events)
+    }
+    fn removal_neighbor(
+        &self,
+        revision: OrderRevision,
+        removed: RowId,
+    ) -> ValueState<Option<RowId>> {
+        assert_eq!(removed, RowId::from_raw(1));
+        assert_eq!(revision, self.order_revision());
+        self.queries.set(self.queries.get() + 1);
+        self.drift_at(RevisionBreak::Query);
+        self.answer.clone()
+    }
+    fn locate_row(&self, revision: OrderRevision, row: RowId) -> ValueState<Option<usize>> {
+        if revision != self.order_revision() {
+            return ValueState::Missing;
+        }
+        self.drift_at(RevisionBreak::Locate);
+        self.location
+            .clone()
+            .unwrap_or_else(|| ValueState::Ready(self.rows.iter().position(|r| *r == row)))
+    }
+    fn order_window(&self, request: OrderWindowRequest) -> ValueState<OrderWindow> {
+        if request.revision != self.order_revision() {
+            return ValueState::Missing;
+        }
+        self.drift_at(RevisionBreak::Window);
+        self.window.clone().unwrap_or_else(|| {
+            ValueState::Ready(OrderWindow {
+                revision: request.revision,
+                start: request.start,
+                row_ids: self
+                    .rows
+                    .iter()
+                    .skip(request.start)
+                    .take(request.length)
+                    .copied()
+                    .collect(),
+            })
+        })
+    }
+}
+
+// Deliberately omit removal_neighbor: existing legacy providers retain the truthful default.
+struct DefaultRemovalSource(RemovalSource);
+impl DataSource for DefaultRemovalSource {
+    fn row_ids(&self) -> &[RowId] {
+        self.0.row_ids()
+    }
+    fn extent(&self) -> Extent {
+        self.0.extent()
+    }
+    fn mode(&self) -> UniverseMode {
+        self.0.mode()
+    }
+    fn read_cell(&self, row: RowId, col: ColumnId) -> ValueState<CellValue> {
+        self.0.read_cell(row, col)
+    }
+    fn capabilities(&self, row: RowId, col: ColumnId) -> CellCapabilities {
+        self.0.capabilities(row, col)
+    }
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
+        self.0.drain_invalidation_events()
+    }
+}
+
+#[test]
+fn provider_removal_default_missing_does_not_infer_a_local_neighbor() {
+    let source = DefaultRemovalSource(RemovalSource::new());
+    assert_eq!(
+        source.removal_neighbor(OrderRevision(1), RowId::from_raw(1)),
+        ValueState::Missing
+    );
+    let mut list = ListView::new(source);
+    let core = list.test_core_weak().upgrade().unwrap();
+    core.borrow_mut().action_select_row(RowId::from_raw(1));
+    list.adapter_mut().source_mut().0.replace(&[2, 3, 4], &[1]);
+    list.refresh_visible_cells();
+    assert_eq!(list.focused_row(), None);
+    assert_eq!(list.selection_count(), 0);
+}
+
+#[test]
+fn provider_removal_preserves_hidden_selection_and_recovers_only_valid_focus_without_callback() {
+    let mut list = ListView::new(RemovalSource::new());
+    let core = list.test_core_weak().upgrade().unwrap();
+    let r = RowId::from_raw;
+    core.borrow_mut().action_select_row(r(4));
+    core.borrow_mut().action_toggle_row(r(1));
+    list.adapter_mut().source_mut().replace(&[2, 3], &[]); // Both selected identities are alive but hidden.
+    list.refresh_visible_cells();
+    assert_eq!(list.selection_count(), 2);
+    let focus = list.focused_row();
+    let calls = Rc::new(Cell::new(0));
+    let c = calls.clone();
+    list.set_focused_row_callback(move |_| c.set(c.get() + 1));
+    {
+        let mut state = core.borrow_mut();
+        state.selection.set_interaction_model(
+            crate::core::ordered_selection::SelectionInteractionModel::Transactional,
+        );
+        state.selection.begin_transaction();
+    }
+    {
+        let mut adapter = list.adapter_mut();
+        let source = adapter.source_mut();
+        source.answer = ValueState::Ready(Some(r(2)));
+        source.replace(&[2, 3], &[1, 1]);
+    }
+    list.refresh_visible_cells();
+    assert_eq!(list.focused_row(), Some(r(2)));
+    assert_eq!(list.selection_count(), 1);
+    let mut state = core.borrow_mut();
+    assert_eq!(state.selection.selected_keys, HashSet::from([r(4)]));
+    assert_eq!(
+        state.selection.anchor_key,
+        Some(r(4)),
+        "living anchor is preserved"
+    );
+    assert!(state.selection.is_transaction_active());
+    assert!(state.selection.cancel_transaction());
+    assert_eq!(state.selection.selected_keys, HashSet::from([r(4)]));
+    assert_eq!(
+        calls.get(),
+        0,
+        "data synchronization has no routed-event callback lane"
+    );
+    assert!(focus.is_some());
+}
+
+#[test]
+fn provider_removal_refuses_unavailable_stale_dead_and_unprojected_testimony() {
+    let r = RowId::from_raw;
+    let refused = [
+        ValueState::Missing,
+        ValueState::Ready(None),
+        ValueState::Pending,
+        ValueState::Denied {
+            reason: Some("denied".into()),
+        },
+        ValueState::Error {
+            error: Some("unavailable".into()),
+        },
+        ValueState::Ready(Some(r(1))),
+        ValueState::Ready(Some(r(9))),
+    ];
+    let mut cases: Vec<_> = refused
+        .into_iter()
+        .map(|answer| (answer, RevisionBreak::None, None, None))
+        .collect();
+    for drift in [
+        RevisionBreak::Query,
+        RevisionBreak::Locate,
+        RevisionBreak::Window,
+    ] {
+        cases.push((ValueState::Ready(Some(r(2))), drift, None, None));
+    }
+    for location in [
+        ValueState::Missing,
+        ValueState::Pending,
+        ValueState::Ready(None),
+        ValueState::Denied { reason: None },
+        ValueState::Error { error: None },
+    ] {
+        cases.push((
+            ValueState::Ready(Some(r(2))),
+            RevisionBreak::None,
+            Some(location),
+            None,
+        ));
+    }
+    for window in [
+        ValueState::Missing,
+        ValueState::Pending,
+        ValueState::Ready(OrderWindow {
+            revision: OrderRevision(999),
+            start: 0,
+            row_ids: vec![r(2)],
+        }),
+        ValueState::Ready(OrderWindow {
+            revision: OrderRevision(2),
+            start: 1,
+            row_ids: vec![r(2)],
+        }),
+        ValueState::Ready(OrderWindow {
+            revision: OrderRevision(2),
+            start: 0,
+            row_ids: vec![r(3)],
+        }),
+    ] {
+        cases.push((
+            ValueState::Ready(Some(r(2))),
+            RevisionBreak::None,
+            None,
+            Some(window),
+        ));
+    }
+    for (index, (answer, drift, location, window)) in cases.into_iter().enumerate() {
+        let mut list = ListView::new(RemovalSource::new());
+        let core = list.test_core_weak().upgrade().unwrap();
+        core.borrow_mut().action_select_row(r(1));
+        {
+            let mut adapter = list.adapter_mut();
+            let source = adapter.source_mut();
+            source.replace(&[2, 3, 4], &[1]);
+            source.answer = answer;
+            source.drift = drift;
+            source.location = location;
+            source.window = window;
+        }
+        list.refresh_visible_cells();
+        assert_eq!(list.focused_row(), None, "refused testimony case {index}");
+        assert_eq!(list.selection_count(), 0, "confirmed death case {index}");
+    }
+    let mut adapter = DataAdapter::new(RemovalSource::new());
+    adapter.source_mut().revision.set(2); // Source moved without an adopted invalidation.
+    adapter.source_mut().answer = ValueState::Ready(Some(r(2)));
+    assert_eq!(adapter.removal_neighbor(r(1), &HashSet::from([r(1)])), None);
+    assert_eq!(
+        adapter.source().queries.get(),
+        0,
+        "stale revision refuses before asking"
     );
 }

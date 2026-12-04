@@ -26,6 +26,7 @@
 //
 // INV-SEL-2: REDUCER-DRIVEN MUTATIONS
 //   - OrderedSelectionAction is the closed set of selection operations
+//   - HAL-178A admits internal provider-confirmed identity retirement separately
 //   - Reducer is pure: (state, action, oracle) → (state', result)
 //   - Side effects (callbacks, UI updates) are external to the reducer
 //
@@ -38,6 +39,7 @@
 //   - Selection is by ItemKey, not by index
 //   - Selection survives sort/filter/scroll (identity-stable)
 //   - Stale keys (deleted items) are tolerated until next mutation
+//     unless an owner supplies explicit confirmed deaths (HAL-178A)
 //
 // =============================================================================
 
@@ -234,6 +236,46 @@ impl<ItemKey> OrderedSelectionState<ItemKey>
 where
     ItemKey: Copy + Eq + Hash,
 {
+    /// Reconcile explicit semantic deaths, independently of visible order and input policy.
+    /// Private snapshots must be pruned too, so Cancel/range continuation cannot revive a key.
+    pub(crate) fn retire_confirmed(&mut self, dead: &HashSet<ItemKey>) -> ReduceResult<ItemKey> {
+        if dead.is_empty() {
+            return ReduceResult::default();
+        }
+        let previous_len = self.selected_keys.len();
+        self.selected_keys.retain(|key| !dead.contains(key));
+        self.committed_selection.retain(|key| !dead.contains(key));
+        self.range_base_selection.retain(|key| !dead.contains(key));
+        let focus_changed = self.focus_key.is_some_and(|key| dead.contains(&key));
+        if focus_changed {
+            self.focus_key = None;
+        }
+        if self.anchor_key.is_some_and(|key| dead.contains(&key)) {
+            self.anchor_key = None;
+        }
+        if self.range_anchor_key.is_some_and(|key| dead.contains(&key)) {
+            self.end_range_session();
+        }
+        // Ordinals belong to the old order, including when a distinct anchor survives.
+        self.range_last_range = None;
+        ReduceResult {
+            selection_changed: self.selected_keys.len() != previous_len,
+            focus_changed,
+            new_focus: None,
+        }
+    }
+
+    /// Install only provider-revalidated row focus after confirmed retirement.
+    pub(crate) fn restore_focus_after_retirement(&mut self, key: ItemKey) -> ReduceResult<ItemKey> {
+        let focus_changed = self.focus_key != Some(key);
+        self.focus_key = Some(key);
+        ReduceResult {
+            selection_changed: false,
+            focus_changed,
+            new_focus: focus_changed.then_some(key),
+        }
+    }
+
     /// Create a new state with the specified selection mode.
     pub fn new(selection_mode: SelectionMode) -> Self {
         Self {
@@ -1181,5 +1223,125 @@ where
 
 #[cfg(test)]
 mod tests {
-    // Tests will be added in a future task
+    use super::*;
+
+    struct Order(Vec<u32>);
+    impl OrderedIndex<u32> for Order {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn key_at(&self, index: usize) -> u32 {
+            self.0[index]
+        }
+        fn index_of(&self, key: u32) -> Option<usize> {
+            self.0.iter().position(|k| *k == key)
+        }
+    }
+
+    #[test]
+    fn ordered_selection_retirement_prunes_cancel_and_live_range_snapshots() {
+        let mut state = OrderedSelectionState::new(SelectionMode::Multi);
+        state.set_interaction_model(SelectionInteractionModel::Transactional);
+        state.selected_keys.extend([1, 2, 9]); // 9 is a living hidden identity.
+        state.anchor_key = Some(1);
+        assert!(state.begin_transaction());
+        let emitted = state.commit_transaction().unwrap();
+        assert!(state.begin_transaction());
+        state.begin_range_session(2); // Persistent anchor 1 differs from range anchor 2.
+        state.apply_range_session(4, &Order(vec![1, 2, 3, 4]));
+        state.focus_key = Some(4);
+        state.lock_interaction_model();
+        let change = state.retire_confirmed(&HashSet::from([1, 3, 4]));
+        assert!(change.selection_changed && change.focus_changed);
+        assert_eq!(change.new_focus, None);
+        assert_eq!(state.selected_keys, HashSet::from([2, 9]));
+        assert_eq!(state.committed_selection, HashSet::from([2, 9]));
+        assert_eq!(state.range_base_selection, HashSet::from([2, 9]));
+        assert_eq!(state.anchor_key, None);
+        assert_eq!(state.range_anchor_key, Some(2));
+        assert!(state.range_session_active && state.transaction_active);
+        assert_eq!(state.range_last_range, None);
+        assert!(state.is_interaction_model_locked());
+        assert_eq!(
+            state.interaction_model,
+            SelectionInteractionModel::Transactional
+        );
+        assert_eq!(state.selection_mode, SelectionMode::Multi);
+        state.apply_range_session(5, &Order(vec![2, 5]));
+        assert_eq!(state.selected_keys, HashSet::from([2, 5, 9]));
+        assert!(state.cancel_transaction());
+        assert_eq!(state.selected_keys, HashSet::from([2, 9]));
+        assert_eq!(
+            emitted,
+            HashSet::from([1, 2, 9]),
+            "published command scope is immutable"
+        );
+    }
+
+    #[test]
+    fn ordered_selection_retirement_ends_dead_range_and_works_disabled_without_order() {
+        let mut state = OrderedSelectionState::new(SelectionMode::Multi);
+        state.set_interaction_model(SelectionInteractionModel::Transactional);
+        state.selected_keys.extend([1, 2, 9]);
+        state.anchor_key = Some(9);
+        state.focus_key = Some(2);
+        state.begin_transaction();
+        state.begin_range_session(1);
+        state.apply_range_session(2, &Order(vec![1, 2]));
+        state.disabled = true;
+        state.lock_interaction_model();
+        let change = state.retire_confirmed(&HashSet::from([1]));
+        assert!(change.selection_changed && !change.focus_changed);
+        assert_eq!(state.focus_key, Some(2));
+        assert_eq!(state.anchor_key, Some(9));
+        assert!(!state.range_session_active);
+        assert!(state.range_base_selection.is_empty());
+        assert_eq!(state.range_anchor_key, None);
+        assert_eq!(state.range_last_range, None);
+        assert!(state.transaction_active && state.disabled && state.interaction_model_locked);
+        assert_eq!(state.committed_selection, HashSet::from([2, 9]));
+        assert_eq!(state.selected_keys, HashSet::from([2, 9]));
+        let repeat = state.retire_confirmed(&HashSet::from([1, 77]));
+        assert!(!repeat.selection_changed && !repeat.focus_changed);
+        assert_eq!(repeat.new_focus, None);
+        let empty = state.retire_confirmed(&HashSet::new());
+        assert!(!empty.selection_changed && !empty.focus_changed);
+        let restore = state.restore_focus_after_retirement(9);
+        assert!(restore.focus_changed && !restore.selection_changed);
+        assert_eq!(restore.new_focus, Some(9));
+        assert_eq!(state.selected_keys, HashSet::from([2, 9]));
+        assert_eq!(state.anchor_key, Some(9));
+        assert!(state.transaction_active && state.disabled);
+        // Retirement has no order oracle; the empty visible order cannot prevent it.
+        state.retire_confirmed(&HashSet::from([2, 9]));
+        assert_eq!(state.focus_key, None);
+        assert!(state.selected_keys.is_empty());
+        assert!(state.cancel_transaction());
+        assert!(state.selected_keys.is_empty());
+    }
+
+    #[test]
+    fn ordered_selection_retirement_focus_recovery_preserves_live_range_and_transaction() {
+        let mut state = OrderedSelectionState::new(SelectionMode::Multi);
+        state.set_interaction_model(SelectionInteractionModel::Transactional);
+        state.selected_keys.extend([1, 7]);
+        state.begin_transaction();
+        state.begin_range_session(7);
+        state.focus_key = Some(1);
+        state.retire_confirmed(&HashSet::from([1]));
+        let before = state.clone();
+        let change = state.restore_focus_after_retirement(8);
+        assert!(change.focus_changed && !change.selection_changed);
+        assert_eq!(state.focus_key, Some(8));
+        assert_eq!(state.selected_keys, before.selected_keys);
+        assert_eq!(state.committed_selection, before.committed_selection);
+        assert_eq!(state.range_base_selection, before.range_base_selection);
+        assert_eq!(state.anchor_key, before.anchor_key);
+        assert_eq!(state.range_anchor_key, before.range_anchor_key);
+        assert_eq!(state.range_session_active, before.range_session_active);
+        assert_eq!(state.transaction_active, before.transaction_active);
+        let repeat = state.restore_focus_after_retirement(8);
+        assert!(!repeat.focus_changed && !repeat.selection_changed);
+        assert_eq!(repeat.new_focus, None);
+    }
 }

@@ -210,6 +210,13 @@ impl Published {
         ))
     }
 
+    fn selected(&self, n: usize) -> bool {
+        let prefix = format!("{n} {} selected", if n == 1 { "task" } else { "tasks" });
+        self.captions
+            .iter()
+            .any(|c| c.text == prefix || c.text.starts_with(&(prefix.clone() + " ·")))
+    }
+
     fn total(&self) -> Option<usize> {
         let total = self.captions.iter().find(|c| c.text == "Total")?;
         self.captions
@@ -507,9 +514,33 @@ fn hosted_todo_parent_actions_edit_create_cancel_and_confirm_delete_on_the_ui_wo
         Published::target(retained.row("Hosted unique task").unwrap()),
         true,
     );
-    let selected = wait("created task inspector", &|s| {
+    wait("created task inspector", &|s| {
         s.field("Name")
             .is_some_and(|c| c.text == "Hosted unique task")
+            && s.selected(1)
+    });
+    replace(search, "Hidden selected task");
+    wait("living selection survives Search", &|s| {
+        s.matching(0)
+            && s.selected(1)
+            && s.total() == Some(73)
+            && s.row("Hosted unique task").is_none()
+    });
+    replace(search, "Hosted unique task");
+    let restored = wait("living selected row restored", &|s| {
+        s.matching(1)
+            && s.selected(1)
+            && s.total() == Some(73)
+            && s.row("Hosted unique task").is_some()
+    });
+    click(
+        Published::target(restored.row("Hosted unique task").unwrap()),
+        true,
+    );
+    let selected = wait("restored task inspector", &|s| {
+        s.field("Name")
+            .is_some_and(|c| c.text == "Hosted unique task")
+            && s.selected(1)
     });
     click(selected.at("Actions"), false);
     let menu = wait("actual Delete menu", &|s| {
@@ -525,6 +556,7 @@ fn hosted_todo_parent_actions_edit_create_cancel_and_confirm_delete_on_the_ui_wo
             && s.row("Hosted unique task").is_some()
             && s.matching(1)
             && s.total() == Some(73)
+            && s.selected(1)
     });
     click(kept.at("Actions"), false);
     let menu = wait("second Delete menu", &|s| {
@@ -543,6 +575,7 @@ fn hosted_todo_parent_actions_edit_create_cancel_and_confirm_delete_on_the_ui_wo
             && s.has("Hosted unique task")
             && s.matching(0)
             && s.total() == Some(72)
+            && s.selected(0)
     });
     replace(search, "");
     wait("full table restored", &|s| {
