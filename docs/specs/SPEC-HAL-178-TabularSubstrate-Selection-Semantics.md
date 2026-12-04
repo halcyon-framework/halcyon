@@ -490,3 +490,12 @@ Enforcement:
 Integration tests in `tests/tabular_view/selection.rs`.
 
 Selection semantics are frozen. No further work permitted under this SPEC. Any change to selection unit, anchor policy, range semantics, multi-anchor, column selection, or gesture interpretation requires a new SPEC.
+
+## Binding amendment: provider-confirmed retirement
+
+[SPEC-HAL-178A](SPEC-HAL-178A-Provider-Confirmed-Selection-Retirement.md)
+defines the narrow shared-owner transition for provider-confirmed identity
+death. It supersedes stale-key tolerance and the user-intent-only anchor/write
+restrictions only at that data-reconciliation boundary, including private
+transaction/range snapshots. All ordinary gesture, visibility and selection
+semantics remain frozen as above.

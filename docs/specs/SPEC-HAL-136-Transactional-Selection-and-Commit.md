@@ -352,3 +352,13 @@ SPEC-HAL-136 is satisfied when:
 
 **AUTH-136-3:**
 “Accidental input must not destroy intentional work.”
+
+## Binding amendment: confirmed identity death in stored snapshots
+
+[SPEC-HAL-178A](SPEC-HAL-178A-Provider-Confirmed-Selection-Retirement.md)
+narrowly amends INV-SEL-TXN-STATE-2, INV-SEL-TXN-STATE-4 and section G when the
+data owner confirms that an identity has died. The shared selection owner removes
+only those dead keys from its internally stored committed snapshot, including
+during an active transaction. Cancel restores the surviving reconciled snapshot.
+No implicit commit, cancellation or notification is introduced, and previously
+emitted immutable command snapshots retain their existing revalidation rules.
