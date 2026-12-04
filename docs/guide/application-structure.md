@@ -86,6 +86,39 @@ The parent keeps the same App, retained tree, renderer and input owner; child
 modal requests enter that App's ordinary modal stack. Removing the child uses
 the normal leave/unmount lifecycle. See the [concrete source seam](../../examples/todo/README.md#mounting-under-an-existing-app).
 
+## Current-source construction recipes
+
+**Availability: unreleased source API, added under HAL-408 on 2026-12-04.**
+`halcyon::core::composition` is not in the published `0.274.0-beta` crate.
+The historical metadata and published-package starter above retain their
+original scope. The complete [Hello World](../../examples/hello_world.rs)
+and [TODO footer](../../examples/todo/screens/home.rs) use this API now.
+
+At the existing `Screen::build` boundary, `cx.mount(recipe)` transfers the
+supplied widgets into the same ordinary tree. `flex(Flex::row(), children)`
+uses that configured Flex; it creates no extra wrapper node or layout owner.
+`widget(value)` also accepts independently implemented external Widgets.
+Ordinary Rust functions can return recipes as `impl Mount<Output = ...>`;
+no component base class or registry is required.
+
+The footer demonstrates the complete nested composition: a divider, wrapping
+row, completion group, progress, three captions, flexible space and four
+severity-qualified readouts. Only the eight mutable leaves call `capture()`.
+Their owned handles stay in the Screen's private mounted state. Static nodes
+return `()`, nested Flex outputs follow their children's tuple shape, and a
+captured Flex returns `(WidgetHandle<Flex>, children_output)`. Tuples support
+zero through eight children, with further nesting as needed.
+
+Use the existing tree's structural boundary for installation/removal, and
+typed scoped access for later projection. Recipes are consumed once; dropping
+their outputs does not unmount anything. A returned installation error removes
+only the new candidate subtree through ordinary tree removal, preserving
+pre-existing siblings. It does not roll back arbitrary mount-hook side effects
+or catch invariant panics. Existing direct construction and specialized
+required-role wiring remain available and unchanged. See
+[the recipe API](../../src/core/composition.rs) and
+[retained update guidance](data-and-update-patterns.md#current-source-update-a-mounted-widget).
+
 ## Model, provider and draft flow
 
 The 72 fixtures have stable TaskId and ProjectId values, and civil due dates

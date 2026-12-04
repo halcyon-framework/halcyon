@@ -342,8 +342,9 @@ impl Screen for ObservedTodo {
         if tree.node(tree.root().unwrap()).is_none_or(|node| node.dirty_layout) {
             return;
         }
-        let trailing = tree.get_absolute_paint_rect(mount.counts[3]).unwrap();
-        let stats = tree.parent(mount.counts[3]).expect("mounted passive readout row");
+        let completed = tree.resolve_widget(&mount.counts[3]).unwrap();
+        let trailing = tree.get_absolute_paint_rect(completed).unwrap();
+        let stats = tree.parent(completed).expect("mounted passive readout row");
         let footer = tree.parent(stats).expect("readouts belong to the existing bottom status row");
         let band = tree.get_absolute_paint_rect(footer).unwrap();
         assert!((trailing.right() - (band.right() - cx.app.theme.padding.m)).abs() < 0.01,

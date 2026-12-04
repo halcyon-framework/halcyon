@@ -3,6 +3,7 @@
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
 use halcyon::core::appearance::ButtonMaterialPolicy;
+use halcyon::core::composition::{flex, widget};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{EdgeInsets, FlexParams};
 use halcyon::core::widget::Widget;
@@ -35,16 +36,6 @@ struct HelloWorld {
 
 impl Screen for HelloWorld {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let column = cx.mount_child(Box::new(
-            Flex::column()
-                .with_padding(EdgeInsets::all(20.0))
-                .with_spacing(12.0),
-        ));
-        let greeting = cx
-            .tree
-            .add_child(column, Box::new(Label::new("Hello, world!")), None, 0);
-        cx.tree.set_flex(greeting, FlexParams::fixed(24.0));
-
         let pending_clicks = Rc::clone(&self.pending_clicks);
         let button = Button::with_text("Click me").on_click(move || {
             pending_clicks.set(
@@ -54,22 +45,22 @@ impl Screen for HelloWorld {
                     .expect("pending click count overflow"),
             );
         });
-        let button = cx.tree.add_child(column, Box::new(button), None, 0);
-        cx.tree.set_flex(button, FlexParams::fixed(42.0));
-
         self.displayed_clicks = self.clicks;
-        let status = cx.tree.add_child(
-            column,
-            Box::new(Label::new(format!("Clicks: {}", self.displayed_clicks))),
-            None,
-            0,
-        );
-        cx.tree.set_flex(status, FlexParams::fixed(23.0));
-        self.status = Some(
-            cx.tree
-                .widget_handle::<Label>(status)
-                .expect("freshly installed HelloWorld Label"),
-        );
+        let ((), (), status) = cx
+            .mount(flex(
+                Flex::column()
+                    .with_padding(EdgeInsets::all(20.0))
+                    .with_spacing(12.0),
+                (
+                    widget(Label::new("Hello, world!")).with_flex(FlexParams::fixed(24.0)),
+                    widget(button).with_flex(FlexParams::fixed(42.0)),
+                    widget(Label::new(format!("Clicks: {}", self.displayed_clicks)))
+                        .with_flex(FlexParams::fixed(23.0))
+                        .capture(),
+                ),
+            ))
+            .expect("Hello World composition");
+        self.status = Some(status);
         &mut self.placeholder
     }
 

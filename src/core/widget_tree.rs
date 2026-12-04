@@ -34,6 +34,10 @@ pub use crate::core::widget_availability::WidgetAvailabilityError;
 mod typed_access;
 pub use typed_access::{WidgetAccessError, WidgetHandle, WidgetInvalidation};
 
+#[cfg(test)]
+#[path = "composition/owner_tests.rs"]
+mod composition_tests;
+
 /// Opaque engine snapshot identity; equality does not establish live membership.
 #[derive(Debug, Clone)]
 pub(crate) struct WidgetTreeLifetimeToken(Arc<()>);

@@ -3,19 +3,20 @@ use super::super::model::{DateFilter, Edit, Planner, SortField, StatusFilter, Ta
 use super::super::views::inspector::TaskForm;
 use super::super::views::projects::{mount_projects, scope_for_node};
 use super::super::views::tasks::{TaskSource, mount_task_list, sort_field, sort_key};
-use super::super::views::{mounted_mut, set_label};
+use super::super::views::mounted_mut;
 use super::overlays::{
     APPLY, CANCEL, DELETE, NEW_TASK, SET_COMPLETED, TASK_ACTIONS, MenuCommand, NewTask,
     PlannerMenu, TaskActionSubject, TaskCommand, TaskContextMenu, TaskTargets, ThemeChoice, confirm_delete,
 };
 use chrono::Local;
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::composition::{flex, mount, widget};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::icon::IconId;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams, Justification};
 use halcyon::core::math::Point;
 use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::core::widget_tree::{NodeId, WidgetHandle, WidgetTree};
 use halcyon::engines::cell_source::Severity;
 use halcyon::model::dialog::DialogHandle;
 use halcyon::prelude::{Button, Flex, Label, TextField};
@@ -56,6 +57,125 @@ mod context_tests {
         Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
     };
     use halcyon::core::widget::EventContext;
+
+    #[test]
+    fn footer_recipes_preserve_live_handles_counts_projection_and_wrap() {
+        use halcyon::core::app::build_scene;
+        use halcyon::core::event::KeyboardAuthorityMode;
+        use halcyon::core::layout::Constraints;
+        use halcyon::core::math::Size;
+        use halcyon::core::scene::{SceneGraph, SceneNode};
+        use halcyon::core::transition::TransitionLayer;
+        use halcyon::core::layout_transition::ActiveLayoutTransitions;
+        use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+
+        fn captions(nodes: &[SceneNode], output: &mut Vec<String>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Text(text) => output.push(text.text.clone()),
+                    SceneNode::RetainedFragment(fragment) => captions(&fragment.children, output),
+                    SceneNode::Clip(clip) => captions(&clip.children, output),
+                    SceneNode::Layer(layer) => captions(&layer.children, output),
+                    SceneNode::Scroll(scroll) => captions(&scroll.children, output),
+                    _ => {}
+                }
+            }
+        }
+        let mut todo = TodoScreen::new();
+        let mut app = AppContext::new(todo_theme(false));
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        { let mut cx = ScreenFrameContext { app: &mut app, tree: &mut tree, parent_node: root };
+          let _ = todo.build(&mut cx); }
+        tree.set_flex(tree.children(root)[0], FlexParams::flexible(1.0));
+        let mounted = todo.mounted.as_ref().unwrap();
+        let counts = mounted.counts.clone();
+        let progress = mounted.progress.clone();
+        let labels = [mounted.completion.clone(), mounted.matches.clone(), mounted.status.clone()];
+        let nodes: Vec<_> = counts.iter().map(|handle| tree.resolve_widget(handle).unwrap())
+            .chain(std::iter::once(tree.resolve_widget(&progress).unwrap()))
+            .chain(labels.iter().map(|handle| tree.resolve_widget(handle).unwrap())).collect();
+        let identities: Vec<_> = nodes.iter().map(|&node| tree.widget_id_for_node(node).unwrap()).collect();
+        let stats = tree.parent(nodes[0]).unwrap();
+        let footer = tree.parent(stats).unwrap();
+        let band = tree.parent(footer).unwrap();
+        assert_eq!(tree.children(band).len(), 2);
+        let groups = tree.children(footer);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[2], stats);
+        assert_eq!(tree.children(stats), &nodes[..4]);
+        let completion_group = tree.parent(nodes[4]).unwrap();
+        assert_eq!(tree.node(completion_group).unwrap().flex, FlexParams::fixed(320.0));
+        assert_eq!(tree.node(nodes[4]).unwrap().flex, FlexParams::fixed(158.0));
+        assert_eq!(tree.node(groups[1]).unwrap().flex, FlexParams::flexible(1.0));
+
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let icons = halcyon::core::icons::builtin_registry();
+        let mut transitions = TransitionLayer::new();
+        let mut active = ActiveLayoutTransitions::new();
+        let mut triggers = Vec::new();
+        let mut ticker = halcyon::core::app::EngineTicker::new(std::time::Instant::now());
+        let mut frame = |tree: &mut WidgetTree, width| -> SceneGraph {
+            ticker.begin_frame();
+            build_scene(tree, root, Constraints::tight(Size::new(width, 660.0)), &app.theme,
+                &mut text, &icons, 0, 0.016, &mut transitions, &mut active,
+                None, 1.0, None, None, false, &mut triggers, None, None, KeyboardAuthorityMode::Navigation)
+        };
+        let initial = frame(&mut tree, 1080.0);
+        let initial_counts = todo.model.borrow().counts();
+        let mut ink = Vec::new(); captions(&initial.root, &mut ink);
+        assert!(ink.contains(&format!("{}/{} completed · {:.0}%", initial_counts.completed,
+            initial_counts.total, initial_counts.progress() * 100.0)));
+        let geometry: Vec<_> = nodes.iter().map(|&node| tree.get_absolute_paint_rect(node).unwrap()).collect();
+        todo.update(&mut tree);
+        for &node in &nodes {
+            assert!(!tree.node(node).unwrap().dirty_layout && !tree.node(node).unwrap().dirty_paint,
+                "unchanged footer projection must report no effect");
+        }
+        let mut screens = ScreenStack::new(); let mut modals = ModalStack::new();
+        {
+            let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
+            assert!(matches!(todo.settle_task_command(&mut cx, TaskCommand::SetCompleted(true),
+                TaskTargets::Context(Rc::from([TaskId(1)]))), ActionOutcome::Handled));
+            todo.settle(&mut cx, Intent::Status(StatusFilter::Completed));
+        }
+        todo.update(&mut tree);
+        assert!(tree.node(nodes[4]).unwrap().dirty_paint);
+        assert!(!tree.node(nodes[4]).unwrap().dirty_layout, "progress has only a paint effect");
+        for (index, handle) in counts.iter().enumerate() {
+            let current = todo.model.borrow().counts();
+            let expected = [current.total, current.today, current.overdue, current.completed][index].to_string();
+            assert_eq!(tree.read_widget(handle, |readout| readout.value().to_owned()).unwrap(), expected);
+        }
+        assert_eq!(tree.read_widget(&progress, ProgressBar::value).unwrap(), todo.model.borrow().counts().progress());
+        assert!(tree.node(nodes[3]).unwrap().dirty_layout, "changed readout is measured");
+        assert!(tree.node(nodes[5]).unwrap().dirty_layout, "changed caption is measured");
+        assert!(!tree.node(nodes[0]).unwrap().dirty_layout, "unchanged total does no work");
+        // Recreate only the local observation closure after the App borrow; the
+        // application tree and all eight actual concrete mounts stay unchanged.
+        let mut frame = |tree: &mut WidgetTree, width| -> SceneGraph {
+            ticker.begin_frame();
+            build_scene(tree, root, Constraints::tight(Size::new(width, 660.0)), &app.theme,
+                &mut text, &icons, 1000, 0.016, &mut transitions, &mut active,
+                None, 1.0, None, None, false, &mut triggers, None, None, KeyboardAuthorityMode::Navigation)
+        };
+        for width in [1080.0, 720.0, 1080.0] {
+            let scene = frame(&mut tree, width);
+            let mut ink = Vec::new(); captions(&scene.root, &mut ink);
+            let count = todo.model.borrow().matching_count();
+            assert!(ink.contains(&format!("{count} matching tasks")));
+            assert_eq!(nodes.iter().map(|&node| tree.widget_id_for_node(node).unwrap()).collect::<Vec<_>>(), identities);
+            assert_eq!(counts, todo.mounted.as_ref().unwrap().counts);
+            assert_eq!(labels[0], todo.mounted.as_ref().unwrap().completion);
+            let band_rect = tree.get_absolute_paint_rect(footer).unwrap();
+            let last = tree.get_absolute_paint_rect(nodes[3]).unwrap();
+            assert!((last.right() - (band_rect.right() - app.theme.padding.m)).abs() < 0.01);
+            assert!(last.bottom() <= band_rect.bottom());
+            assert_eq!(tree.get_absolute_paint_rect(nodes[4]).unwrap().width, geometry[4].width);
+        }
+        todo.update(&mut tree);
+        assert!(nodes.iter().all(|&node| !tree.node(node).unwrap().dirty_layout && !tree.node(node).unwrap().dirty_paint));
+    }
 
     #[test]
     fn theme_menu_trails_one_toolbar_and_preserves_mounted_drafts_across_wrap() {
@@ -331,7 +451,7 @@ enum Intent {
 struct Mounted {
     actions: NodeId,
     search: NodeId,
-    counts: [NodeId; 4],
+    counts: [WidgetHandle<LabelValueReadout>; 4],
     sort: NodeId,
     theme: NodeId,
     projects: NodeId,
@@ -346,10 +466,10 @@ struct Mounted {
     inspector: Option<TaskForm>,
     new_inspector_commands: Option<[NodeId; 2]>,
     selection_available: bool,
-    progress: NodeId,
-    completion: NodeId,
-    matches: NodeId,
-    status: NodeId,
+    progress: WidgetHandle<ProgressBar>,
+    completion: WidgetHandle<Label>,
+    matches: WidgetHandle<Label>,
+    status: WidgetHandle<Label>,
 }
 
 impl Mounted {
@@ -470,44 +590,27 @@ impl Mounted {
             *inspected = None;
         }
         self.project_inspector(tree, model, *inspected, intents);
-        for (node, value) in self.counts.into_iter().zip([
+        for (handle, value) in self.counts.iter().zip([
             counts.total,
             counts.today,
             counts.overdue,
             counts.completed,
         ]) {
             let value = value.to_string();
-            let readout = mounted_mut::<LabelValueReadout>(tree, node);
-            if readout.value() != value {
-                readout.set_value(value);
-                tree.mark_layout_dirty(node);
-            }
+            tree.update_widget(handle, |readout, effects| {
+                if readout.value() != value {
+                    readout.set_value(value);
+                    effects.invalidate_layout();
+                }
+            }).expect("current TODO footer readout mount");
         }
-        let progress = mounted_mut::<ProgressBar>(tree, self.progress);
         let fraction = counts.progress();
-        if progress.value() != fraction {
-            progress.set_value(fraction);
-            tree.mark_paint_dirty(self.progress);
-        }
-        set_label(
-            tree,
-            self.completion,
-            format!(
-                "{}/{} completed · {:.0}%",
-                counts.completed,
-                counts.total,
-                fraction * 100.0,
-            ),
-        );
-        set_label(
-            tree,
-            self.matches,
-            if matching == 1 {
-                "1 matching task".into()
-            } else {
-                format!("{matching} matching tasks")
-            },
-        );
+        tree.update_widget(&self.progress, |progress, effects| {
+            if progress.value() != fraction {
+                progress.set_value(fraction);
+                effects.invalidate_paint();
+            }
+        }).expect("current TODO footer progress mount");
         let selected = mounted_mut::<ListView<TaskSource>>(tree, self.tasks).selection_count();
         let mut selection = if selected == 1 {
             "1 task selected".into()
@@ -520,7 +623,20 @@ impl Mounted {
         } else if matching == 0 {
             selection.push_str(" · No tasks match");
         }
-        set_label(tree, self.status, selection);
+        for (handle, text) in [
+            (&self.completion, format!("{}/{} completed · {:.0}%",
+                counts.completed, counts.total, fraction * 100.0)),
+            (&self.matches, if matching == 1 { "1 matching task".into() }
+                else { format!("{matching} matching tasks") }),
+            (&self.status, selection),
+        ] {
+            tree.update_widget(handle, |label, effects| {
+                if label.text != text {
+                    label.set_text(text);
+                    effects.invalidate_layout();
+                }
+            }).expect("current TODO footer caption mount");
+        }
         project_changed
     }
 }
@@ -1126,53 +1242,37 @@ impl Screen for TodoScreen {
             ),
         );
 
-        let footer_band = tree.add_child(root, Box::new(Flex::column().with_spacing(2.0)), None, 0);
-        tree.add_child(footer_band, Box::new(Divider::horizontal()), None, 0);
-        let footer = tree.add_child(
-            footer_band,
-            Box::new(
-                Flex::row()
-                    .with_align_items(Alignment::Center)
-                    .with_wrap()
-                    .with_padding(EdgeInsets::new(4.0, padding, 4.0, padding))
-                    .with_justify_content(Justification::End)
-                    .with_spacing(8.0),
-            ),
-            None,
-            0,
-        );
-        let leading = tree.add_child(footer, Box::new(Flex::row()
-            .with_spacing(12.0).with_align_items(Alignment::Center)), None, 0);
-        let completion_group = tree.add_child(
-            leading,
-            Box::new(
-                Flex::row()
-                    .with_spacing(12.0)
-                    .with_align_items(Alignment::Center),
-            ),
-            None,
-            0,
-        );
-        tree.set_flex(completion_group, FlexParams::fixed(320.0));
-        let progress = tree.add_child(completion_group, Box::new(ProgressBar::new()), None, 0);
-        tree.set_flex(progress, FlexParams::fixed(158.0));
-        let completion = tree.add_child(
-            completion_group,
-            Box::new(Label::new("").with_size(12.0)),
-            None,
-            0,
-        );
-        let matches = tree.add_child(leading, Box::new(Label::new("").with_size(12.0)), None, 0);
-        let status = tree.add_child(leading, Box::new(Label::new("").with_size(12.0)), None, 0);
-        let space = tree.add_child(footer, Box::new(FlexSpacer::new()), None, 0);
-        tree.set_flex(space, FlexParams::flexible(1.0));
-        let stats = tree.add_child(footer, Box::new(Flex::row().with_spacing(8.0)
-            .with_align_items(Alignment::Center)), None, 0);
-        let counts = [
-            ("Total", Severity::Neutral), ("Today", Severity::Warning),
-            ("Overdue", Severity::Error), ("Completed", Severity::Success),
-        ].map(|(name, severity)| tree.add_child(stats,
-            Box::new(LabelValueReadout::new(name, "0").with_severity(severity)), None, 0));
+        let ((), (((progress, completion), matches, status), (), (total, today, overdue, completed))) = mount(
+            tree, root, flex(Flex::column().with_spacing(2.0), (
+                widget(Divider::horizontal()),
+                flex(
+                    Flex::row()
+                        .with_align_items(Alignment::Center)
+                        .with_wrap()
+                        .with_padding(EdgeInsets::new(4.0, padding, 4.0, padding))
+                        .with_justify_content(Justification::End)
+                        .with_spacing(8.0),
+                    (
+                        flex(Flex::row().with_spacing(12.0).with_align_items(Alignment::Center), (
+                            flex(Flex::row().with_spacing(12.0).with_align_items(Alignment::Center), (
+                                widget(ProgressBar::new()).with_flex(FlexParams::fixed(158.0)).capture(),
+                                widget(Label::new("").with_size(12.0)).capture(),
+                            )).with_flex(FlexParams::fixed(320.0)),
+                            widget(Label::new("").with_size(12.0)).capture(),
+                            widget(Label::new("").with_size(12.0)).capture(),
+                        )),
+                        widget(FlexSpacer::new()).with_flex(FlexParams::flexible(1.0)),
+                        flex(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center), (
+                            widget(LabelValueReadout::new("Total", "0").with_severity(Severity::Neutral)).capture(),
+                            widget(LabelValueReadout::new("Today", "0").with_severity(Severity::Warning)).capture(),
+                            widget(LabelValueReadout::new("Overdue", "0").with_severity(Severity::Error)).capture(),
+                            widget(LabelValueReadout::new("Completed", "0").with_severity(Severity::Success)).capture(),
+                        )),
+                    ),
+                ),
+            )),
+        ).expect("TODO footer composition");
+        let counts = [total, today, overdue, completed];
 
         let mut mounted = Mounted {
             actions,

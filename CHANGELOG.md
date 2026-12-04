@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Consumed widget composition** — Build ordinary Widget/Flex subtrees with owned tuple recipes and opt-in typed captures. Hello World construction and the complete TODO footer use the new API; footer projection keeps precise paint/layout effects and existing mounts.
 - **Typed widget access** — Capture concrete mounted widgets with `WidgetHandle`, read and update them through checked scoped operations, and report precise retained paint/layout effects. Retired, replaced, foreign and restricted editor targets refuse explicitly. Hello World uses the typed Label handle and settles pending Button activations through its Screen.
 
 ## [0.274.0-beta] — 2026-12-02

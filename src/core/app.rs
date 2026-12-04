@@ -8769,6 +8769,15 @@ impl<'a> ScreenFrameContext<'a> {
     pub fn mount_child(&mut self, widget: Box<dyn crate::core::widget::Widget>) -> NodeId {
         self.tree.add_child(self.parent_node, widget, None, 0)
     }
+
+    /// Consume an ordinary Widget/Flex recipe under this construction parent.
+    /// Uses the same tree installation and checked capture as composition::mount.
+    pub fn mount<R: crate::core::composition::Mount>(
+        &mut self,
+        recipe: R,
+    ) -> Result<R::Output, crate::core::composition::MountError> {
+        crate::core::composition::mount(self.tree, self.parent_node, recipe)
+    }
 }
 
 /// SPEC-HAL-018: A full-screen UI state.

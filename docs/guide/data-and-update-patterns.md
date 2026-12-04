@@ -47,6 +47,38 @@ the widget, and a deliberate rebuild captures a new handle. The complete source
 contains the existing `Screen::build` placeholder and rebuild flag; no additional
 Screen integration API is required.
 
+The current-source HAL-408 construction API makes that capture part of the
+consumed recipe. The complete example configures its existing Button callback
+first, then builds its actual column with `cx.mount(flex(layout, children))`.
+Here is the construction excerpt (`button` and `self.displayed_clicks` come
+from that same Screen):
+
+```rust
+let ((), (), status) = cx.mount(flex(
+    Flex::column()
+        .with_padding(EdgeInsets::all(20.0))
+        .with_spacing(12.0),
+    (
+        widget(Label::new("Hello, world!"))
+            .with_flex(FlexParams::fixed(24.0)),
+        widget(button).with_flex(FlexParams::fixed(42.0)),
+        widget(Label::new(format!("Clicks: {}", self.displayed_clicks)))
+            .with_flex(FlexParams::fixed(23.0))
+            .capture(),
+    ),
+)).expect("Hello World composition");
+self.status = Some(status);
+```
+
+Import `flex` and `widget` from `halcyon::core::composition`. This additive
+unreleased API is also absent from the published `0.274.0-beta` crate. Existing
+constructors and `mount_child` still work. Construction itself introduces no
+automatic property observation: the counter's update and settlement below
+are unchanged. [TODO's complete footer](../../examples/todo/screens/home.rs)
+likewise uses recipes to return only its eight actual mutable handles. It
+compares each caption/readout before reporting layout, and progress before
+reporting paint. Equal values report no effect; the mounts stay installed.
+
 The projection in that example is a focused usage excerpt at the retained
 `Screen::update` boundary:
 
