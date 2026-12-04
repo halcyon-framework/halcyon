@@ -56,17 +56,28 @@ Halcyon is in beta and is now undergoing stabilization, API refinement, and broa
 
 ## Getting started
 
-Run Showcase from the Halcyon source root:
+Run the small counter from the Halcyon source root:
 
-```sh
+~~~sh
+cargo run --locked -p halcyon-rs --example hello_world
+~~~
+
+[Getting started](docs/guide/getting-started.md#current-source-your-first-native-application)
+shows the complete program, explains its mount/update flow and turns it into
+a separate Cargo application using the current source API. The
+[published-package recipe](docs/guide/getting-started.md#published-package-native-and-web)
+keeps its own exact version and native/Web commands.
+
+For the larger widget demonstration, close the counter and run Showcase:
+
+~~~sh
 cargo run --locked -p halcyon-rs --example showcase
-```
+~~~
 
 The published Rust package is [halcyon-rs](https://crates.io/crates/halcyon-rs), and the library is named `halcyon`. See crates.io for the current beta and installation command.
 
 Import windowing types through `halcyon::winit` to use the framework's windowing dependency on both native and WebAssembly targets.
 
-- [Getting started](docs/guide/getting-started.md)
 - [Documentation index](docs/guide/index.md)
 - [Project philosophy](PHILOSOPHY.md)
 - [Design philosophy and architectural rationale](docs/guide/design-rationale.md)

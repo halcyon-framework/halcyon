@@ -54,12 +54,14 @@ architecture and never silently resolves contradictions.
 - **Find common answers:** [FAQ](faq.md) covers getting started,
   development history, architecture, participation, licensing, security
   reporting, and project status.
-- **Build a first application:** [Getting started](getting-started.md) gives
-  a complete crates.io starter with its own lockfile and native and Web run
-  commands. The source-tree examples have a separate set of commands.
+- **Build a first application:** [Getting started](getting-started.md#current-source-your-first-native-application)
+  begins with the complete current-source native counter, a separate Cargo
+  application and an explanation of its state, mount, callback settlement and
+  retained update. The [published-package recipe](getting-started.md#published-package-native-and-web)
+  retains its pinned crates.io dependency and native/Web commands.
 - **Update a mounted control in current source:** [Typed widget access](data-and-update-patterns.md#current-source-update-a-mounted-widget)
   connects the unreleased HAL-407 API to the complete Hello World counter,
-  scoped effects and dynamic target retirement. The published starter is unchanged.
+  scoped effects and dynamic target retirement.
 - **Organize an application:** [Application structure](application-structure.md)
   covers the canonical TODO example, state and data-provider
   ownership, and shared native and Web entry points.
@@ -82,14 +84,18 @@ architecture and never silently resolves contradictions.
   `audits/contradictions.md`. Private historical audit sources are not distributed.
 
 The index navigation and FAQ retain their original Halcyon 0.270.2-beta
-source pins from 2026-11-22.
-Getting Started keeps its original 0.268.2-beta runtime source pin and
-the 0.270.2-beta source build and 0.270.3-beta release qualifications
+source pins from 2026-11-22. The current-source first-application path added
+on 2026-12-04 uses `d89987d5e6547d90bd27696e40a4e2678e0f9112`;
+[Getting started](getting-started.md#source-contract-and-qualification-scope)
+records its native consumer scope separately.
+
+Getting Started also preserves the original 0.268.2-beta runtime source pin
+and the 0.270.2-beta source build and 0.270.3-beta release qualifications
 dated 2026-11-24. The separate
 [2026-11-29 registry qualification](getting-started.md#registry-qualification-2026-11-29)
 verifies the published 0.272.0-beta starter under its recorded native and
-browser conditions. The index reading path and FAQ distribution guidance
-use that scoped qualification.
+browser conditions. The FAQ distribution guidance uses that scoped qualification;
+the new source path does not advance those historical runtime claims.
 
 The other rows record freshness at their own historical verification,
 not a guarantee of current implementation coverage. The 2026-07-24 review
@@ -101,10 +107,10 @@ reverification before supporting current implementation claims.
 
 | Path | Class | Freshness at verification | Verified revision | Verified at | Governing SPECs | Purpose |
 |------|-------|---------------------------|-------------------|-------------|-----------------|---------|
-| `index.md` | first-class | source pin retained with updated registry reading path | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22 and 2026-11-29 (registry reading path) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
+| `index.md` | first-class | source pin retained with scoped registry and current-source reading paths | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22; 2026-11-29 (registry path); 2026-12-04 (current-source path) | SPEC-HAL-002, SPEC-HAL-309 | Canonical entry point and registry |
 | `overview.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/003/018/042/354 | Architecture at a glance |
 | `design-rationale.md` | first-class | rationale verified against governing sources; no full implementation requalification | `51beb5c3e5a1c86b3cc7b75e1c94cb4b4c9f6c71` | 2026-11-24 | SPEC-HAL-000/001/002/002A/010/018/266A/295/295A/309/354, SPEC-PM-000/001/027 | Original goals, design rationale, Constitution, extension boundaries, engineering lessons, and trade-offs |
-| `getting-started.md` | first-class | historical runtime pin with separate source and registry qualifications | `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` and `85202ba1d138eca028c3ecdb363799c27cdceaeb` (registry scope) | 2026-11-22, 2026-11-24 and 2026-11-29 (registry scope) | SPEC-HAL-002/011/018/309/398/400 | First native and Web application from crates.io with a separate Cargo root |
+| `getting-started.md` | first-class | current-source native recipe; historical source and registry qualifications retained separately | `d89987d5e6547d90bd27696e40a4e2678e0f9112` (current source); `eec0b3045b653195d3b9d43c761d2b3170fe8dc9` (historical runtime); `85202ba1d138eca028c3ecdb363799c27cdceaeb` (registry scope) | 2026-12-04 (current source); 2026-11-22, 2026-11-24 and 2026-11-29 (historical scopes) | SPEC-HAL-002/011/018/309/398/400/406/407/408/410 | Complete native counter using current source, with the published native/Web starter preserved |
 | `application-structure.md` | first-class | Canonical TODO organization and separately scoped historical registry evidence | `85202ba1d138eca028c3ecdb363799c27cdceaeb` (historical registry scope) | 2026-11-29 | SPEC-HAL-002/018/260A/309/353/354 | Provider order, drafts, shared native/Web source and parent mounting; Starter Kits deferred |
 | `faq.md` | first-class | source pin retained with updated registry guidance | `0a633294d43dbc8ccc9df9c7bda3baf1dc600357` | 2026-11-22, 2026-11-24 and 2026-11-29 (registry guidance) | SPEC-HAL-002, SPEC-HAL-002A, SPEC-HAL-309; additional topic sources cited in FAQ | Common questions, project history, design rationale, founder and AI workflow, participation, sponsorship, licensing, security reporting, limitations and verification boundaries |
 | `runtime-and-frame-lifecycle.md` | first-class | current | `b3be05fcbd6bbb11d6750520991a1bacd3c1ccde` | 2026-07-24 | SPEC-HAL-001/002/018/026/030/042/043/354 | App/Screen/WidgetTree; update, rebuild, layout, scene, render, presentation boundaries |

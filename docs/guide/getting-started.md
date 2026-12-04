@@ -2,8 +2,8 @@
 doc-id: halcyon-guide-getting-started
 class: first-class
 authority: explanatory-non-binding
-halcyon-revision: eec0b3045b653195d3b9d43c761d2b3170fe8dc9
-verified-at: 2026-11-22
+halcyon-revision: d89987d5e6547d90bd27696e40a4e2678e0f9112
+verified-at: 2026-12-04
 governing-specs:
   - SPEC-HAL-002
   - SPEC-HAL-011
@@ -11,9 +11,335 @@ governing-specs:
   - SPEC-HAL-309
   - SPEC-HAL-398
   - SPEC-HAL-400
+  - SPEC-HAL-406
+  - SPEC-HAL-407
+  - SPEC-HAL-408
+  - SPEC-HAL-410
 ---
 
 # Getting started
+
+Start with the current-source counter below if you are working from a Halcyon
+checkout. It shows the complete application, then explains how its state and
+mounted controls fit together. The [published-package recipe](#published-package-native-and-web)
+remains a separate native and Web application pinned to `0.272.0-beta`.
+
+## Current source: your first native application
+
+**Availability:** this section uses the source API at
+`d89987d5e6547d90bd27696e40a4e2678e0f9112`, including typed widget handles,
+composition recipes and `Screen::mount`. Those additions are not part of the
+published `0.274.0-beta` crate. A matching version string in a local manifest
+does not make the published package contain these source changes.
+
+From the Halcyon checkout root, run the complete
+[Hello World example](../../examples/hello_world.rs):
+
+~~~sh
+cargo run --locked -p halcyon-rs --example hello_world
+~~~
+
+A 440 × 260 logical-pixel window shows **Hello, world!**, **Click me**, and
+**Clicks: 0**. Each activation increases the count. Close the window before
+continuing with the separate application below.
+
+This source recipe is native. The existing [published native/Web recipe](#published-package-native-and-web),
+[Web Showcase](../../examples/web_showcase/README.md), and
+[Web TODO](../../examples/todo/README.md) describe their own browser entry points.
+The native `main` below is not a browser bootstrap.
+
+### Create a separate Cargo application
+
+Start in the same Halcyon checkout root. On macOS, the native build requires
+Rust/Cargo and Apple's Xcode command-line tools. The qualification environment
+for this section is identified below; it does not establish a Windows or Linux
+runtime result.
+
+~~~sh
+mkdir halcyon-counter && cd halcyon-counter && mkdir src
+~~~
+
+Continue only after this command succeeds. It refuses to reuse an existing
+`halcyon-counter` path. Save this complete `Cargo.toml` in the new directory:
+
+~~~toml
+[package]
+name = "halcyon-counter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+halcyon = { package = "halcyon-rs", path = ".." }
+~~~
+
+`path = ".."` points to the Halcyon checkout immediately above the new
+application. Its own `[workspace]` gives it a separate Cargo root and lockfile;
+you do not add a member to Halcyon's manifest. The dependency is named
+`halcyon` in Rust and selects the package `halcyon-rs`.
+
+Copy the complete canonical program, then resolve and run your application:
+
+~~~sh
+cp ../examples/hello_world.rs src/main.rs
+cargo generate-lockfile
+cargo run --locked --bin halcyon-counter
+~~~
+
+The copy is your application's source; subsequent edits to it do not change
+Halcyon's example. Keep the newly generated `Cargo.lock` for later locked
+builds. The first resolution may fetch dependencies. This recipe does not
+inherit Halcyon's root lockfile, development profile or dev-dependencies, and
+requires no application-level dependency patches.
+
+### The complete program
+
+This is the complete [canonical source](../../examples/hello_world.rs) copied
+to `src/main.rs` above. Its opening comment describes the source-tree example
+command; your separate application's command is `cargo run --locked --bin halcyon-counter`.
+
+~~~rust
+//! A small example of a native screen and a button that updates a counter.
+//! Run with `cargo run --example hello_world`.
+
+use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::appearance::ButtonMaterialPolicy;
+use halcyon::core::composition::{flex, widget};
+use halcyon::core::event::FusedInputEvent;
+use halcyon::core::layout::{EdgeInsets, FlexParams};
+use halcyon::core::widget_tree::{WidgetHandle, WidgetTree};
+use halcyon::prelude::{Button, Flex, Label};
+use std::cell::Cell;
+use std::rc::Rc;
+
+fn main() {
+    let mut config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
+    config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+    App::new(config).run(HelloWorld {
+        rebuild: true,
+        clicks: 0,
+        pending_clicks: Rc::new(Cell::new(0)),
+        status: None,
+        displayed_clicks: 0,
+    });
+}
+
+struct HelloWorld {
+    rebuild: bool,
+    clicks: u64,
+    pending_clicks: Rc<Cell<u64>>,
+    status: Option<WidgetHandle<Label>>,
+    displayed_clicks: u64,
+}
+
+impl Screen for HelloWorld {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let pending_clicks = Rc::clone(&self.pending_clicks);
+        let button = Button::with_text("Click me").on_click(move || {
+            pending_clicks.set(
+                pending_clicks
+                    .get()
+                    .checked_add(1)
+                    .expect("pending click count overflow"),
+            );
+        });
+        self.displayed_clicks = self.clicks;
+        let ((), (), status) = cx
+            .mount(flex(
+                Flex::column()
+                    .with_padding(EdgeInsets::all(20.0))
+                    .with_spacing(12.0),
+                (
+                    widget(Label::new("Hello, world!")).with_flex(FlexParams::fixed(24.0)),
+                    widget(button).with_flex(FlexParams::fixed(42.0)),
+                    widget(Label::new(format!("Clicks: {}", self.displayed_clicks)))
+                        .with_flex(FlexParams::fixed(23.0))
+                        .capture(),
+                ),
+            ))
+            .expect("Hello World composition");
+        self.status = Some(status);
+    }
+
+    fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
+        false
+    }
+
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        let pending = self.pending_clicks.replace(0);
+        self.clicks = self
+            .clicks
+            .checked_add(pending)
+            .expect("click count overflow");
+    }
+
+    fn update(&mut self, tree: &mut WidgetTree) {
+        let clicks = self.clicks;
+        if clicks == self.displayed_clicks {
+            return;
+        }
+        let Some(status) = self.status.as_ref() else {
+            return;
+        };
+        let text = format!("Clicks: {clicks}");
+        tree.update_widget(status, |label, effects| {
+            effects.invalidate_layout();
+            label.set_text(text);
+        })
+        .expect("current HelloWorld status mount");
+        self.displayed_clicks = clicks;
+    }
+
+    fn mark_rebuild(&mut self) {
+        self.rebuild = true;
+    }
+
+    fn take_rebuild_flag(&mut self) -> bool {
+        std::mem::take(&mut self.rebuild)
+    }
+}
+~~~
+
+### What the Screen owns
+
+`App::run` takes the `HelloWorld` Screen. That Screen contains application state,
+a callback handoff and an identity for a mounted control:
+
+| Field | Purpose |
+| --- | --- |
+| `clicks: u64` | The application count. |
+| `pending_clicks: Rc<Cell<u64>>` | An instance-local count of Button activations awaiting the Screen's normal settlement hook. The callback and Screen share this sink. |
+| `status: Option<WidgetHandle<Label>>` | The identity of the installed status Label; `None` before mounting. |
+| `displayed_clicks: u64` | The value already projected into the Label, used to skip unchanged updates. |
+| `rebuild: bool` | Whether the Screen needs its structure mounted again. |
+
+**The Screen does not own the Label through `status`, and the handle is not a
+reference to it.** `WidgetTree` owns the installed widget. The typed handle
+identifies that particular installation in that particular tree. Keeping or
+cloning a handle does not keep a removed widget alive. A later mount captures
+a new handle.
+
+`Rc<Cell<u64>>` is only the callback-to-Screen handoff in this small example.
+The callback records an activation without borrowing the Screen or the tree.
+The application count remains in `clicks`; there is no global store or
+automatic property observation.
+
+### Mount, settle, update
+
+1. **`main` starts the application.** It chooses the title, initial size and
+   the existing `SdfV3` Button material, then supplies one Screen instance.
+   The material choice affects appearance, not the state or lifecycle contract.
+2. **`mount` creates the UI structure.** `flex` describes the column and
+   `widget` describes each child. `cx.mount` consumes this recipe and installs
+   the widgets in the tree. Padding, spacing and the three fixed heights are
+   explicit layout choices. Only the changing Label calls `.capture()`, so
+   the result is `((), (), WidgetHandle<Label>)`. The first two unit values
+   mean that no handles were requested for those children.
+3. **The Button callback records intent.** It increments the pending count.
+   Returning `false` from `Screen::handle_input` leaves ordinary event
+   handling to the framework; it does not disable Button input.
+4. **`flush_pending_actions` changes application state.** At the framework's
+   action-settlement boundary, the Screen drains the pending count once and
+   adds it to `clicks`. Recording an activation and applying it to the model
+   are separate operations.
+5. **`update` projects that state into the existing Label.** Equal counts
+   return immediately. A changed count borrows the stored handle and changes
+   the current Label through `tree.update_widget`. It does not remount the
+   column or Button.
+
+`Screen::mount` returns `()` because its job is to install the Screen's
+structure. The separate `cx.mount(...)` operation returns the recipe's captured
+values, which the Screen stores for later use. The legacy `Screen::build`
+bridge remains supported; this example needs no placeholder Widget.
+
+`update` receives `&mut WidgetTree` so it can resolve the stored identity
+at the update boundary. The closure receives a temporary `&mut Label`
+and an effects collector. It cannot return a borrow into the widget.
+The collector lets the caller describe the change without taking another
+mutable borrow of the tree while the Label is borrowed.
+
+The changed text may change intrinsic measurement, so this example calls
+`effects.invalidate_layout()`, which also covers paint. The helper applies
+reported effects after the widget borrow ends; it does not infer a setter's
+effects, roll back mutations or independently schedule a frame.
+`displayed_clicks` changes only after the update succeeds.
+
+The explicit rebuild flag matters: `mark_rebuild` sets it and
+`take_rebuild_flag` consumes it. Ordinary count changes use retained update.
+The current legacy default rebuild behavior is still supported; omitting
+these overrides would not preserve this example's explicit retained policy.
+After a deliberate rebuild, `mount` initializes the new Label from the
+current count and replaces the stored handle.
+
+### Why the example uses expect
+
+The fixed recipe must mount successfully, the `u64` counters must not overflow,
+and the status handle must still name this Screen's current Label when the
+Screen updates. The corresponding `expect` calls assert those invariants.
+
+A removable inspector has a different lifetime. A delayed result for a removed
+widget can return `RetiredMount`; discard work for that retired view rather
+than finding a new widget by an old numeric slot. Wrong-tree, wrong-type and
+missing-owner-context errors instead indicate an integration error. The
+[typed access guide](data-and-update-patterns.md#current-source-update-a-mounted-widget)
+explains these outcomes and links to the complete public consumer tests.
+The counter's `expect` is not a blanket policy for dynamic views.
+
+### Make one change, then continue
+
+In your application's `src/main.rs`, change only
+`Label::new("Hello, world!")` to
+`Label::new("Hello from my app!")`. Close the running application and run:
+
+~~~sh
+cargo run --locked --bin halcyon-counter
+~~~
+
+The greeting changes while the same Button/count flow still works. You now
+own the application source; the framework stays a dependency.
+
+For a reusable component and a larger Screen, continue with
+[Application structure](application-structure.md). For explicit typed access,
+dynamic retirement and owned editor values, use
+[Data and update patterns](data-and-update-patterns.md). The complete
+[Hosted TODO](../../examples/hosted_todo/README.md) shows the supported concrete
+parent/child Screen integration and its forwarding responsibilities. Its
+stated limits still apply; this counter does not qualify arbitrary embedding
+or retained child-window attachment.
+
+### Source contract and qualification scope
+
+The source contract below is **binding / implemented** at
+`d89987d5e6547d90bd27696e40a4e2678e0f9112`.
+The complete program is owned by [Hello World](../../examples/hello_world.rs);
+the displayed copy is checked against that file, not maintained as a separate
+implementation.
+
+| Contract | Governing source | Implementation |
+| --- | --- | --- |
+| Checked access to a particular installed widget and explicit effects | [HAL-407](../specs/SPEC-HAL-407-Typed-Widget-Access-and-Mutation.md) | [Typed access](../../src/core/widget_tree/typed_access.rs) |
+| Consumed recipes and captured child handles | [HAL-408](../specs/SPEC-HAL-408-Component-Composition-and-Lifecycle.md) | [Composition](../../src/core/composition.rs) |
+| Screen construction, settlement and retained update | [HAL-410](../specs/SPEC-HAL-410-Application-Screen-and-Window-Integration.md) | [Screen](../../src/core/app.rs) and [AppRoot](../../src/core/app/app_root.rs) |
+
+On 2026-12-04, a separate Cargo workspace using the manifest above resolved its
+own lockfile and passed a locked native build on Apple Silicon macOS 27.2 with
+Rust/Cargo 1.100.1 and Xcode. Ordinary `cargo run --locked --bin halcyon-counter`
+opened the unmodified copy with **Clicks: 0**, then opened the greeting-edited
+copy with **Hello from my app!** and the Button/counter intact. A separate
+read-only observer around the unchanged HelloWorld Screen, linked against that
+application's dependency outputs, recorded real AppKit Button input and visible
+**0 → 1 → 3** updates. That controlled run was not the unmodified application
+binary. These native agent checks establish neither physical input/scanout nor
+Windows, Linux, Web runtime or human comprehension.
+
+This section establishes a source-based native workflow. The published recipe
+below retains its separately dated package and platform evidence. A successful
+agent qualification establishes the operations actually checked; it is not
+evidence of a human usability study.
+
+## Published package: native and Web
 
 Build a native and WebAssembly App from the published `halcyon-rs`
 0.272.0-beta using the four files below. For an existing application, run
@@ -22,7 +348,7 @@ Build a native and WebAssembly App from the published `halcyon-rs`
 For the complete current-source TODO reference application and its organization,
 see [Application structure](application-structure.md). Starter Kits are deferred.
 
-## Create a standalone application
+### Create a standalone application
 
 The tested Mac setup uses Apple Silicon macOS, Rust and Cargo 1.100.0, and
 Apple's Xcode command-line tools. The Web build also uses rustup,
@@ -42,7 +368,7 @@ types shared with Halcyon. The native build uses registry `winit` 0.30.12.
 The WebAssembly build uses `halcyon-winit` 0.30.14, whose types are distinct
 from upstream `winit` on WebAssembly.
 
-### `Cargo.toml`
+#### `Cargo.toml`
 
 ```toml
 [package]
@@ -66,7 +392,7 @@ wasm-bindgen = "=0.2.127"
 web-sys = { version = "=0.3.104", features = ["console", "Window", "Document", "Element", "Node"] }
 ```
 
-### `src/lib.rs`
+#### `src/lib.rs`
 
 ```rust
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
@@ -228,7 +554,7 @@ fn report_error(message: &str) {
 }
 ```
 
-### `src/main.rs`
+#### `src/main.rs`
 
 ```rust
 fn main() {
@@ -236,7 +562,7 @@ fn main() {
 }
 ```
 
-### `index.html`
+#### `index.html`
 
 ```html
 <!doctype html>
@@ -271,7 +597,7 @@ try {
 </html>
 ```
 
-## Build and run the standalone application
+### Build and run the standalone application
 
 From `halcyon-starter`, generate the application's lockfile from crates.io
 and keep it for subsequent locked builds.
@@ -293,7 +619,7 @@ changes the mounted Label and marks its layout dirty. The explicit rebuild flag
 lets the Screen keep its mounted TextField, ComboBox and Button through ordinary
 updates. `handle_input` leaves event handling to the framework.
 
-### Run it in a browser
+#### Run it in a browser
 
 From `halcyon-starter`, install the WASM target and the CLI version matching
 the pinned `wasm-bindgen` library.
@@ -392,8 +718,9 @@ WebAssembly were outside this qualification.
 
 ## Source and authority
 
-The table documents the original Halcyon 0.268.2-beta walkthrough at the
-historical revision in this guide's metadata. The
+The table documents the original Halcyon 0.268.2-beta walkthrough at
+`eec0b3045b653195d3b9d43c761d2b3170fe8dc9`. That historical pin is independent
+of the current-source revision in this guide's metadata. The
 [documentation index](index.md) records each guide's verification scope.
 
 | Behavior | Authority | Implementation at the verified revision |
