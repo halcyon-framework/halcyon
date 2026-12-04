@@ -284,11 +284,15 @@ its owning contract must resolve these integration points:
 6. Which public operation creates the view attachment, its success/failure
    result, and how the developer observes unsupported or retired targets.
 
-These are unresolved attachment-design obligations, not an instruction to an
-implementer to choose an architecture. This SPEC does not select independent
-per-window trees, multiple layout passes or an unexamined global forest.
-Those choices require the actual layout/composition/navigation owners to be
-reconciled before adoption.
+These were unresolved attachment-design obligations in the initial adoption,
+not an instruction to an implementer to choose an architecture. The coordinated
+2026-12-04 adoption of
+[HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md) and its owning amendments
+now resolves their contract: disjoint retained ScreenHost subtrees in one
+persistent tree, one common Layout invocation, explicit domain/surface
+qualification, owner-ordered teardown and an additive Screen window API.
+Implementation and consumer qualification remain open; no per-window trees,
+multiple Layout passes or implicit forest are adopted.
 
 No workaround may clone a SceneGraph, mount into an unrelated primary root,
 treat WindowId as a widget reference, share a FormBinder across surfaces, or
@@ -447,10 +451,11 @@ changed App/Screen code is shared. A trait-only compilation fixture is necessary
 for the additive bridge but cannot prove modal updates or visible retained
 behavior. Native MWA claims require actual native window/domain evidence.
 
-The retained child-view gap in section 5.2 must remain visible in qualification
-records. It blocks a claim that arbitrary multi-window retained composition
-has been delivered; it does not block the bounded Screen construction/update
-contract from being specified or independently implemented.
+The retained child-view implementation and qualification gap in section 5.2
+must remain visible in qualification records. HAL-411 resolves the design
+contract; adopting it does not close the product gap or establish arbitrary
+multi-window retained composition. This does not block the independently
+bounded Screen construction/update contract.
 
 ## 8. Constitutional consistency and delivery status
 

@@ -996,11 +996,16 @@ route that input through stale bounds. This is an App/input ordering obligation,
 not a GPU-readiness gate or second event scheduler. Preserve widget/mount IDs;
 Screen rebuild/navigation, a fresh tree and a repair frame are not scale tools.
 
-Compare the newly admitted effective scale of the root target with the shaping
-scale installed for the mounted tree. A change invalidates layout through its
-descendants, including children with equal logical constraints. Auxiliary
-targets keep their own output metrics and leave the mounted tree's shaping
-input in place.
+Compare each retained attachment target's newly admitted effective scale with
+the shaping basis installed for its actual mounted subtree. A change invalidates
+layout through that subtree, including children with equal logical constraints.
+The single-target case remains the same operation for its sole root. Under
+[HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md), disjoint ScreenHost
+subtrees share one topology root and one global Layout invocation but receive
+their own target-qualified allocation and shaping basis. No primary-target or
+last-installed scale may supply another attachment. Auxiliary scene-only targets
+keep their own output metrics and leave attached subtrees' shaping inputs in
+place.
 
 ## E.4 Geometry, text, images and interaction compatibility
 
@@ -1046,7 +1051,9 @@ No process-global `S` or primary-window DPI may supply another App/target.
 All supported targets of one App use that App's `S` with their own `D` and `P`;
 independent Apps may choose different values. Native and offscreen targets use
 their existing admitted target metrics; no OS query is fabricated for an
-offscreen target. This does not activate 151's deferred per-window widget trees.
+offscreen target. This does not activate separate per-window widget trees.
+HAL-411 admits disjoint retained attachments within the one persistent tree;
+each attachment uses this same target-metrics contract.
 Windows/macOS/Unix/WASM must share the same contract; source parity alone is not
 observed target acceptance.
 
@@ -1297,3 +1304,25 @@ CONTROL-ALIGNMENT.md sentence to describe leading label
 start alignment. Prove common label starts, unchanged body
 and numeric columns, actual label hit exclusion and existing
 editor/resize behavior in the current aligned composition.
+
+## Retained attachment allocation amendment — 2026-12-04
+
+Binding with [HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md). Its
+engine-only topology root is an ownership boundary, not a common spatial
+viewport. Each admitted ScreenHost subtree begins at its target-local origin
+and exact logical allocation within the one global Layout traversal. Descendant
+geometry, clipping, input conversion and text rules remain owned here.
+
+Allocation evidence, geometry-dependent cancellation, popup qualification and
+post-layout readiness must identify the actual attachment and concrete owner.
+Changing one target's extent or effective scale cannot change another target's
+basis through their common nonspatial ancestor. App-wide S admission still uses
+one App revision and the existing per-target coherent-publication rule.
+The scope of an unavailable widget role remains that of its owning contract;
+this amendment does not turn every local deferral into whole-window suspension.
+
+The amended E.3.2 wording supersedes the former whole-tree shaping basis only
+for these explicit disjoint attachments. Existing single-target behavior,
+scene-only auxiliary targets, UI-scale transaction ordering and the stated
+native-IME capability boundary are preserved. Adoption is not implementation
+or target-specific qualification.

@@ -180,8 +180,13 @@ This SPEC's **engine-layer invariants** are satisfied when:
 * **INV-SCENE-005**: Surfaces with no scene or empty scenes receive a valid clear pass.
 
 **Distinct scene ownership** means:
-* Primary surface receives the actual `SceneGraph` (move semantics).
-* Other surfaces receive `SceneGraph::new()` (empty).
+* Each surface receives its own actual `SceneGraph` through move semantics.
+* The foundation's single-retained-target baseline supplies the primary scene
+  and independent empty scenes for other surfaces. This is not a permanent
+  requirement that all secondary surfaces remain empty.
+* [HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md) requires an admitted
+  secondary retained attachment to extract its own subtree after the one global
+  Layout invocation. It cannot receive another attachment's scene.
 * `scene.clone()` across surfaces is **forbidden**.
 
 **Not acceptance criteria** (moved to Non-Goals):
@@ -208,6 +213,16 @@ Engine-layer invariants defined by SPEC-HAL-163 are **mechanically enforced**:
 * Per-surface compiled data is the sole input to render passes.
 
 SPEC-HAL-163 **does not include per-window widget trees**.
-Feature-level multi-window UI remains blocked by missing widget infrastructure, **not by scene partitioning**.
+At the foundation's inspected implementation, feature-level retained
+multi-window UI remained blocked by missing widget infrastructure, **not by
+scene partitioning**.
+
+### 11.2 Retained attachment integration — 2026-12-04
+
+HAL-411 now owns the Binding attachment contract: disjoint ScreenHost subtrees
+within one persistent tree, one common Update/G1/Layout and separate qualified
+surface extraction. It does not adopt per-window trees or per-surface Layout.
+Its implementation and consumer qualification remain open. The foundation's
+historical engine-layer proof is preserved and does not establish that feature.
 
 **End of SPEC-HAL-163**

@@ -276,7 +276,10 @@ These invariants are enforced in code and covered by engine-internal tests.
 
 ## SECTION O.1 — Primary-Only Constraint (Temporary)
 
-The current implementation has a declared limitation:
+The implementation recorded in this section has a declared limitation.
+The historical call-site evidence below remains evidence of that baseline;
+the binding extension in O.2 defines its replacement for admitted retained
+attachments without claiming that replacement is implemented:
 
 * The single widget tree belongs to `WindowId::PRIMARY`
 * `primary_state(_mut)` calls are guarded by `debug_assert!` at call sites
@@ -304,9 +307,29 @@ debug_assert!(
 );
 ```
 
-When multi-window widget trees are implemented, these call sites will resolve the correct domain per-window instead of assuming PRIMARY.
+For HAL-411 retained attachments these lifecycle call sites must resolve the
+actual attachment's domain instead of assuming PRIMARY. Removing a primary-only
+assertion without adding that qualification does not satisfy this contract.
 
 ---
+
+## SECTION O.2 — Retained attachment domain qualification
+
+**Binding extension — 2026-12-04.** [HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md)
+admits multiple disjoint retained ScreenHost subtrees beneath one persistent
+WidgetTree topology root. It does not admit separate window-owned trees.
+
+Each attachment has one explicitly registered, distinct interaction domain.
+Input, focus/capture, appearance, gesture cancellation, focus-chain
+synchronization and destroyed-widget cleanup must resolve its current host
+mount and owning domain before touching state. Whole-tree widget liveness and
+the OS-active window are not substitutes for that proof.
+
+O.1's primary-only restriction is superseded only for this qualified route.
+The active-window gate, real focus-loss teardown, EventRouter statelessness,
+domain isolation and prohibition on fallback routing remain unchanged.
+Existing scene-only children retain their current behavior. Adoption establishes
+the integration contract; implementation and native qualification remain open.
 
 ## SECTION P — Deferred / Explicitly Out of Scope
 

@@ -19,7 +19,9 @@ The normal pipeline is a read-only testimony-composition boundary apart from rep
 ScreenHost is the sole terminal widget consumer of resolved projection data because:
 - It is a permanent runtime resident (SPEC-HAL-247).
 - It is navigation-agnostic — it imports zero navigation types.
-- It is the root widget of the widget tree and the sole terminal storage point for the resolved frame projection.
+- It is the actual root host of the named retained view and the sole terminal
+  storage point for that host's resolved frame projection. In HAL-411 it is a
+  subtree beneath the engine topology root of the one persistent tree.
 - It already exists as the mount point for screen and modal subtrees.
 
 No widget observes `NavigationProjection` or `NavigationFrameProjection`; they exist only inside the bounded runtime-glue/compositor pull operation.
@@ -30,7 +32,8 @@ No widget observes `NavigationProjection` or `NavigationFrameProjection`; they e
 
 ScreenHost is:
 - A permanent runtime resident that lives for the duration of the application window.
-- The root widget of the widget tree.
+- The actual root host of its retained attachment; direct single-root consumers
+  may also use it as the WidgetTree root.
 - A projection sink: it receives `ProjectedSurfaceView` and stores it for root-host coordination and runtime inspection.
 - Navigation-agnostic: it imports only `crate::compositor::ProjectedSurfaceView`. Zero navigation imports.
 
@@ -113,8 +116,10 @@ NavigationProjectionSource =
 never stores it or any referenced authority. A registered-root source requires
 both optional multiroot authorities; standalone-only bindings may omit them.
 `FrameProjectionWindowAccess` is the explicit call-scoped split access for one
-window. Its constructor captures the supplied compositor's immutable identity
-testimony and retains mutable access to that window's widget tree; the registry
+window/attachment. Its constructor captures the supplied compositor's immutable
+identity testimony and retains bounded mutable access to the owning widget tree;
+HAL-411 runtime attachments share that one tree and qualify the actual concrete
+host mount before supplying this access. The registry
 therefore can validate and clear a prepared binding while application lifecycle
 code separately holds the same compositor for prepared surface execution.
 `FrameProjectionRuntimeAccess` additionally borrows the live compositor for the
@@ -160,8 +165,12 @@ clearing, or publishing anything. It may retry on a later frame.
 
 `window_access.widget_tree` is a call-scoped mutable access capability used only to validate
 the named ScreenHost and call its projection API; the registry never stores the
-tree or widget reference. `window_id` selects that window's widget tree and
-prevents tree-local `NodeId` values from colliding across windows. Installation
+tree or widget reference. `window_id` selects the explicit attachment context;
+it is not permission to allocate or infer a separate window-owned tree. Under
+HAL-411 the runtime must prove that the named live concrete ScreenHost belongs
+to that window/domain in the one shared tree. A NodeId of another attached host,
+or a later mount reusing an old node slot, cannot satisfy this access. Direct
+standalone consumers retain their explicit owner-provided context. Installation
 and removal require `window_access.window_id == screen_host_key.window_id` and
 the matching `window_access.interaction_domain_id`. Installation additionally uses the call-scoped authority bundle to validate that
 `InteractionDomains::domain_for_window(window_id)` equals the
@@ -642,3 +651,33 @@ renderer continues to consume only `SurfaceStackSnapshot`.
 ## 13. Non-Normative Summary
 
 Every navigation context represented in ScreenHost projection testimony is named explicitly. Navigation, overlay, and focus authorities each provide their own immutable testimony. Runtime glue combines those snapshots mechanically, the compositor resolves identities, and ScreenHost stores one complete frame view for coordination/inspection only. SurfaceStack independently owns actual rendering presence and order. No event is emitted and no projection cache persists across frames.
+
+## 14. Retained attachment lifecycle bridge — 2026-12-04
+
+**Binding with [HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md).**
+Physical attachment proof is supplied by App integration, independently of this
+registry. It qualifies the existing call-scoped window/tree access; this
+registry does not retain physical attachment, allocation or interaction state.
+A zero-source binding remains valid and does not instantiate navigation.
+
+HAL-162 §17 permits staged close admission before the final complete navigation
+domain transaction. While the actual ScreenHost still exists, the close owner
+prepares the complete immutable-domain consumer-removal set under the exact
+domain token and commits that set non-fallibly, preserving checked epochs,
+source participation and both reverse indexes. It then releases the token for
+callback-bearing cleanup and actual widget removal. No later frame pull may
+publish into that Closing attachment.
+
+The final domain transaction operates on the resulting quiesced state; an empty
+consumer set is valid. Its preparation-failure guarantees remain unchanged
+relative to that state. They do not restore removed bindings or an Alive
+lifecycle from before a previously committed stage. A failed stage leaves the
+close owner truthful Closing and retains the resources needed to finish.
+
+The existing primary standalone projection source is preserved. Removing a
+binding releases source participation but neither destroys its orchestrator
+nor transfers its lifecycle to this registry. The actual owner must complete
+source retirement before its storage disappears. No rendering or surface
+selection may be derived from this projection or the new physical proof.
+
+This section adopts integration requirements, not implementation evidence.

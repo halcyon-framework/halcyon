@@ -1,6 +1,6 @@
 **SPEC-HAL-162 — Window and Domain Lifecycle and Signal Teardown**
 
-**Status:** CLOSED / Binding
+**Status:** Foundation CLOSED / Binding; §17 is a Binding retained-attachment extension with implementation and qualification open.
 **Layer:** Core / Engine Substrate
 **Scope:** WindowId and InteractionDomainId lifecycle, signal teardown semantics
 **Depends on:** SPEC-HAL-002, SPEC-HAL-082A, SPEC-HAL-151, SPEC-HAL-161
@@ -410,6 +410,128 @@ This SPEC is formally closed with the following confirmations:
 
 ## 16. Final Statement
 
-SPEC-HAL-162 is complete. No further lifecycle or teardown semantics are permitted outside this SPEC.
+The foundation above remains closed. Lifecycle and teardown semantics remain
+owned by this SPEC. Section 17 explicitly adopts the retained-attachment bridge
+used by HAL-411; no separate attachment state or receipt may replace
+LifecycleRegistry's validity authority.
+
+## 17. Retained attachment teardown
+
+**Binding extension — 2026-12-04.** Applies to the retained native attachment
+defined by [HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md), including
+cleanup of resources actually acquired during failed admission.
+
+### 17.1 Admission and eligibility
+
+Application close policy runs before Closing. Once the engine admits close,
+it marks both the Window and its distinct InteractionDomain Closing through
+LifecycleRegistry. Their validity is independent: changing only the Window
+cannot stop a Domain-targeted signal.
+
+Closing admission precedes signal delivery at the existing teardown boundary.
+It stops new destination input, local commands, projection pulls, timed Update,
+Layout admission and fresh scene extraction. SignalBus applies its existing
+delivery-time drop rules. No queued signal is flushed to rescue closing UI.
+Callback-bearing owner cleanup remains admitted; Closing is not permission to
+discard domain storage before that cleanup.
+
+A close requested after the frame's teardown boundary waits for the next
+ordinary authorized mutation boundary. Until close is actually admitted, the
+existing Alive contract applies. No signal handler or OS callback destroys
+widgets immediately or creates a second teardown scheduler.
+
+### 17.2 Ordered owner protocol
+
+The App attachment owner coordinates these steps and records their progress:
+
+1. **Remove projection consumers while hosts exist.** Acquire the exact domain
+   transition token; enumerate the complete immutable-domain consumer set;
+   prepare every removal with the expected epoch, concrete ScreenHost and
+   source-participation testimony; commit the prepared removals and clear the
+   views through FrameProjectionBindingRegistry. Release the token before
+   application or widget callbacks. No partial prepared set is committed.
+2. **Cancel interaction while its actual owners remain current.** Outside the
+   domain token and before overlay focus restoration, use the existing
+   pointer/gesture/kinetic/relative-pointer and keyboard capture/focus
+   cancellation owners. Deliver the real cancellation, CaptureLeave and Blur
+   callbacks to the actual closing owners. Do not synthesize commits or redirect
+   cleanup into the currently active window.
+3. **Quiesce an active DomainLocal overlay through its existing owner.** After
+   step 2, its ordinary guarded deactivation must finish while owner storage is
+   live and before Screen on_leave or widget destruction. Deactivation can
+   mechanically restore a superseded base focus target. That target remains
+   non-routable while Closing; it receives no fabricated CaptureEnter or second
+   cancellation/Blur merely because restoration testimony changed. The existing
+   focus owner removes that residual state during destruction/final retirement.
+   An active registered-root overlay remains with the final complete
+   navigation-domain transaction. Do not weaken that transaction's refusal of
+   an active unrelated owner.
+4. **Retire Screen and widget lifetimes.** Run the required on_leave callbacks
+   for currently entered entries, without re-entering or rebuilding predecessor
+   Screens while draining. Remove only the exact attachment subtree through
+   WidgetTree, which retires concrete mounts and invokes on_unmount. All such
+   callbacks run outside the domain token. Preserve authority-bearing Screen,
+   overlay or navigation storage needed by later owner retirement; popping and
+   dropping it merely because a callback has finished is insufficient.
+5. **Drain removed-widget identities before domain removal.** EventRouter's
+   on_widgets_destroyed receives exactly this attachment's removed IDs and its
+   matching, still-existing InteractionDomainState. Cancel retired animation and
+   other concrete-owner resources through their existing owners. No primary-only
+   cleanup and no orphaned capture/focus/gesture identities are permitted.
+6. **Retire the remaining authorities.** From the quiesced state, prepare and
+   commit the existing complete NavigationApplicationCoordinator domain
+   transaction. Its explicitly registered zero-root case is valid. It retains
+   responsibility for focus/ports/claims, remaining projection records,
+   routing/overlay associations, registered-root surfaces, coordinator and
+   InteractionDomains removal. Independently owned standalone navigation
+   sources must be retired by their existing owner before its storage is
+   destroyed; projection removal alone does not retire them. No application or
+   widget callback executes inside a prepared domain token.
+7. **Release remaining physical resources and finalize.** Remove this
+   attachment's hit/scene/cache/target state and its remaining compositor,
+   renderer-target, scale and OS resources through their owners. Surfaces
+   already retired by step 6 are not destroyed again. Only after cleanup
+   completes are the acquired lifecycle identities finalized Closed.
+
+Partial admission follows the same order for each resource that actually
+exists. A queued Screen that was never entered gets no fictitious on_leave or
+mount. All non-reused identities remain retired after cancellation/failure.
+
+### 17.3 Failure and transaction boundaries
+
+Closing admission is irreversible. This full protocol is a staged lifecycle
+operation, not an atomic rollback transaction around application callbacks.
+A failure or busy preparation after admission retains Closing, truthful
+diagnostics, the remaining owner resources and the exact unfinished step.
+It cannot restore Alive, admit fresh presentation/input, retarget a successor,
+replay completed callbacks or report terminal cleanup success.
+
+The existing guarded preparation contracts remain unchanged relative to each
+operation's actual entry state. Validation/preparation failure before that
+operation's first irreversible change leaves its authorities unchanged;
+successful prepared commit remains non-fallible. In particular, failure of the
+final domain preparation does not undo an earlier independently committed
+projection-removal step and does not revive a Closing lifecycle.
+
+Continuation uses the existing ordinary work/wake owner. No blocking wait,
+busy retry loop, user callback under a transition token or hidden disposal path
+is introduced. Other live attachments remain eligible for their normal work.
+
+### 17.4 Qualification
+
+Prove projection removal before host destruction, callback execution outside
+the domain token, interaction cancellation while widgets exist, destroyed-ID
+cleanup while the exact domain still exists, and final non-fallible retirement.
+Cover an empty registered domain, an active DomainLocal overlay whose captured
+editor differs from its superseded base focus target, admitted navigation
+sources, queued cancellation, partial admission failure, a busy or
+failed teardown stage, and fresh reopening after closure. Existing
+delivery-time checks must drop Window- and Domain-addressed pending results
+after Closing without affecting other live destinations. The overlay editor
+must receive exactly its real cancellation/CaptureLeave/Blur callbacks before
+restoration; the base must not receive a fabricated capture lifecycle.
+
+This section adopts the contract. The foundation's historical implementation
+and test claims do not establish implementation of this extension.
 
 **End of SPEC-HAL-162**

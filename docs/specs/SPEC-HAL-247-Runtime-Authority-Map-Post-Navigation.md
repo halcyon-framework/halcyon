@@ -119,9 +119,14 @@ lifecycle plan; Compositor performs exactly that prevalidated mechanical plan.
 - **Destroyed by:** Compositor (owns it).
 
 ### ScreenHost
-- **Created:** By application code as the root widget of the widget tree. Typically once per window.
-- **Destroyed:** When the widget tree is torn down, after its `FrameProjectionBindingRegistry` record has been removed and its projected view cleared.
-- **Destroyed by:** Widget tree ownership (drop).
+- **Created:** By application integration as the root host of one retained view.
+  Direct single-root consumers may use it as the WidgetTree root. Under
+  HAL-411 the App runtime creates one actual ScreenHost subtree for each
+  attachment beneath the one engine topology root; a window does not own a tree.
+- **Destroyed:** When its actual attachment/subtree is retired, after its
+  `FrameProjectionBindingRegistry` record has been removed and its projected
+  view cleared. Other attached hosts remain live.
+- **Destroyed by:** WidgetTree's existing ownership and removal path.
 
 ### Compositor
 - **Created:** By application framework (`App`) during window initialization, or by application/test code directly.
@@ -382,3 +387,39 @@ outside the resident router-root set rejects unchanged. The orchestrator's local
 authority.
 
 Cross-references: SPEC-HAL-232 §7, SPEC-HAL-246 §8, SPEC-HAL-248 §9.
+
+## Retained-window attachment amendment — 2026-12-04
+
+**Binding with [HAL-411](SPEC-HAL-411-Retained-Window-View-Attachment.md).**
+Physical attachment belongs to App integration. It binds an actual ScreenHost
+concrete mount to existing window/domain/surface identities; it does not give
+FrameProjectionBindingRegistry physical, input, layout or rendering authority.
+The engine topology root has no ScreenHost projection or navigation semantics.
+
+The existing optional application-owned navigation infrastructure may also be
+explicitly owned by App runtime glue for retained-attachment lifecycle. One
+NavigationApplicationCoordinator with its existing domain router/overlay
+coordinator and a shared possibly empty NavigationRootRegistry serves those
+attachments. Each new domain receives an explicit empty router record and
+overlay-coordination record. This creates no NavigationHost, registered root,
+priming or application navigation policy, and puts no navigation owner in
+InteractionDomainState. The existing zero-root complete-domain retirement is
+used without an absent-record fallback. The primary standalone source and all
+independently adopted navigation lifetimes remain intact.
+
+HAL-162 §17 owns the staged close bridge. Projection consumers are removed
+while their exact host mounts still exist; callbacks and WidgetTree removal
+run outside the domain token; destroyed-widget cleanup runs while the matching
+InteractionDomainState still exists. The complete prepared domain transaction
+then retires its own remaining authorities from that quiesced state. Active
+DomainLocal overlays are deactivated through their owner after actual
+interaction cancellation but before Screen/widget destruction; a restored
+focus target receives no fabricated capture lifecycle. Registered-root overlays
+remain with the final transaction.
+
+Prepared failure-atomicity guarantees apply from each operation's entry state,
+not before an already admitted Closing lifecycle or a previously committed
+projection-removal stage. No callback is admitted under the token. Standalone
+navigation owners and their storage survive until their own lawful retirement;
+the physical attachment cannot infer ownership from a projection reference.
+This adoption does not assert implementation or runtime qualification.
