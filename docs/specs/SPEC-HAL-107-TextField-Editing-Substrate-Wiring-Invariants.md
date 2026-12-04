@@ -866,3 +866,29 @@ Each one must be testable *without rendering*, purely via text + cursor state.
      * Ignore Shift (treat as Ctrl+Delete)
      * Treat as unhandled
    * Implementation MUST NOT invent extended deletion semantics
+
+## Committed IME value emission - 2026-12-04
+
+**Status: Binding scoped addition; runtime conformance requires qualification.**
+
+TextField's existing `set_on_change` callback must observe an accepted IME
+commit that changes its actual text, on the ordinary native route as well as
+the browser route. The callback receives the resulting complete text after
+the editing substrate has applied the commit. It emits once for that logical
+commit. A browser adapter delegating to the same editing owner must not emit
+the same change again.
+
+Preedit, composition cancellation, rejected input and a commit leaving the
+same text bytes produce no change notification. A revision increment alone
+does not establish changed text. Programmatic `with_text` / `set_text`
+remain projection operations and do not synthesize a user edit.
+
+The callback is an emission boundary under HAL-207, not permission to mutate
+a model or re-enter the tree. Capture only an owned-value emission sink.
+All existing composition, capture, input-policy, substrate, caret, layout
+and presentation owners remain unchanged. This clause does not broaden
+which IME input is admitted or rewrite other existing TextField behavior.
+
+Qualification exercises the common native editing owner and the delegating
+browser composition route, including accepted change, unchanged/rejected
+commit, preedit and cancellation, and proves no duplicate browser emission.

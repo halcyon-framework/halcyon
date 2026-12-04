@@ -1410,3 +1410,49 @@ HAL-101 §14.3 supersedes the 35 ms trial with 40 ms (0.040 Timeline
 seconds) for this same navigation scope. All other conditions remain.
 JC accepted the 40 ms value after visual review on 2026-11-26;
 the timing trial is closed.
+
+## 18. Committed text value emission - 2026-12-04
+
+**Status: Binding additive API contract; runtime conformance and published
+availability require separate qualification.**
+
+TextArea exposes `pub fn set_on_change<F: FnMut(&str) + 'static>(&mut self,
+f: F)`. It installs/replaces the one current change callback, matching the
+existing TextField configuration pattern. The callback borrows the resulting
+complete text for the duration of its invocation; retaining that borrow is
+not supported. An application may copy it into its HAL-207 emission sink.
+
+**INV-109-EMIT-CONTENT.** An accepted user editing operation emits exactly
+once after it changes the actual document text bytes. Covered ordinary
+operations are text insertion and replacement, newline insertion, deletion,
+cut, paste, undo, redo and committed IME input. Emission belongs to the common
+editing owner, including when a browser adapter delegates to that owner.
+Adapters must not double-publish the same accepted edit.
+
+Selection, pointer/caret movement, scrolling, focus/capture changes, preedit,
+composition cancellation, policy-denied edits and no-op edits do not emit.
+A document revision or layout invalidation alone is not evidence that the
+text changed. `with_text` and programmatic `set_text` remain non-emitting
+projection paths, preventing a model projection from feeding back as input.
+
+**INV-109-EMIT-BOUNDARY.** The callback does not change edit admission,
+document ownership, Undo grouping, IME settlement, selection, caret, wrapping,
+reveal, scrolling, layout or paint. Those retain their current substrate and
+widget owners. It is an emission boundary under HAL-207: no model borrow,
+application mutation or tree re-entry from the callback. A complete owned
+String may be transferred through an allocated FormBinder value slot.
+
+**INV-109-EMIT-COST.** No idle poll, frame wake or listener-independent
+full-document clone is introduced for notification. Non-edit events do not
+copy text to detect changes. Reuse existing edit/history snapshots where
+available; an actual editing path may establish exact before/after content
+equality without creating a second document authority. Owned output copying
+has the explicit cost chosen by the consumer.
+
+Owner-local qualification covers insertion/newline, deletion including
+empty no-op, selection replacement, cut/paste, undo/redo, native and delegated
+browser IME commit, preedit/cancel, disabled/read-only refusal and non-emitting
+programmatic projection. The real form consumer must demonstrate Notes
+reaching its draft and Apply/Cancel through normal settlement without widget
+polling. Existing text, viewport, capture and caret behavior stays qualified
+at its existing owner.

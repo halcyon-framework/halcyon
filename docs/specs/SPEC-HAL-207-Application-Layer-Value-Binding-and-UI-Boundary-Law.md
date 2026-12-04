@@ -598,3 +598,120 @@ and all navigation/focus/overlay/cross-surface exclusions remain unchanged.
 
 This addition does not turn FormBinder into a command bus, async executor,
 model store or cross-window synchronization owner.
+
+## Typed owned value slots - 2026-12-04
+
+**Status: Binding additive API contract; implementation and release availability
+require separate qualification.**
+
+### Consumer need and existing owner
+
+A form may edit an integer, date, color or collection of selected identifiers.
+Its author must not convert those values to text or `f32`, capture a model in
+a widget callback, or introduce a second binding store merely because the
+original named accessors cover a smaller set of Rust types.
+
+FormBinder remains the sole value-transfer owner. This addition extends
+sections 4.1, 7 and 9 with explicitly allocated typed slots alongside the
+existing named API. String keys remain supported; they are not required for
+these slots. A slot identifies one application's pending value, not a Widget,
+NodeId, domain object, command, focus owner or surface. It has no tree lookup.
+
+The public additions belong to `halcyon::model::form_binder`. The following
+table declares the adopted API, not an already compiled usage example:
+
+| Containing type | Public declaration |
+| --- | --- |
+| `FormBinder` | `pub fn slot<T: 'static>(&self) -> ValueSlot<T>` |
+| `ValueSlot<T: 'static>` | `pub fn writer(&self) -> ValueWriter<T>` |
+| `ValueWriter<T: 'static>` | `pub fn set(&self, value: T)` |
+| `BindingContext<'_>` | `pub fn take<T: 'static>(&mut self, slot: &ValueSlot<T>) -> Result<Option<T>, ValueBindingError>` |
+
+`ValueSlot<T>` and `ValueWriter<T>` have private representation and no public
+constructor independent of FormBinder. `ValueWriter<T>` implements `Clone`
+without requiring `T: Clone`. Cloning a writer shares precisely the original
+slot; it does not allocate another slot, copy a pending value or retarget an
+owner. A slot is an application-held receive capability, not a borrowed
+BindingContext handle. It can therefore live in a composition struct.
+No `Clone` implementation for ValueSlot is required by this contract.
+
+`ValueBindingError` is a public enum with the single variant `WrongForm`.
+It implements `Debug`, `Display`, `std::error::Error`, `PartialEq` and
+`Eq`. The diagnostic identifies a binder-owner mismatch without formatting
+the user's value. The generic API imposes no `Clone`, `Copy`, `Default`,
+`PartialEq`, serialization, `Send` or `Sync` bound on T. Its handles remain
+single-threaded like the existing binder; this is not an async ingress API.
+
+### Transfer, isolation and cost
+
+**INV-207-TYPED-OWNER.** Each slot is allocated in exactly one concrete
+FormBinder lifetime. The application cannot forge or change that association.
+A bind context validates the association before accessing pending data.
+Taking another form's slot returns `Err(ValueBindingError::WrongForm)` and
+changes neither form nor slot. This error is distinct from an empty slot.
+The same Rust value type in two forms does not establish a shared identity.
+
+**INV-207-TYPED-TAKE.** A new slot is empty. A write moves one owned T into it.
+Several writes before consumption replace that pending value; only the last
+value transfers. An owning bind context returns `Ok(Some(value))` by moving
+T out and leaving the slot empty. Repeated take without another write returns
+`Ok(None)`, including within the same binding pass. No value clone, replay,
+equality comparison or implicit default is introduced. Setting an equal value
+still constitutes an emission; equality and model validation remain with the
+application. For an optional field, `Some(None)` is a real emitted clearing
+and the outer `None` means no emission.
+
+**INV-207-TYPED-PHASE.** All typed consumption occurs through the existing
+`FormBinder::bind` / BindingContext boundary. The original bind signature and
+legacy accessors remain available. No pending-value reference, mutable slot
+guard or BindingContext reference escapes it. Writes to any slot of a form
+while that form is binding retain the existing runtime-panic refusal from
+section 9.3, even if a different slot is being read. The refusal occurs
+before pending data is changed. Typed and named slots obey the same form
+boundary. Normal unwinding releases the guard; a caught refusal must not
+permanently poison later lawful use.
+
+**INV-207-TYPED-LIFETIME.** A writer cannot migrate to a successor form.
+Dropping the reader or FormBinder does not turn an outstanding writer into
+an alias for a new allocation. An old writer may keep its old local storage
+alive; no automatic closed-writer error or cancellation protocol is claimed.
+A fresh binder and fresh slots isolate a new component/session. Once their
+last owning capabilities are dropped, the old storage is reclaimable.
+No global registry retains retired slots.
+
+**INV-207-TYPED-COST.** Pending storage is bounded to one value per allocated
+slot, with no emission history or unbounded queue. Allocation belongs to
+slot construction and owned payload creation; overwriting and taking do not
+allocate binding keys, clone T or grow a registry. Dropping/replacing T has
+the ordinary cost of that type. No type-erased value map, runtime downcast,
+string encoding or numeric narrowing is needed to consume a typed slot.
+
+The opaque writer is the same limited emission capability admitted by section
+9.9. Its storage in a callback does not permit a model pointer, widget-tree
+reference, ScreenContext, lock guard, navigation capability or application
+effect to cross the widget boundary. A payload is owned value data; a Rust
+`'static` bound alone is not proof of that semantic property. Application
+code copies borrowed callback input into its own value before returning.
+
+### Application integration and qualification
+
+The application allocates one slot per independently coalesced field and
+hands only its writer to the corresponding callback. A form may use named
+and typed slots together. A single last-value slot carrying an enum of edits
+to unrelated fields is not equivalent: it would lose earlier fields.
+Activation counts and semantic commands keep their existing non-value owners.
+
+At settlement, take values into owned local data, leave the bind closure,
+validate/apply them at the application owner, release model borrows, then
+project UI. Neither the bind closure nor its emission callback may re-enter
+the UI or hold application-state borrow/lock guards. The existing surface,
+navigation, focus and overlay exclusions remain unchanged.
+
+Qualification must cover a non-Clone owned payload, two fields changed before
+one bind, last-value coalescing, repeated empty take, optional clearing, two
+independent forms, wrong-form refusal without consumption, an old writer
+after successor construction, coexistence with named accessors, and the
+same-form write-during-bind refusal plus subsequent lawful use. The public
+documentation must include a compiled external consumer with complete
+imports, ownership and settlement context; a declaration table alone is
+not that consumer.

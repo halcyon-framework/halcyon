@@ -485,3 +485,124 @@ The source is not declared fully conformant by adoption. Qualification needs
 actual owner settlement, stale/retired/overload paths and complete public
 consumers. No implementation, release or issue closure follows from this
 normative document alone.
+
+## 10. Retained form value transfer and subject changes - 2026-12-04
+
+**Status: Binding scoped integration contract; implementation, runtime
+qualification and human usability acceptance are separate.**
+
+### 10.1 Concrete consumer and binding scope
+
+The TODO inspector is the first complete consumer for this scope: Name,
+Project, Priority, Completed, Color, Due, Estimate, Tags and Notes edit the
+already existing Planner draft. Apply, Cancel, task selection, table editing,
+filtering, inspector pinning and the current layout retain their meanings.
+The technical contract also applies to a neutral document/dataset inspector;
+it does not impose TODO's domain rules on other applications.
+
+Use HAL-207's typed owned value slots where its named primitive accessors
+cannot express a field faithfully. Each independently changed field has its
+own slot. Callbacks hold only the emission capability and immutable local
+mapping data needed to convert an admitted widget value. They do not capture
+Planner or a mutable TaskId cell. The form's output identifies its immutable
+subject independently of the current list focus.
+
+A mounted form session here means one continuous attachment of the field
+controls to one inspected TaskId. First attachment, retargeting to a different
+TaskId, and remount after retirement establish new sessions. An ordinary
+editor revision, completion toggle, successful Apply or Cancel does not by
+itself establish a different subject session. Failed Apply retains the draft
+and the same session. This definition does not redefine application draft
+identity or create a framework-wide session manager.
+
+### 10.2 Drain, apply, project
+
+The existing Screen post-route / semantic-action settlement boundary owns
+this sequence:
+
+1. Consume emitted values into an owned batch with its original subject.
+   No Planner borrow, widget reference or tree access crosses the bind closure.
+2. After leaving bind, apply/validate that batch at the existing Planner
+   owner and release the model borrow.
+3. Settle the already admitted application intent/action against its existing
+   provider and subject. Apply sees accepted preceding editor output. Cancel
+   consumes the preceding output and discards the resulting draft; that
+   consumed batch cannot later recreate it.
+4. Obtain an owned projection snapshot, release model borrows, then update
+   the current retained UI through its lawful owners.
+
+For TODO, pending non-Completed fields are applied before a pending Completed
+value, preserving accepted text/Notes before the draft becomes read-only.
+The existing Planner validation and denial of non-Completed edits to a
+completed draft remain authoritative. A failed Apply preserves its current
+draft and truthful validation feedback. No new direct Button business handler
+may bypass the existing qualified Apply/Cancel actions.
+
+Later genuinely accepted input in the same live session may create a new
+draft after Apply/Cancel. Replaying a previously consumed value may not.
+This guarantee relies on ordinary synchronous widget emission and complete
+settlement, not a claim that arbitrary delayed producers belong to the form.
+Asynchronous domain work retains section 5's separate admission requirements.
+
+The Screen's search TextField follows the same value-emission boundary in
+its own lifetime. Tree/list focus and selection remain with their current
+owners; snapshot any required projection facts before borrowing Planner.
+Do not reroute focus/navigation state through FormBinder.
+
+### 10.3 Retarget and retirement
+
+Before switching A to B, settle A's accepted pending output against A while
+its original session is still known. Preserve A's draft under the existing
+Planner policy. Retire A's field callbacks and active editor capabilities
+through the ordinary widget-removal/lifecycle owners. Construct B with a
+fresh binder, fresh slots and immutable B identity. Late A writes can remain
+only in A's retired storage; they cannot be consumed as B changes.
+
+The existing outer TaskForm container, scroll host/content role and table
+mounts survive an ordinary inspector retarget. Replace only the form's
+ordinary field descendants at the existing deferred structural boundary;
+do not replace a sealed required ScrollArea content role. This change is
+deliberate retirement of the old subject's field editing state, not reuse
+of old focus/capture/IME/popup state for a new subject. Normal lifecycle
+owners must perform their cleanup; do not synthesize a parallel cleanup path.
+
+For the same subject, ordinary field changes and Completed toggles retain
+existing unaffected field identities, focus/caret state, scroll and table
+state. Required programmatic projection uses actual current values and the
+qualified composite-editor transaction. No model borrow spans that UI call.
+Where an existing programmatic replacement is necessary, bind the replacement
+to the current session and capture its new concrete widget identity.
+
+Retirement also covers hiding/closing the inspector, removed subjects and
+Screen teardown. Reopening the same TaskId creates fresh binding storage.
+The host's list focus may change while the inspector stays pinned; this
+does not retarget the form or its pending values.
+
+### 10.4 Phase, invalidation and qualification
+
+Structural inspector creation/removal, field replacement and conditional
+Apply/Cancel row changes run at construction or the existing deferred
+Screen settlement boundary. `Screen::update` remains nonstructural under
+HAL-408/410 and does not poll widget values. Calendar/date refresh may move
+to the existing ordinary settlement pass without adding a scheduler or
+changing application date semantics.
+
+Projection revisions advance only after the relevant projection succeeds.
+Changed values request the existing narrow invalidation; equal projection
+does no new work. No whole-Screen rebuild, per-frame form reconstruction,
+polling wake or redundant layout/paint request is a substitute.
+
+Qualification combines the real routed TODO inspector with focused owner
+checks: several different field values before one bind; two independent
+forms with the same visible field names; A edits followed by A-to-B retarget;
+retained old writers after retarget/remount; same-subject Apply, failed Apply
+and Cancel without replay; multiline Notes and native/browser IME emission;
+completion locking with unchanged field mounts; pinned inspector versus list
+focus; and the existing narrow/scroll/action-row workflow.
+
+The connected public explanation identifies who owns the model, binder,
+pending values and tree-owned fields, where the component drains, and why
+its writers cannot target another session. Current-source APIs are explicitly
+distinguished from the published crate. This scoped consumer is not proof of
+all SRW scenarios, cross-window form binding, retained child-window attachment
+or human comprehension.
