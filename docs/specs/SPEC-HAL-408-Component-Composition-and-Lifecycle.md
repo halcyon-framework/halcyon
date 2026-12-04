@@ -476,3 +476,194 @@ rollback is claimed.
 Implementation acceptance requires real public consumer integration,
 lifetime/failure witnesses and documentation of the supported boundary.
 Document adoption alone does not complete issues #8-#12.
+
+## 11. Initial consumed construction recipes - 2026-12-04
+
+**Status: Binding, additive first construction slice.** This section specifies
+the initial common construction surface. It does not replace the ordinary
+component contracts in sections 2-5 or claim that the full qualification in
+section 8 has been delivered. HAL-410's Screen integration remains independent.
+
+### 11.1 Consumer need and scope
+
+The existing Hello World and TODO footer construct ordinary Flex subtrees with
+repeated boxing, parent slots, set_flex calls, type recovery and retained
+identity capture. The actual widgets, layout configuration and tree operations
+already exist. The initial API removes that repetitive assembly without
+introducing new state, layout, lifetime, property or scheduling authority.
+
+Expose the following additive declarations from halcyon::core::composition.
+The recipe structs have private fields. The public Mount and Children traits
+name their owned output types; installation and tuple lowering are private
+implementation contracts in this first slice.
+
+```rust
+pub trait Mount: private::Sealed {
+    type Output;
+}
+
+pub trait Children: private::SealedChildren {
+    type Output;
+}
+
+pub fn widget<W: Widget>(widget: W) -> WidgetRecipe<W>;
+pub fn flex<C: Children>(layout: Flex, children: C) -> FlexRecipe<C>;
+
+pub fn mount<R: Mount>(
+    tree: &mut WidgetTree,
+    parent: NodeId,
+    recipe: R,
+) -> Result<R::Output, MountError>;
+```
+
+The concrete recipe types are WidgetRecipe<W>, CapturedWidgetRecipe<W>,
+FlexRecipe<C> and CapturedFlexRecipe<C>. They implement Mount with these
+associated outputs:
+
+| Recipe | Output |
+| --- | --- |
+| WidgetRecipe<W> | () |
+| CapturedWidgetRecipe<W> | WidgetHandle<W> |
+| FlexRecipe<C> | C::Output |
+| CapturedFlexRecipe<C> | (WidgetHandle<Flex>, C::Output) |
+
+Each recipe provides a consuming `with_flex(self, params: FlexParams) -> Self`.
+The two uncaptured recipe types provide a consuming capture method returning
+their corresponding captured recipe. Capturing a leaf and capturing a container
+use the same HAL-407 concrete-mount authority. There is no capture by default.
+No Clone or Copy bound is imposed on an owned Widget or recipe.
+
+Children is implemented for the empty tuple and heterogeneous tuples of one
+through eight Mount elements. Its Output is the corresponding tuple of child
+outputs, including unit outputs. Children are installed in tuple order. Arbitrary
+nesting is supported; runtime collections and further tuple convenience are not
+required by this first slice. Ordinary Rust functions in external crates may
+return these recipes, including opaque impl Mount types, and may compose an
+external Widget through widget(W). No framework component trait or global
+registration is required. This initial closed recipe vocabulary does not
+retire the existing direct construction API, and does not settle a future
+public extension contract for specialized composite recipes.
+
+Add one forwarding method to the existing ScreenFrameContext:
+
+```rust
+pub fn mount<R: Mount>(
+    &mut self,
+    recipe: R,
+) -> Result<R::Output, MountError>;
+```
+
+It calls composition::mount with its actual tree and parent_node. It adds
+neither another Screen construction path nor any change to the Screen trait.
+The existing build and mount_child behavior, including legacy callers, remains
+unchanged.
+
+### 11.2 Installation and effects
+
+A recipe is consumed once. Constructing it does not install a widget, register
+a subscription or allocate a mounted identity. The actual supplied Widget is
+transferred to the existing WidgetTree::add_child operation exactly once.
+Initial placement uses the ordinary existing add_child(parent, Box::new(w),
+None, 0) behavior; if explicitly supplied, with_flex applies the existing
+set_flex operation to that installed node. No geometry is assigned directly.
+
+flex installs its supplied existing Flex, then installs its children beneath
+that node in declaration order. It does not translate Flex configuration into
+a second layout model. Nested recipes use the same tree. No dummy parent,
+genuine replacement, second tree, separate mount generation, per-node
+subscription, heap-erased recipe, or global construction traversal is required.
+The normal tree storage and its existing costs remain.
+
+An uncaptured widget is not required to initialize lazy concrete-mount liveness
+storage for this API. A requested capture uses widget_handle after successful
+ordinary installation. A captured Flex's public output is returned only after
+its required declared children have been installed. Successful outputs are
+owned values, not borrows into the tree. Capture retains no widget ownership.
+
+This is ordinary tree-defined composition, not arbitrary role assembly.
+widget(W) is suitable for Widgets already prepared for ordinary installation,
+including hosts whose internal roles are established by their existing owner.
+It does not promise to complete an unwired external structural role. flex
+accepts the actual Flex layout only, not a generic container with arbitrary
+children. Existing HAL-101/HAL-154 and other specialized owner contracts remain
+in force. The new surface grants no permission to attach to a closed role,
+perform structural mutation in Screen::update or bypass existing action
+settlement.
+
+### 11.3 Failure and lifetime
+
+MountError implements Debug, PartialEq, Eq, Display and std::error::Error:
+
+```rust
+pub enum MountError {
+    WrongPhase,
+    ParentMissing { parent: NodeId },
+    Access(WidgetAccessError),
+}
+```
+
+The public operation refuses Layout/Paint before mutation using the existing
+phase authority, then rejects an absent parent. The supplied parent is an
+immediate current NodeId observation, not a new lifetime token; callers use
+HAL-407 resolution for retained targets and obey existing structural admission.
+
+An ordinary capture failure returns Access and retires only that candidate
+root with the existing remove_node operation. If any child installation
+returns Err, the enclosing newly constructed Flex root and its successful
+candidate descendants are removed before returning failure. Independent
+existing siblings remain installed. Cleanup follows ordinary removal and
+invalidation; it does not promise to restore clean caches, prior App state
+or arbitrary Widget::on_mount side effects. Do not catch invariant panics,
+retry installation or invent transactional rollback.
+
+Removing an installed subtree follows the existing structural owner and
+retires its captured handles. No recipe, output tuple or handle owns the
+installed Widget. Dropping a returned output does not unmount anything.
+
+### 11.4 Consumer witnesses and bounded acceptance
+
+The small consumer has a column with a greeting, a Button and one captured
+Label. Its existing callback, application-owned pending count, retained
+projection, exact spacing, padding and fixed child sizes remain unchanged.
+The following is a construction excerpt, not a new Screen integration API:
+
+```rust
+let ((), (), status) = cx.mount(flex(
+    Flex::column()
+        .with_padding(EdgeInsets::all(20.0))
+        .with_spacing(12.0),
+    (
+        widget(Label::new("Hello, world!"))
+            .with_flex(FlexParams::fixed(24.0)),
+        widget(button).with_flex(FlexParams::fixed(42.0)),
+        widget(Label::new(format!("Clicks: {}", self.displayed_clicks)))
+            .with_flex(FlexParams::fixed(23.0))
+            .capture(),
+    ),
+)).expect("Hello World composition");
+self.status = Some(status);
+```
+
+The nontrivial existing consumer is TODO's complete footer band in
+examples/todo/screens/home.rs: divider, wrapped trailing footer, completion
+group, progress, match and selection/status captions, flexible spacer and
+four severity-qualified count readouts. Re-express that exact composition
+using the new recipe surface, retaining typed handles only for the eight
+actual mutable widgets (four counts, progress and three Labels). Keep the
+existing Planner, captions, projection comparisons, paint/layout effects,
+fixed widths, spacing, padding, alignment, wrap and severity semantics.
+Use HAL-407 checked projection rather than consumer downcasts for those
+handles. No change to other application composition or data/interaction owners.
+
+Qualify the complete counter and actual TODO footer, public nested
+heterogeneous construction including a custom Widget, opt-in capture and
+normal retirement, missing parent/phase refusal, and ordinary failure
+cleanup with a pre-existing sibling. Compare actual retained output and
+geometry to the ordinary construction path. Check that the added static
+construction path creates no obligatory handle/subscription state. Use
+existing tests and runtime harnesses at the affected owner boundaries;
+native visible evidence and Web qualification must match the actual
+claimed behavior and platform support. Preserve the existing examples
+and public constructors. Report the first slice independently; do not
+claim that general dynamic component composition, rich composite adapters,
+HAL-410 integration, reactivity or the whole SRW have been completed.
