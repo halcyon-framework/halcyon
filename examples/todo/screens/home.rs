@@ -10,7 +10,7 @@ use super::overlays::{
 };
 use chrono::Local;
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::composition::{build, flex, mount, widget};
+use halcyon::core::composition::{ListViewMount, build, flex, mount, widget};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::icon::IconId;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams, Justification};
@@ -199,7 +199,8 @@ mod context_tests {
         todo.update(&mut tree);
         let draft = todo.model.borrow().draft(task).unwrap().clone();
         let mount = todo.mounted.as_ref().unwrap();
-        let nodes = [mount.tasks, mount.task_body, mount.theme, mount.inspector.as_ref().unwrap().root];
+        let nodes = [tree.resolve_widget(mount.tasks.handle()).unwrap(),
+            mount.tasks.body_node(&tree).unwrap(), mount.theme, mount.inspector.as_ref().unwrap().root];
         let identities = nodes.map(|node| tree.widget_id_for_node(node).unwrap());
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let start = std::time::Instant::now();
@@ -467,8 +468,7 @@ struct Mounted {
     task_region: NodeId,
     task_pane: NodeId,
     task_split_ratio: Rc<Cell<f32>>,
-    tasks: NodeId,
-    task_body: NodeId,
+    tasks: ListViewMount<TaskSource>,
     order_input: u64,
     order_revision: Option<OrderRevision>,
     inspector: Option<TaskForm>,
@@ -482,23 +482,22 @@ struct Mounted {
 
 impl Mounted {
     fn confirmed_sort(&self, tree: &mut WidgetTree) -> (SortField, SortDirection) {
-        mounted_mut::<ListView<TaskSource>>(tree, self.tasks)
-            .applied_sort()
-            .and_then(|snapshot| {
+        tree.read_widget(self.tasks.handle(), |list| list.applied_sort().and_then(|snapshot| {
                 let term = snapshot.spec.terms.first()?;
                 Some((sort_field(&term.key)?, term.direction))
-            })
+            }))
+            .expect("current TODO task ListView")
             .unwrap_or((SortField::Due, SortDirection::Ascending))
     }
 
     fn request_sort(&self, tree: &mut WidgetTree, field: SortField, direction: SortDirection) {
-        let _ = mounted_mut::<ListView<TaskSource>>(tree, self.tasks).request_sort(
+        let _ = tree.update_widget(self.tasks.handle(), |list, _| list.request_sort(
             SortOperation::SetDirection {
                 key: sort_key(field),
                 direction,
                 additive: false,
             },
-        );
+        )).expect("current TODO task ListView sort request");
     }
 
     fn project_inspector(
@@ -565,7 +564,8 @@ impl Mounted {
 
         let mut planner = model.borrow_mut();
         if planner.current().is_none()
-            && let Some(row) = mounted_mut::<ListView<TaskSource>>(tree, self.tasks).focused_row()
+            && let Some(row) = tree.read_widget(self.tasks.handle(), ListView::focused_row)
+                .expect("current TODO task ListView focus")
         {
             // A filter can clear current while the list keeps its focus. Select only admits visible tasks.
             planner.select(TaskId(row.raw()));
@@ -583,15 +583,17 @@ impl Mounted {
 
         if self.order_input != version {
             self.order_input = version;
-            mounted_mut::<ListView<TaskSource>>(tree, self.tasks).refresh_visible_cells();
-            tree.mark_paint_dirty(self.task_body);
+            tree.update_widget(self.tasks.handle(), |list, _| list.refresh_visible_cells())
+                .expect("current TODO task ListView refresh");
+            let body = self.tasks.body_node(tree).expect("current TODO task body");
+            tree.mark_paint_dirty(body);
         }
-        let revision = mounted_mut::<ListView<TaskSource>>(tree, self.tasks)
-            .applied_sort()
-            .map(|snapshot| snapshot.order_revision);
+        let revision = tree.read_widget(self.tasks.handle(), |list| list.applied_sort()
+            .map(|snapshot| snapshot.order_revision)).expect("current TODO task sort snapshot");
         if self.order_revision != revision {
             self.order_revision = revision;
-            tree.mark_layout_dirty(self.task_body);
+            let body = self.tasks.body_node(tree).expect("current TODO task body");
+            tree.mark_layout_dirty(body);
         }
 
         if inspected.is_some_and(|id| !model.borrow().contains_visible(id)) {
@@ -619,7 +621,8 @@ impl Mounted {
                 effects.invalidate_paint();
             }
         }).expect("current TODO footer progress mount");
-        let selected = mounted_mut::<ListView<TaskSource>>(tree, self.tasks).selection_count();
+        let selected = tree.read_widget(self.tasks.handle(), ListView::selection_count)
+            .expect("current TODO task selection");
         let mut selection = if selected == 1 {
             "1 task selected".into()
         } else {
@@ -806,8 +809,10 @@ impl TodoScreen {
         let Some(mount) = &self.mounted else { return };
         let context_row = self.task_context.as_ref().and_then(TaskContextMenu::open_target)
             .map(|task| RowId::from_raw(task.0));
-        if mounted_mut::<ListView<TaskSource>>(tree, mount.tasks).set_context_row(context_row) {
-            tree.mark_paint_dirty(mount.task_body);
+        if tree.update_widget(mount.tasks.handle(), |list, _| list.set_context_row(context_row))
+            .expect("current TODO task contextual row") {
+            let body = mount.tasks.body_node(tree).expect("current TODO task body");
+            tree.mark_paint_dirty(body);
         }
     }
 
@@ -954,8 +959,8 @@ impl TodoScreen {
         let Some(mount) = &self.mounted else {
             return;
         };
-        let multiple =
-            mounted_mut::<ListView<TaskSource>>(tree, mount.tasks).selection_count() > 1;
+        let multiple = tree.read_widget(mount.tasks.handle(), |list| list.selection_count() > 1)
+            .expect("current TODO task menu selection");
         let items = (self.action_provider.is_some() && app.is_some()).then(|| {
             let planner = self.model.borrow();
             self.actions_menu
@@ -1223,7 +1228,7 @@ impl Screen for TodoScreen {
         let inspect = Rc::clone(&self.intents);
         let complete = Rc::clone(&self.intents);
         let context = Rc::clone(&self.intents);
-        let (tasks, task_body) = mount_task_list(
+        let tasks = mount_task_list(
             tree,
             task_pane,
             Rc::clone(&self.model),
@@ -1237,7 +1242,6 @@ impl Screen for TodoScreen {
             move |_, value| complete.borrow_mut().push(Intent::RowCompleted(value)),
             move |id, point, targets| context.borrow_mut().push(Intent::RowContext(id, point, targets)),
         );
-        tree.set_flex(tasks, FlexParams::flexible(1.0));
         tree.replace_widget_only(
             split,
             Box::new(
@@ -1303,7 +1307,6 @@ impl Screen for TodoScreen {
             task_pane,
             task_split_ratio: Rc::new(Cell::new(0.634)),
             tasks,
-            task_body,
             order_input: 0,
             order_revision: None,
             inspector: None,

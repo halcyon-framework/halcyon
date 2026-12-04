@@ -132,6 +132,26 @@ Scoped construction and placement are also unreleased source APIs absent from
 candidate cleanup. An explicitly handled failed child is already removed,
 and the closure may mount a following child normally.
 
+The current-source `list_view(configured_list)` recipe consumes an ordinary
+configured ListView and installs its existing closed ScrollArea/body/footer
+assembly. It shares the instance's horizontal link and freeze with that real
+ScrollArea. `with_horizontal_scrollbar(true)` enables the existing horizontal
+scrollbar (the default is false); `with_flex` and `with_z_order` place the host.
+Columns, source, policy, editors and `finalize_config` remain the caller's
+existing configuration, rather than a second recipe vocabulary.
+
+The [TODO task table](../../examples/todo/views/tasks.rs) explicitly finalizes
+its configuration and captures a `ListViewMount<TaskSource>`. Its private Screen
+uses `tasks.handle()` with `read_widget`/`update_widget` for the actual host.
+For its existing body-only paint/layout invalidation, `tasks.body_node(tree)`
+validates the original host and body and supplies an immediate node; it exposes
+no body/editor mutation capability. Removal or replacement retires the captured
+identity. The [Showcase List View](../../examples/showcase/tab_list_view.rs)
+uses the uncaptured recipe without finalizing configuration or retaining new
+handles. Both retain their existing providers, finite-viewport realization,
+resident editors and scroll coordination. This additive adapter is also absent
+from the published `0.274.0-beta` crate; direct construction remains available.
+
 Use the existing tree's structural boundary for installation/removal, and
 typed scoped access for later projection. Recipes are consumed once; dropping
 their outputs does not unmount anything. A returned installation error removes

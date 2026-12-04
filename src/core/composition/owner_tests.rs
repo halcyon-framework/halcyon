@@ -9,6 +9,66 @@ use crate::platform::font_manager_text_engine::FontManagerTextEngine;
 use crate::widgets::{flex::Flex, label::Label};
 
 #[test]
+fn composition_list_view_capture_adds_only_requested_host_and_body_liveness() {
+    use crate::core::composition::list_view;
+    use crate::core::scroll_container::HorizontalScrollLink;
+    use crate::widgets::list_view::ListView;
+    use crate::widgets::tabular_view::column::ColumnId;
+    use crate::widgets::tabular_view::data_adapter::{
+        CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState,
+    };
+    use crate::widgets::tabular_view::row::RowId;
+    use std::{cell::Cell, rc::Rc};
+    struct Source;
+    impl DataSource for Source {
+        fn extent(&self) -> Extent { Extent::Exact(0) }
+        fn mode(&self) -> UniverseMode { UniverseMode::Snapshot }
+        fn read_cell(&self, _: RowId, _: ColumnId) -> ValueState<CellValue> { ValueState::Missing }
+        fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities { CellCapabilities::default() }
+        fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> { Vec::new() }
+    }
+    let mut facts = Vec::new();
+    for mode in 0..3 {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let mut list = ListView::new(Source);
+        list.add_column("Value", 180.0);
+        let captured = match mode {
+            0 => {
+                let link = HorizontalScrollLink::new();
+                let freeze = Rc::new(Cell::new(false));
+                list.set_horizontal_scroll_link(link.clone(), freeze.clone());
+                let scroll = list.take_body_scroll_area().with_horizontal_scroll_link(link)
+                    .with_horizontal_freeze(freeze);
+                let body = list.create_body_widget();
+                let footer = list.create_footer_widget();
+                let host = tree.add_child(root, Box::new(list), None, 0);
+                let scroll = tree.add_child(host, Box::new(scroll), None, 0);
+                let body = tree.add_child(scroll, Box::new(body), None, 0);
+                tree.add_child(host, Box::new(footer), None, 0);
+                tree.node_mut(scroll).unwrap().widget_mut().as_any_mut()
+                    .downcast_mut::<crate::widgets::scroll_area::ScrollArea>().unwrap().wire_content(body);
+                Vec::new()
+            }
+            1 => { mount(&mut tree, root, list_view(list)).unwrap(); Vec::new() }
+            _ => {
+                let result = mount(&mut tree, root, list_view(list).capture()).unwrap();
+                vec![tree.resolve_widget(result.handle()).unwrap(), result.body_node(&tree).unwrap()]
+            }
+        };
+        facts.push(tree.nodes.iter().enumerate().filter_map(|(i, n)| n.as_ref().map(|n| {
+            (NodeId(i), n.concrete_mount.live.get().is_some(), captured.contains(&NodeId(i)))
+        })).collect::<Vec<_>>());
+    }
+    assert_eq!(facts[0], facts[1], "uncaptured adapter adds no identity records over ordinary assembly");
+    assert_eq!(facts[0].len(), 5);
+    for (baseline, captured) in facts[0].iter().zip(&facts[2]) {
+        assert_eq!(baseline.0, captured.0);
+        assert_eq!(captured.1, baseline.1 || captured.2);
+    }
+}
+
+#[test]
 fn composition_only_requested_captures_initialize_lazy_mount_liveness() {
     let mut tree = WidgetTree::new();
     let root = tree.create_root(Box::new(Flex::column()), None, 0);

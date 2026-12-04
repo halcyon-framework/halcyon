@@ -1,4 +1,4 @@
-//! Consumed construction recipes for ordinary retained Widget/Flex subtrees.
+//! Consumed construction recipes for retained Widget/Flex/ListView subtrees.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Only an
@@ -26,11 +26,17 @@
 //! ```
 
 use crate::core::layout::FlexParams;
+use crate::core::scroll_container::HorizontalScrollLink;
 use crate::core::widget::Widget;
 use crate::core::widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree};
 use crate::widgets::flex::Flex;
+use crate::widgets::list_view::{ListView, ListViewBody};
+use crate::widgets::scroll_area::ScrollArea;
+use crate::widgets::tabular_view::data_adapter::DataSource;
+use std::cell::Cell;
 use std::fmt;
 use std::marker::PhantomData;
+use std::rc::Rc;
 
 /// A consumed, sealed construction recipe with an owned result.
 ///
@@ -123,6 +129,114 @@ pub struct FlexRecipe<C: Children> {
 /// A Flex recipe returning its own typed handle and its children's outputs.
 pub struct CapturedFlexRecipe<C: Children> {
     recipe: FlexRecipe<C>,
+}
+
+/// A configured, unassembled ListView and its ordinary closed assembly.
+/// The supplied source, columns, policy and other configuration stay authoritative.
+pub struct ListViewRecipe<S: DataSource + 'static> {
+    list: ListView<S>,
+    horizontal_scrollbar: bool,
+    params: Option<FlexParams>,
+    z_order: i16,
+}
+
+/// A closed ListView recipe returning qualified host/body identity metadata.
+pub struct CapturedListViewRecipe<S: DataSource + 'static> {
+    recipe: ListViewRecipe<S>,
+}
+
+/// Identity of one installed closed ListView assembly, without widget ownership.
+/// Dropping this value does not remove any widgets. It exposes no body mutation
+/// or editor capability; those retain their existing specialized owners.
+pub struct ListViewMount<S: DataSource + 'static> {
+    host: WidgetHandle<ListView<S>>,
+    body: WidgetHandle<ListViewBody<S>>,
+}
+
+impl<S: DataSource + 'static> ListViewMount<S> {
+    /// Borrow the actual host's concrete-mount handle for checked scoped access.
+    pub fn handle(&self) -> &WidgetHandle<ListView<S>> {
+        &self.host
+    }
+
+    /// Resolve the original host first, then the original body, for immediate
+    /// existing invalidation/geometry operations. Do not retain the returned
+    /// recyclable slot across structural changes or callback reentry.
+    pub fn body_node(&self, tree: &WidgetTree) -> Result<NodeId, WidgetAccessError> {
+        tree.resolve_widget(&self.host)?;
+        tree.resolve_widget(&self.body)
+    }
+}
+
+/// Prepare one configured ListView's existing ScrollArea/body/footer assembly.
+///
+/// Call before taking body/footer or wiring an external scroll link. The recipe
+/// owns one shared horizontal link/freeze and preserves all supplied ListView
+/// configuration; it does not call `finalize_config`. Horizontal scrollbar
+/// defaults to false. The unchanged direct construction path remains available
+/// when an application manages a different existing assembly.
+///
+/// ```
+/// use halcyon::core::composition::{list_view, mount, ListViewMount, MountError};
+/// use halcyon::core::layout::FlexParams;
+/// use halcyon::core::widget_tree::{NodeId, WidgetTree};
+/// use halcyon::widgets::list_view::ListView;
+/// use halcyon::widgets::tabular_view::data_adapter::DataSource;
+/// fn install<S: DataSource + 'static>(
+///     tree: &mut WidgetTree, parent: NodeId, configured: ListView<S>,
+/// ) -> Result<ListViewMount<S>, MountError> {
+///     mount(tree, parent, list_view(configured)
+///         .with_horizontal_scrollbar(true)
+///         .with_flex(FlexParams::flexible(1.0)).capture())
+/// }
+/// ```
+pub fn list_view<S: DataSource + 'static>(list: ListView<S>) -> ListViewRecipe<S> {
+    ListViewRecipe {
+        list,
+        horizontal_scrollbar: false,
+        params: None,
+        z_order: 0,
+    }
+}
+
+impl<S: DataSource + 'static> ListViewRecipe<S> {
+    /// Configure the real body ScrollArea's existing horizontal scrollbar.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.horizontal_scrollbar = enabled;
+        self
+    }
+    /// Apply ordinary root placement after installation.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+    /// Forward existing sibling z_order unchanged; the last value wins.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+    /// Capture the actual host and body only after complete assembly.
+    pub fn capture(self) -> CapturedListViewRecipe<S> {
+        CapturedListViewRecipe { recipe: self }
+    }
+}
+
+impl<S: DataSource + 'static> CapturedListViewRecipe<S> {
+    /// Configure the real body ScrollArea's existing horizontal scrollbar.
+    pub fn with_horizontal_scrollbar(mut self, enabled: bool) -> Self {
+        self.recipe.horizontal_scrollbar = enabled;
+        self
+    }
+    /// Apply ordinary root placement, preserving capture and scroll settings.
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.recipe.params = Some(params);
+        self
+    }
+    /// Forward existing sibling z_order unchanged, preserving capture.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
 }
 
 /// Prepare an ordinary Widget for installation. This does not mount it or
@@ -327,6 +441,36 @@ mod private {
             }
         }
     }
+
+    pub(super) fn install_list_view<S: DataSource + 'static>(
+        cx: &mut Install<'_>,
+        recipe: ListViewRecipe<S>,
+    ) -> Installed<NodeId> {
+        let mut list = recipe.list;
+        let link = HorizontalScrollLink::new();
+        let freeze = Rc::new(Cell::new(false));
+        list.set_horizontal_scroll_link(link.clone(), Rc::clone(&freeze));
+        let scroll = list
+            .take_body_scroll_area()
+            .enable_horizontal_scrollbar(recipe.horizontal_scrollbar)
+            .with_horizontal_scroll_link(link)
+            .with_horizontal_freeze(freeze);
+        let body = list.create_body_widget();
+        let footer = list.create_footer_widget();
+        let root = insert(cx, list, recipe.params, recipe.z_order);
+        let scroll = insert(&mut Install { tree: cx.tree, parent: root }, scroll, None, 0);
+        let body = insert(&mut Install { tree: cx.tree, parent: scroll }, body, None, 0);
+        insert(&mut Install { tree: cx.tree, parent: root }, footer, None, 0);
+        cx.tree
+            .node_mut(scroll)
+            .expect("new ListView ScrollArea")
+            .widget_mut()
+            .as_any_mut()
+            .downcast_mut::<ScrollArea>()
+            .expect("ListView ScrollArea type")
+            .wire_content(body);
+        Installed { node: root, output: body }
+    }
 }
 
 impl<W: Widget> Mount for WidgetRecipe<W> {
@@ -340,6 +484,43 @@ impl<C: Children> Mount for FlexRecipe<C> {
 }
 impl<C: Children> Mount for CapturedFlexRecipe<C> {
     type Output = (WidgetHandle<Flex>, C::Output);
+}
+impl<S: DataSource + 'static> Mount for ListViewRecipe<S> {
+    type Output = ();
+}
+impl<S: DataSource + 'static> Mount for CapturedListViewRecipe<S> {
+    type Output = ListViewMount<S>;
+}
+
+impl<S: DataSource + 'static> private::Sealed for ListViewRecipe<S> {
+    fn install(
+        self,
+        mut cx: private::Install<'_>,
+    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = private::install_list_view(&mut cx, self);
+        Ok(private::Installed { node: installed.node, output: () })
+    }
+}
+
+impl<S: DataSource + 'static> private::Sealed for CapturedListViewRecipe<S> {
+    fn install(
+        self,
+        mut cx: private::Install<'_>,
+    ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let installed = private::install_list_view(&mut cx, self.recipe);
+        let output = cx.tree.widget_handle::<ListView<S>>(installed.node).and_then(|host| {
+            cx.tree.widget_handle::<ListViewBody<S>>(installed.output)
+                .map(|body| ListViewMount { host, body })
+        });
+        match output {
+            Ok(output) => Ok(private::Installed { node: installed.node, output }),
+            Err(error) => {
+                // Remove the closed assembly as a whole, never its wired child.
+                cx.tree.remove_node(installed.node);
+                Err(MountError::Access(error))
+            }
+        }
+    }
 }
 
 impl<W: Widget> private::Sealed for WidgetRecipe<W> {

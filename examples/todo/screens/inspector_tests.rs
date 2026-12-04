@@ -366,16 +366,16 @@ impl Screen for ObservedTodo {
         } else {
             None
         };
-        let list = tree.node(mount.tasks).unwrap().widget().as_any()
-            .downcast_ref::<ListView<TaskSource>>().unwrap();
-        let body = tree.get_absolute_paint_rect(mount.task_body).unwrap();
+        let task_root = tree.resolve_widget(mount.tasks.handle()).unwrap();
+        let task_body = mount.tasks.body_node(tree).unwrap();
+        let body = tree.get_absolute_paint_rect(task_body).unwrap();
         if rows.iter().flatten().any(|point| point.y < body.y || point.y >= body.bottom()) {
             return;
         }
         let mut cells = Vec::new();
         let mut priority = [None, None];
         let mut second_done = None;
-        let mut nodes = vec![mount.tasks];
+        let mut nodes = vec![task_root];
         while let Some(node) = nodes.pop() {
             let mounted = tree.node(node).unwrap();
             let widget = mounted.widget();
@@ -407,7 +407,11 @@ impl Screen for ObservedTodo {
             return;
         }
         let planner = self.todo.model.borrow();
-        let focused = list.focused_row().map(|id| TaskId(id.raw()));
+        let (focused, priority_sorted, selection) = tree.read_widget(mount.tasks.handle(), |list| (
+            list.focused_row().map(|id| TaskId(id.raw())),
+            list.applied_sort().is_some_and(|sort| !sort.spec.terms.is_empty()),
+            list.selection_count(),
+        )).unwrap();
         let actions = tree.node(mount.actions).unwrap().widget().focusable()
             .then(|| center(tree.get_absolute_paint_rect(mount.actions).unwrap()));
         let observation = Observation {
@@ -417,16 +421,16 @@ impl Screen for ObservedTodo {
             second_task: planner.task(TaskId(1)).unwrap().clone(),
             priority_header: caption(&frame.scene.root, "Priority"),
             priority_popup_option: caption_with_layer(&frame.scene.root, "Low", LAYER_OVERLAY),
-            priority_sorted: list.applied_sort().is_some_and(|sort| !sort.spec.terms.is_empty()),
+            priority_sorted,
             focused,
             current: planner.current(),
             focused_visible: focused.is_some_and(|id| planner.contains_visible(id)),
             focused_completed: focused.and_then(|id| planner.task(id)).map(|task| task.completed),
-            selection: list.selection_count(),
+            selection,
             editor_revision: planner.editor_revision(),
-            table: (tree.widget_id_for_node(mount.tasks).unwrap(),
-                tree.widget_id_for_node(mount.task_body).unwrap(),
-                tree.get_absolute_paint_rect(mount.task_body).unwrap()),
+            table: (tree.widget_id_for_node(task_root).unwrap(),
+                tree.widget_id_for_node(task_body).unwrap(),
+                tree.get_absolute_paint_rect(task_body).unwrap()),
             open_filter: caption(&frame.scene.root, "Open"),
             all_filter: caption(&frame.scene.root, "All"),
             actions,
@@ -980,7 +984,7 @@ fn mounted_todo_completion_column_reorder_lock() {
                 None if !self.initial_sent => None,
                 _ => return,
             };
-            let Some(table) = tree.get_absolute_paint_rect(mount.tasks) else {
+            let Some(table) = tree.get_absolute_paint_rect(tree.resolve_widget(mount.tasks.handle()).unwrap()) else {
                 return;
             };
             let nodes = &frame.scene.root;
@@ -1002,13 +1006,6 @@ fn mounted_todo_completion_column_reorder_lock() {
                 let rect = tree.get_absolute_paint_rect(id)?.translate(-sx, -sy);
                 Some((hit.widget_id, widget.id(), rect, checkbox.is_checked()))
             })();
-            let list = tree
-                .node(mount.tasks)
-                .unwrap()
-                .widget()
-                .as_any()
-                .downcast_ref::<ListView<TaskSource>>()
-                .unwrap();
             let leading_edge = draws_rect(
                 nodes,
                 RectF::new(table.x.floor() + 23.0, table.y, 1.0, 24.0),
@@ -1021,7 +1018,7 @@ fn mounted_todo_completion_column_reorder_lock() {
                     leading_edge,
                     row_title,
                     checkbox,
-                    selection: list.selection_count(),
+                    selection: tree.read_widget(mount.tasks.handle(), ListView::selection_count).unwrap(),
                     completed_count: self.todo.model.borrow().counts().completed,
                     move_arrows: [caption(nodes, "▲"), caption(nodes, "▼")],
                 },

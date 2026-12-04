@@ -17,18 +17,15 @@
 // are realized). Data is synchronous, in-memory, and deterministic
 // (DemoDataSource, SPEC-HAL-188), so the showcase is reproducible across runs.
 
-use std::cell::Cell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use super::ShowcaseScreen;
 use halcyon::core::app::ScreenFrameContext;
+use halcyon::core::composition::{list_view, mount};
 use halcyon::core::layout::FlexParams;
-use halcyon::core::scroll_container::HorizontalScrollLink;
 use halcyon::core::widget_tree::NodeId;
 use halcyon::prelude::*;
 use halcyon::widgets::list_view::ListView;
-use halcyon::widgets::scroll_area::ScrollArea;
 use halcyon::widgets::tabular_view::column::ColumnId;
 use halcyon::widgets::tabular_view::data_adapter::{
     CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource,
@@ -222,21 +219,21 @@ impl ShowcaseScreen {
     pub(super) fn build_list_view(&self, cx: &mut ScreenFrameContext<'_>, parent: NodeId) {
         let source = DemoDataSource::new();
 
-        let mut list_view = ListView::new(source);
+        let mut list_view_value = ListView::new(source);
 
         // Index is pinned left -- fixed during horizontal scroll.
-        let col_index = list_view.add_column_raw(
+        let col_index = list_view_value.add_column_raw(
             "Index",
             Column::new(COL_INDEX_WIDTH).with_scroll_domain(ColumnScrollDomain::PinnedLeft),
         );
-        let col_name = list_view.add_column("Name", COL_NAME_WIDTH);
-        let col_desc = list_view.add_column("Description", COL_DESC_WIDTH);
-        let col_status = list_view.add_column("Status", COL_STATUS_WIDTH);
-        let col_choice = list_view.add_column("Choice", COL_CHOICE_WIDTH);
-        let col_category = list_view.add_column("Category", COL_CATEGORY_WIDTH);
-        list_view.set_column_combo_options(col_choice, choice_options());
+        let col_name = list_view_value.add_column("Name", COL_NAME_WIDTH);
+        let col_desc = list_view_value.add_column("Description", COL_DESC_WIDTH);
+        let col_status = list_view_value.add_column("Status", COL_STATUS_WIDTH);
+        let col_choice = list_view_value.add_column("Choice", COL_CHOICE_WIDTH);
+        let col_category = list_view_value.add_column("Category", COL_CATEGORY_WIDTH);
+        list_view_value.set_column_combo_options(col_choice, choice_options());
 
-        list_view.adapter_mut().source_mut().set_columns(
+        list_view_value.adapter_mut().source_mut().set_columns(
             col_index,
             col_name,
             col_desc,
@@ -245,46 +242,188 @@ impl ShowcaseScreen {
             col_category,
         );
 
-        list_view.set_footer_height(FOOTER_HEIGHT);
+        list_view_value.set_footer_height(FOOTER_HEIGHT);
 
-        // Horizontal scroll link + freeze: header/body move in lockstep.
-        let hscroll_link = HorizontalScrollLink::new();
-        let hscroll_freeze = Rc::new(Cell::new(false));
-        list_view.set_horizontal_scroll_link(hscroll_link.clone(), hscroll_freeze.clone());
+        mount(cx.tree, parent, list_view(list_view_value).with_horizontal_scrollbar(true)
+            .with_flex(FlexParams::flexible(1.0)))
+            .expect("Showcase ListView assembly");
+    }
+}
 
-        // Body + footer share Rc state with the ListView -- create both before
-        // the ListView moves into the tree.
-        let body_widget = list_view.create_body_widget();
-        let footer_widget = list_view.create_footer_widget();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::core::app::{ScreenContext, UiThreadConfig, spawn_ui_thread};
+    use halcyon::core::event::{FusedInputEvent, PointerButton, PointerDevice, RawButtonState, RawInputEvent, WindowId};
+    use halcyon::core::math::{Point, RectF, Size};
+    use halcyon::core::paint::LAYER_OVERLAY;
+    use halcyon::core::scene::{SceneNode, SceneSwapchain};
+    use halcyon::core::widget_tree::{WidgetHandle, WidgetTree};
+    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+    use halcyon::widgets::{combo_box::ComboBox, screen_host::ScreenHost, scroll_area::ScrollArea};
+    use std::{sync::{Arc, mpsc}, time::{Duration, Instant}};
 
-        // ListView fills the tab's content area.
-        let list_view_id = cx.tree.add_child(parent, Box::new(list_view), None, 0);
-        cx.tree.set_flex(list_view_id, FlexParams::flexible(1.0));
+    fn caption(nodes: &[SceneNode], value: &str, overlay: bool) -> Option<Point> {
+        nodes.iter().find_map(|node| match node {
+            SceneNode::Text(text) if text.text == value && (!overlay || text.z_index >= LAYER_OVERLAY) => Some(text.position),
+            SceneNode::RetainedFragment(fragment) => caption(&fragment.children, value, overlay),
+            SceneNode::Clip(clip) => caption(&clip.children, value, overlay),
+            SceneNode::Layer(layer) => caption(&layer.children, value, overlay),
+            SceneNode::Scroll(scroll) => caption(&scroll.children, value, overlay)
+                .map(|p| Point::new(p.x - scroll.offset.0, p.y - scroll.offset.1)),
+            _ => None,
+        })
+    }
 
-        // ScrollArea is the first child of ListView: horizontal scrollbar on,
-        // scroll link + freeze wired so the header tracks body h-scroll.
-        let scroll_area = ScrollArea::new_unwired()
-            .enable_horizontal_scrollbar(true)
-            .with_horizontal_scroll_link(hscroll_link)
-            .with_horizontal_freeze(hscroll_freeze);
-        let scroll_area_id = cx
-            .tree
-            .add_child(list_view_id, Box::new(scroll_area), None, 0);
+    #[derive(Debug)]
+    struct Observation {
+        host: u64,
+        body: u64,
+        rows: usize,
+        residents: usize,
+        viewport: RectF,
+        scroll: (f32, f32),
+        index: Option<Point>,
+        choice: Option<RectF>,
+        delta: Option<Point>,
+        committed: usize,
+    }
 
-        // ListViewBody is the content of the ScrollArea.
-        let body_id = cx
-            .tree
-            .add_child(scroll_area_id, Box::new(body_widget), None, 0);
-
-        // Wire ScrollArea to its content.
-        if let Some(node) = cx.tree.node_mut(scroll_area_id) {
-            if let Some(sa) = node.widget_mut().as_any_mut().downcast_mut::<ScrollArea>() {
-                sa.wire_content(body_id);
-            }
+    struct ObservedList {
+        screen: ShowcaseScreen,
+        scenes: Arc<SceneSwapchain>,
+        outgoing: mpsc::Sender<Observation>,
+        scroll: mpsc::Receiver<(f32, f32)>,
+        host: Option<WidgetHandle<ListView<DemoDataSource>>>,
+    }
+    impl Screen for ObservedList {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget { self.screen.build(cx) }
+        fn take_rebuild_flag(&mut self) -> bool { self.screen.take_rebuild_flag() }
+        fn update(&mut self, tree: &mut WidgetTree) { self.screen.update(tree); }
+        fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+            self.screen.handle_input(event, cx)
         }
+        fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+            self.screen.flush_pending_actions(cx);
+            let (Some(tree), Some(frame)) = (cx.tree.as_deref_mut(), self.scenes.latest()) else { return };
+            if self.host.is_none() {
+                let mut pending = vec![tree.root().unwrap()];
+                while let Some(node) = pending.pop() {
+                    if tree.node(node).unwrap().widget().as_any().is::<ListView<DemoDataSource>>() {
+                        self.host = Some(tree.widget_handle(node).unwrap()); break;
+                    }
+                    pending.extend(tree.children(node));
+                }
+            }
+            let Some(handle) = &self.host else { return };
+            let host = tree.resolve_widget(handle).unwrap();
+            let scroll = tree.children(host)[0];
+            let body = tree.children(scroll)[0];
+            if let Ok((x, y)) = self.scroll.try_recv() {
+                tree.node_mut(scroll).unwrap().widget_mut().as_any_mut()
+                    .downcast_mut::<ScrollArea>().unwrap().scroll_to(x, y);
+                tree.mark_layout_dirty(scroll);
+                return;
+            }
+            if [host, scroll, body].iter().any(|&node| tree.node(node).unwrap().dirty_layout) { return }
+            let area = tree.node(scroll).unwrap().widget().as_any().downcast_ref::<ScrollArea>().unwrap();
+            let offset = (area.horizontal_scroll_offset(), area.visual_scroll_y());
+            let viewport = tree.get_absolute_paint_rect(scroll).unwrap();
+            let mut pending = vec![body]; let mut residents = 0; let mut choice = None;
+            while let Some(node) = pending.pop() {
+                if tree.node(node).unwrap().widget().as_any().is::<ComboBox>() {
+                    residents += 1;
+                    let (x, y) = tree.cumulative_scroll_offset(node);
+                    let rect = tree.get_absolute_paint_rect(node).unwrap().translate(-x, -y);
+                    if rect.y >= viewport.y && rect.bottom() <= viewport.bottom()
+                        && rect.x >= viewport.x && rect.right() <= viewport.right() {
+                        choice = Some(rect);
+                    }
+                }
+                pending.extend(tree.children(node));
+            }
+            let index = caption(&frame.scene.root, "Index", false);
+            let (rows, committed) = tree.update_widget(handle, |list, _| {
+                let count = list.row_count();
+                let adapter = list.adapter_mut(); let source = adapter.source();
+                assert_eq!(count, source.rows.len());
+                (source.rows.len(), source.choice_overrides.len())
+            }).unwrap();
+            let _ = self.outgoing.send(Observation {
+                host: tree.widget_id_for_node(host).unwrap().raw(),
+                body: tree.widget_id_for_node(body).unwrap().raw(), rows, residents, viewport,
+                scroll: offset, index, choice,
+                delta: caption(&frame.scene.root, "Delta", true), committed,
+            });
+        }
+    }
 
-        // Footer is the second child of ListView.
-        cx.tree
-            .add_child(list_view_id, Box::new(footer_widget), None, 0);
+    #[test]
+    fn list_view_recipe_preserves_virtualized_showcase_assembly() {
+        let scenes = SceneSwapchain::new();
+        let (input, events) = mpsc::channel(); let (outgoing, observations) = mpsc::channel();
+        let (scroll, requests) = mpsc::channel();
+        let mut config = UiThreadConfig::new(Theme::light(),
+            Box::new(FontManagerTextEngine::new_with_system_ui()),
+            Constraints::tight(Size::new(1080.0, 660.0)));
+        let observed_scenes = scenes.clone();
+        config.initial_screen = Some(Box::new(move || {
+            let mut screen = ShowcaseScreen::new(); screen.current_section = super::super::Section::ListView;
+            Box::new(ObservedList { screen, scenes: observed_scenes, outgoing, scroll: requests, host: None })
+        }));
+        let worker = spawn_ui_thread(config, || {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0); (tree, root)
+        }, events, scenes);
+        let wait = |label: &str, predicate: &dyn Fn(&Observation) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut last = String::new();
+            loop {
+                let observed = observations.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|e| panic!("expected {label}: {e}; last {last}"));
+                if predicate(&observed) { return observed }
+                last = format!("{observed:?}");
+            }
+        };
+        let wake = || { input.send(RawInputEvent::PointerMoved { window_id: WindowId::PRIMARY,
+            time: Instant::now(), device: PointerDevice::Mouse, position: Point::new(10.0, 10.0), delta: (0.0, 0.0) }).unwrap(); };
+        // Bring the real Choice column into the existing scrollable viewport.
+        scroll.send((50.0, 0.0)).unwrap(); wake();
+        let initial = wait("mounted real Choice window", &|o| o.scroll.0 == 50.0 && o.residents > 0 && o.choice.is_some() && o.index.is_some());
+        assert_eq!(initial.rows, ROW_COUNT);
+        // Legacy fixed-height HTS includes the bottom boundary row; resident
+        // Choice manifests come only from that window (plus any active pin).
+        let bound = (initial.viewport.height / 24.0).ceil() as usize + 2;
+        assert!(initial.residents <= bound, "{} residents for viewport {:?}, bound {bound}", initial.residents, initial.viewport);
+        let identity = (initial.host, initial.body);
+        scroll.send((20.0, 2400.0)).unwrap(); wake();
+        let moved = wait("both axes settled", &|o| o.scroll == (20.0, 2400.0) && o.choice.is_some() && o.index.is_some());
+        assert_eq!((moved.host, moved.body), identity);
+        assert_eq!(moved.index.unwrap().x, initial.index.unwrap().x, "Index stays pinned while linked body/header scroll");
+        let choice = moved.choice.unwrap();
+        assert!((choice.x - initial.choice.unwrap().x - 30.0).abs() < 0.01);
+        assert!(moved.residents <= bound + 1, "bounded manifest plus existing active-editor pin");
+        let click = |p: Point| {
+            let time = Instant::now();
+            input.send(RawInputEvent::PointerMoved { window_id: WindowId::PRIMARY, time,
+                device: PointerDevice::Mouse, position: p, delta: (0.0, 0.0) }).unwrap();
+            for (offset, state) in [(1, RawButtonState::Pressed), (2, RawButtonState::Released)] {
+                input.send(RawInputEvent::PointerButton { window_id: WindowId::PRIMARY,
+                    time: time + Duration::from_millis(offset), device: PointerDevice::Mouse,
+                    button: PointerButton::Primary, state, position: p }).unwrap();
+            }
+        };
+        click(Point::new(choice.right() - 9.0, choice.y + choice.height * 0.5));
+        let opened = wait("actual resident Choice popup", &|o| o.delta.is_some());
+        let option = opened.delta.unwrap(); click(Point::new(option.x + 5.0, option.y + 7.0));
+        let committed = wait("real provider Choice commit", &|o| o.committed == 1 && o.delta.is_none());
+        assert_eq!((committed.host, committed.body), identity);
+        scroll.send((0.0, 0.0)).unwrap(); wake();
+        let restored = wait("restored linked viewport", &|o| o.scroll == (0.0, 0.0));
+        assert_eq!((restored.host, restored.body), identity);
+        assert_eq!(restored.committed, 1);
+        println!("actual Showcase rows {}, resident bound {}, initial/moved/restored {}/{}/{}, host/body {:?}",
+            ROW_COUNT, bound, initial.residents, moved.residents, restored.residents, identity);
+        drop(input); worker.join().unwrap();
     }
 }

@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Closed ListView construction** — Mount a configured ListView through the consumed recipe with its existing ScrollArea, body, footer and shared scroll coordination. TODO uses qualified host/body identity for its precise updates; Showcase retains its virtualized 10,000-row source and resident Choice editors.
 - **Scoped construction results** — Build Flex children with ordinary loops and branches, return named outputs, and preserve explicit sibling placement through recipes. TODO's footer uses named handles; Showcase System Gauges use scoped construction and checked paint-only updates.
 - **Consumed widget composition** — Build ordinary Widget/Flex subtrees with owned tuple recipes and opt-in typed captures. Hello World construction and the complete TODO footer use the new API; footer projection keeps precise paint/layout effects and existing mounts.
 - **Typed widget access** — Capture concrete mounted widgets with `WidgetHandle`, read and update them through checked scoped operations, and report precise retained paint/layout effects. Retired, replaced, foreign and restricted editor targets refuse explicitly. Hello World uses the typed Label handle and settles pending Button activations through its Screen.

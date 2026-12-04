@@ -960,7 +960,7 @@ mod tests {
 
     #[test]
     fn dropdown_sort_third_level_keeps_ids_marks_confirmed_pair_and_emits_once() {
-        use super::super::super::views::tasks::{TaskSource, mount_task_list, sort_key};
+        use super::super::super::views::tasks::{mount_task_list, sort_key};
         use halcyon::core::widget_tree::WidgetTree;
         use halcyon::widgets::list_view::ListView;
         use halcyon::widgets::tabular_view::data_adapter::SortOperation;
@@ -1003,12 +1003,12 @@ mod tests {
                 let model = Rc::new(RefCell::new(Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(Flex::column()), None, 0);
-                let (list, _) = mount_task_list(&mut tree, root, model, |_| {}, |_| {}, |_, _| {}, |_, _, _| {});
-                let list = mounted_mut::<ListView<TaskSource>>(&mut tree, list);
-                let _ = list.request_sort(SortOperation::SetDirection {
+                let list = mount_task_list(&mut tree, root, model, |_| {}, |_| {}, |_, _| {}, |_, _, _| {});
+                let _ = tree.update_widget(list.handle(), |list, _| list.request_sort(SortOperation::SetDirection {
                     key: sort_key(actual_field), direction: actual_direction, additive: false,
-                });
-                let confirmed = list.applied_sort().expect("actual task provider confirms the command");
+                })).unwrap();
+                let confirmed = tree.read_widget(list.handle(), ListView::applied_sort).unwrap()
+                    .expect("actual task provider confirms the command");
                 assert_eq!(confirmed.spec.terms.len(), 1);
                 assert_eq!(confirmed.spec.terms[0].key, sort_key(field));
                 assert_eq!(confirmed.spec.terms[0].direction, direction);

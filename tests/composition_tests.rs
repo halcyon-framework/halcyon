@@ -1,6 +1,6 @@
 //! Public construction API: real external Widgets and ordinary tree ownership.
 
-use halcyon::core::composition::{Mount, MountError, build, flex, mount, widget};
+use halcyon::core::composition::{Mount, MountError, build, flex, list_view, mount, widget};
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::RectF;
 use halcyon::core::rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard};
@@ -11,6 +11,146 @@ use halcyon::widgets::{button::Button, flex::Flex, label::Label};
 use std::any::Any;
 use std::cell::Cell;
 use std::rc::Rc;
+
+use halcyon::core::scroll_link::ScrollAxis;
+use halcyon::widgets::list_view::{ListView, ListViewBody, ListViewFooter};
+use halcyon::widgets::scroll_area::ScrollArea;
+use halcyon::widgets::tabular_view::column::ColumnId;
+use halcyon::widgets::tabular_view::data_adapter::{
+    CellCapabilities, CellValue, DataInvalidationEvent, DataSource, Extent, UniverseMode, ValueState,
+};
+use halcyon::widgets::tabular_view::row::RowId;
+use halcyon::widgets::tabular_view::view_config::{ViewConfigKey, ViewConfigStore};
+
+struct ListSource(Vec<RowId>);
+impl DataSource for ListSource {
+    fn row_ids(&self) -> &[RowId] { &self.0 }
+    fn extent(&self) -> Extent { Extent::Exact(self.0.len()) }
+    fn mode(&self) -> UniverseMode { UniverseMode::Snapshot }
+    fn read_cell(&self, _: RowId, _: ColumnId) -> ValueState<CellValue> {
+        ValueState::Ready(CellValue::String("ordinary value".into()))
+    }
+    fn capabilities(&self, _: RowId, _: ColumnId) -> CellCapabilities {
+        CellCapabilities::default()
+    }
+    fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> { Vec::new() }
+}
+fn configured_list() -> ListView<ListSource> {
+    let mut list = ListView::new(ListSource((0..3).map(|_| RowId::new()).collect()));
+    list.add_column("Value", 240.0);
+    list.set_footer_height(17.0);
+    list
+}
+
+fn list_topology(tree: &WidgetTree, host: NodeId, axis: ScrollAxis) -> NodeId {
+    let children = tree.children(host);
+    assert_eq!(children.len(), 2);
+    let scroll = tree.node(children[0]).unwrap().widget().as_any()
+        .downcast_ref::<ScrollArea>().unwrap();
+    assert_eq!(scroll.supported_scroll_axis(), axis);
+    assert!(tree.node(children[1]).unwrap().widget().as_any().is::<ListViewFooter<ListSource>>());
+    let body = tree.children(children[0]);
+    assert_eq!(body.len(), 1);
+    assert_eq!(scroll.content(), body[0]);
+    assert!(tree.node(body[0]).unwrap().widget().as_any().is::<ListViewBody<ListSource>>());
+    for internal in [children[0], body[0], children[1]] {
+        assert_eq!(tree.node(internal).unwrap().z_order, 0);
+        assert_eq!(tree.node(internal).unwrap().flex, FlexParams::default());
+    }
+    body[0]
+}
+
+#[test]
+fn list_view_recipes_install_exact_closed_roles_with_default_and_explicit_placement() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let (layout, ((), captured)) = mount(&mut tree, root, flex(Flex::column(), (
+        list_view(configured_list()),
+        list_view(configured_list()).with_horizontal_scrollbar(false).with_z_order(-1)
+            .with_flex(FlexParams::fixed(60.0)).capture()
+            .with_horizontal_scrollbar(true).with_z_order(7)
+            .with_flex(FlexParams::flexible(1.0)),
+    )).capture()).unwrap();
+    let layout = tree.resolve_widget(&layout).unwrap();
+    let hosts = tree.children(layout);
+    assert_eq!(tree.node_count(), 10, "no extra runtime/layout nodes");
+    list_topology(&tree, hosts[0], ScrollAxis::Vertical);
+    let body = list_topology(&tree, hosts[1], ScrollAxis::Both);
+    assert_eq!(tree.resolve_widget(captured.handle()), Ok(hosts[1]));
+    assert_eq!(captured.body_node(&tree), Ok(body));
+    assert_eq!(tree.read_widget(captured.handle(), ListView::row_count), Ok(3));
+    assert_eq!(tree.node(hosts[0]).unwrap().flex, FlexParams::default());
+    assert_eq!(tree.node(hosts[0]).unwrap().z_order, 0);
+    assert_eq!(tree.node(hosts[1]).unwrap().flex, FlexParams::flexible(1.0));
+    assert_eq!(tree.node(hosts[1]).unwrap().z_order, 7);
+
+    // The uncaptured builders use the same path and last-call rules too.
+    mount(&mut tree, root, list_view(configured_list()).with_horizontal_scrollbar(true)
+        .with_horizontal_scrollbar(false).with_z_order(9).with_z_order(2)
+        .with_flex(FlexParams::fixed(31.0))).unwrap();
+    let host = tree.children(root)[1];
+    list_topology(&tree, host, ScrollAxis::Vertical);
+    assert_eq!(tree.node(host).unwrap().z_order, 2);
+    assert_eq!(tree.node(host).unwrap().flex, FlexParams::fixed(31.0));
+}
+
+#[test]
+fn list_view_mounts_are_independent_and_reject_retired_original_host_before_live_body() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let (left, right) = mount(&mut tree, root, flex(Flex::row(), build(|scope| {
+        Ok((scope.mount(list_view(configured_list()).capture())?,
+            scope.mount(list_view(configured_list()).capture())?))
+    }))).unwrap();
+    let left_node = tree.resolve_widget(left.handle()).unwrap();
+    let body = left.body_node(&tree).unwrap();
+    // This existing pre-layout replacement API retires the host even when the
+    // old body slot still exists. It is not a new supported role-rewiring path.
+    let body_handle = tree.widget_handle::<ListViewBody<ListSource>>(body).unwrap();
+    tree.replace_widget_only(left_node, Box::new(configured_list()));
+    assert_eq!(tree.resolve_widget(&body_handle), Ok(body));
+    assert_eq!(left.body_node(&tree), Err(WidgetAccessError::RetiredMount));
+    tree.remove_node(left_node);
+    let replacement = mount(&mut tree, root, list_view(configured_list()).capture()).unwrap();
+    assert!(replacement.body_node(&tree).is_ok());
+    assert_eq!(tree.resolve_widget(left.handle()), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(left.body_node(&tree), Err(WidgetAccessError::RetiredMount));
+    assert_eq!(tree.read_widget(right.handle(), ListView::row_count), Ok(3));
+    assert!(right.body_node(&tree).is_ok());
+    let mut other = WidgetTree::new();
+    other.create_root(Box::new(Flex::column()), None, 0);
+    assert!(right.body_node(&other).is_err());
+}
+
+#[test]
+fn list_view_recipe_does_not_finalize_config_or_mutate_on_phase_and_parent_refusal() {
+    struct Store(Rc<Cell<usize>>);
+    impl ViewConfigStore for Store {
+        fn load(&self, _: &ViewConfigKey) -> Option<serde_json::Value> {
+            self.0.set(self.0.get() + 1); None
+        }
+        fn save(&self, _: &ViewConfigKey, _: &serde_json::Value) {}
+        fn clear(&self, _: &ViewConfigKey) {}
+    }
+    let loads = Rc::new(Cell::new(0));
+    let configured = || configured_list().with_view_id("recipe-test")
+        .with_config_store(Box::new(Store(loads.clone())));
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let missing = NodeId(usize::MAX);
+    {
+        let _phase = PaintAuthorityGuard::enter();
+        assert!(matches!(mount(&mut tree, missing, list_view(configured()).capture()),
+            Err(MountError::WrongPhase)));
+    }
+    assert!(matches!(mount(&mut tree, missing, list_view(configured()).capture()),
+        Err(MountError::ParentMissing { .. })));
+    assert_eq!(tree.node_count(), 1);
+    let list = mount(&mut tree, root, list_view(configured()).capture()).unwrap();
+    assert_eq!(loads.get(), 0, "recipe must not finalize configuration");
+    tree.update_widget(list.handle(), |list, _| list.finalize_config()).unwrap();
+    assert_eq!(loads.get(), 1, "existing explicit configuration API remains available");
+}
 
 struct External {
     id: WidgetInternalId,

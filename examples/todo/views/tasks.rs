@@ -2,7 +2,8 @@ use super::super::model::{Planner, Priority, SortField, TaskId};
 use chrono::{Datelike, NaiveDate};
 use halcyon::core::icon::{IconId, IconSize};
 use halcyon::core::math::{Point, RectF};
-use halcyon::core::scroll_container::HorizontalScrollLink;
+use halcyon::core::composition::{ListViewMount, list_view, mount};
+use halcyon::core::layout::FlexParams;
 use halcyon::core::text_engine::GlyphRun;
 use halcyon::core::widget::PaintContext;
 use halcyon::core::widget_tree::{NodeId, WidgetTree};
@@ -21,11 +22,9 @@ use halcyon::widgets::tabular_view::data_adapter::{
 use halcyon::widgets::tabular_view::intent_policy::TabularIntentPolicy;
 use halcyon::widgets::tabular_view::intents::SortDirection;
 use halcyon::widgets::tabular_view::row::RowId;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-
-use super::mount_scroll;
 
 const BASELINE: &str = "due-date";
 const DONE: ColumnId = ColumnId::from_raw(1);
@@ -692,7 +691,7 @@ pub(crate) fn mount_task_list(
     on_inspect: impl Fn(TaskId) + 'static,
     on_completion: impl Fn(TaskId, bool) + 'static,
     on_context: impl Fn(TaskId, Point, Vec<TaskId>) + 'static,
-) -> (NodeId, NodeId) {
+) -> ListViewMount<TaskSource> {
     let source = TaskSource::new(model, on_completion);
     let painter = TaskCellPainter {
         presentation: Rc::clone(&source.presentation),
@@ -732,21 +731,9 @@ pub(crate) fn mount_task_list(
     list.add_column_raw("Due date", Column::with_id(DUE, 120.0));
     list.finalize_config();
 
-    let link = HorizontalScrollLink::new();
-    let freeze = Rc::new(Cell::new(false));
-    list.set_horizontal_scroll_link(link.clone(), Rc::clone(&freeze));
-    let scroll = list
-        .take_body_scroll_area()
-        .enable_horizontal_scrollbar(true)
-        .with_horizontal_scroll_link(link)
-        .with_horizontal_freeze(freeze);
-    let body = list.create_body_widget();
-    let footer = list.create_footer_widget();
-
-    let root = tree.add_child(parent, Box::new(list), None, 0);
-    let body = mount_scroll(tree, root, scroll, Box::new(body));
-    tree.add_child(root, Box::new(footer), None, 0);
-    (root, body)
+    mount(tree, parent, list_view(list).with_horizontal_scrollbar(true)
+        .with_flex(FlexParams::flexible(1.0)).capture())
+        .expect("TODO task ListView assembly")
 }
 
 #[cfg(test)]
