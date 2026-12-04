@@ -3566,12 +3566,7 @@ impl TextField {
                 {
                     return self.handle_event(cx, &Event::Ime(ImeEvent::Cancel), EventPhase::Target);
                 }
-                let revision = self.state.document.version();
-                let handled = self.handle_event(cx, &Event::Ime(ime), EventPhase::Target);
-                if self.state.document.version() != revision {
-                    self.fire_on_change();
-                }
-                handled
+                self.handle_event(cx, &Event::Ime(ime), EventPhase::Target)
             }
             BrowserTextAction::Select { anchor, head } => {
                 if self.state.is_composing()
@@ -5469,6 +5464,9 @@ impl Widget for TextField {
                         if self.layout_dirty.get() {
                             self.rebuild_layout_cache_now(cx.text_engine());
                         }
+                        // The Undo snapshot may predate a silent projection.
+                        let committed_before = self.on_change.is_some()
+                            .then(|| self.state.document.text().to_owned());
                         let boundaries = self.state.layout_cache.boundaries();
                         delegate::perform_ime_commit_insert(
                             self.state.document.content_mut(),
@@ -5478,7 +5476,12 @@ impl Widget for TextField {
                             text,
                         );
                         let timestamp = cx.frame_time_ms();
+                        let changed = committed_before.as_deref()
+                            .is_some_and(|text| text != self.state.document.text());
                         self.record_edit(before, EditKind::ImeCommit, timestamp);
+                        if changed {
+                            self.fire_on_change();
+                        }
                         self.state.document.mark_modified();
                         self.reset_caret_blink(cx);
                         self.layout_dirty.set(true);
@@ -5719,6 +5722,75 @@ impl TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_field_ime_change_native_and_browser_commit_once_by_content() {
+        use crate::core::event_router::browser_text::BrowserTextAction;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use std::{cell::RefCell, rc::Rc};
+        for browser in [false, true] {
+            let changes = Rc::new(RefCell::new(Vec::new()));
+            let output = changes.clone();
+            let mut field = TextField::new().with_text("a");
+            field.set_on_change(move |text| output.borrow_mut().push(text.to_owned()));
+            let mut engine = FontManagerTextEngine::new_with_system_ui();
+            {
+                let mut tree = crate::core::widget_tree::WidgetTree::new();
+                let theme = crate::core::theme::Theme::light();
+                let mut layout = LayoutContext::new(&mut tree, &mut engine, &theme);
+                field.layout(&mut layout, Constraints::tight(Size::new(320.0, 30.0)), &[]);
+            }
+            let mut cx = EventContext::new(TreeWidgetId(1), std::ptr::null_mut(), 1,
+                std::ptr::null_mut(), Some(&mut engine), None, false, false,
+                KeyboardAuthorityMode::Capture);
+            let deliver = |field: &mut TextField, cx: &mut EventContext<'_>, event: ImeEvent| {
+                if browser {
+                    field.handle_browser_text(cx, BrowserTextAction::Composition(event))
+                } else {
+                    field.handle_event(cx, &Event::Ime(event), EventPhase::Target)
+                }
+            };
+            deliver(&mut field, &mut cx, ImeEvent::PreEdit { text: "preedit".into(), cursor: None });
+            deliver(&mut field, &mut cx, ImeEvent::Cancel);
+            assert!(changes.borrow().is_empty());
+            field.state.selection = Selection { anchor: 0, head: 1 };
+            field.state.cursor.pos = 1;
+            deliver(&mut field, &mut cx, ImeEvent::Commit { text: "a".into() });
+            assert!(changes.borrow().is_empty(), "replacement with equal content is silent");
+            field.state.selection = Selection { anchor: 0, head: 1 };
+            deliver(&mut field, &mut cx, ImeEvent::Commit { text: "λ".into() });
+            assert_eq!(&*changes.borrow(), &["λ"]);
+            deliver(&mut field, &mut cx, ImeEvent::Commit { text: String::new() });
+            assert_eq!(changes.borrow().len(), 1);
+            field.config.is_read_only = true;
+            deliver(&mut field, &mut cx, ImeEvent::Commit { text: "denied".into() });
+            field.config.is_read_only = false;
+            field.config.is_enabled = false;
+            deliver(&mut field, &mut cx, ImeEvent::Commit { text: "denied".into() });
+            field.config.is_enabled = true;
+            field.set_text("programmatic");
+            assert_eq!(changes.borrow().len(), 1);
+
+            field.set_text("a");
+            deliver(&mut field, &mut cx, ImeEvent::PreEdit { text: "preedit".into(), cursor: None });
+            field.set_text("b");
+            assert_eq!(field.state.ime_pre_composition_snapshot.as_ref().unwrap().text, "a");
+            assert_eq!(field.state.selection.anchor, field.state.selection.head);
+            deliver(&mut field, &mut cx, ImeEvent::Commit { text: String::new() });
+            assert_eq!(field.text(), "b");
+            assert_eq!(changes.borrow().len(), 1, "silent projection is not a commit change");
+
+            field.set_text("a");
+            deliver(&mut field, &mut cx, ImeEvent::PreEdit { text: "preedit".into(), cursor: None });
+            field.set_text("b");
+            field.state.selection = Selection { anchor: 0, head: 1 };
+            field.state.cursor.pos = 1;
+            deliver(&mut field, &mut cx, ImeEvent::Commit { text: "a".into() });
+            assert_eq!(field.text(), "a");
+            assert_eq!(&*changes.borrow(), &["λ", "a"],
+                "returning to Undo's old bytes still changes this commit's input");
+        }
+    }
 
     #[test]
     fn text_field_caret_demand_stops_after_capture_release() {

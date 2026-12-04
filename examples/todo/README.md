@@ -40,6 +40,25 @@ todo/
 
 Double-click a task or press Enter on the focused row to open its inspector. The form stays on that task while selection and focus move. Actions follows the focused task, and a row context menu uses its captured selection. Ordinary row Escape closes the inspector after editor and popup handling. Filtering out its task also closes it. Both paths preserve unapplied drafts, which return when that task is explicitly opened again.
 
+In current source, each inspector attachment owns a FormBinder with nine typed
+owned-value slots, and Search owns a separate mount-local binder. Field callbacks
+retain only their writer. Name and multiline Notes emit changes through the real
+text editors; Project, Priority, completion, RGB color, civil date, minute estimate
+and tag IDs retain their domain types. Settlement drains a subject-qualified batch,
+then mutates Planner outside the binding guard, with completion last. Apply,
+Cancel and retarget drain first. Failed Apply retains the draft; Cancel consumes
+prior input without replay, and subsequent accepted input can start a new draft.
+
+Retargeting preserves the outer inspector, its scroll/content and GroupBox root,
+while recreating only the inner fields with B's fresh binder and immutable TaskId.
+Old A writers cannot affect B. The same-task form retains unaffected field mounts
+across ordinary edits and completion toggles. Structural reconciliation occurs in
+post-route settlement; retained `Screen::update` neither polls fields nor changes
+the tree structure. See the [inspector source](views/inspector.rs),
+[settlement owner](screens/home.rs) and
+[owned-value guide](../../docs/guide/data-and-update-patterns.md#current-source-receive-owned-form-values).
+These additions are unreleased source APIs, separate from published `0.274.0-beta`.
+
 ## Mounting under an existing App
 
 Import `main.rs` as a Rust module, following the same source-sharing convention as Showcase. Construct `todo::TodoScreen::new()` as an ordinary Screen. Importing the module does not start an App; call `todo::run()` only for the standalone entry. `todo::todo_theme(false)` constructs the example's initial theme.

@@ -44,8 +44,9 @@ then projects a changed count onto the mounted Label. Equal counts do no work.
 The Screen stores `Option<WidgetHandle<Label>>`, not a Label reference. WidgetTree
 owns the Label. Construction captures its handle immediately after installing
 the widget, and a deliberate rebuild captures a new handle. The complete source
-contains the existing `Screen::build` placeholder and rebuild flag; no additional
-Screen integration API is required.
+uses unit-returning `Screen::mount` and its existing rebuild flag, with no
+placeholder widget. The current-source mount hook also retains the legacy
+`build` bridge; neither addition is attributed to the published crate.
 
 The current-source HAL-408 construction API makes that capture part of the
 consumed recipe. The complete example configures its existing Button callback
@@ -128,6 +129,78 @@ Typed access grants state/property access only. It cannot replace a widget Box,
 rewire sealed roles, mutate Layout/Paint, or bypass a composite host's qualified
 editor operations. Internal editor snapshots and changes continue through
 `ScreenContext::with_composite_editors` and `CompositeEditorOwnerContext`.
+
+## Current source: receive owned form values
+
+**Availability: unreleased source API under HAL-207 / HAL-409, added on
+2026-12-04; not present in published `0.274.0-beta`.** See the complete
+[compiled FormBinder consumer](../../src/model/form_binder.rs),
+[TODO inspector](../../examples/todo/views/inspector.rs) and
+[Screen settlement](../../examples/todo/screens/home.rs).
+
+Allocate a typed slot once for each independent input. Give its writer to the
+widget callback, leaving the receive slot with the component. A writer moves an
+owned value into its slot; another write replaces that pending value. Cloning a
+writer does not require the payload to implement `Clone`. No string/numeric
+encoding or type registry is involved. Optional payloads distinguish no input
+(`None` from `take`) from an explicit clear (`Some(None)`).
+
+```rust
+let mut binder = FormBinder::new();
+let name = binder.slot::<String>();
+let writer = name.writer();
+input.set_on_change(move |text| writer.set(text.to_owned()));
+
+// In flush_pending_actions, with the current ScreenContext:
+let mut pending_name = None;
+binder.bind(cx, |values| {
+    pending_name = values.take(&name).expect("this form's name slot");
+});
+// The bind guard is gone. Application mutation may now consume pending_name.
+```
+
+Import `FormBinder` from `halcyon::model::form_binder`; `input` above is the
+component's configured TextField. The complete item example supplies the Screen,
+mount, settlement and retained Label projection. The callback owns only an
+emission sink. Do not capture a model, tree, ScreenContext or mutable subject ID,
+including by wrapping such capabilities in a `'static` payload.
+
+All slots and legacy named accessors in one binder share its existing binding
+exclusion. Writing any same-form slot during `bind` panics on the RefCell borrow
+conflict before changing pending data. This misuse is distinct from the returned
+`WrongForm` error. `take` moves a value once without cloning/comparing it. A foreign
+slot returns `ValueBindingError::WrongForm` before consumption; that is an
+integration error, not empty input. Dropping all slot/writer capabilities
+reclaims the payload, and an old writer cannot bind itself to a successor form.
+Notification does no idle document copying; an application that copies borrowed
+text into a String chooses that explicit input-event cost.
+
+TODO uses nine slots: Name, Project, Priority, Completed, Color, Due date,
+Estimate, Tags and Notes. Date, RGB bytes, tag IDs and integer estimates remain
+their domain types. Search has its own mount-local binder. TextArea emits once
+when an accepted editing operation changes committed text; no-op edits stay
+silent. TextField's new IME rule likewise emits only for a changed commit.
+Programmatic projection, preedit/cancel and navigation do not emit change
+notifications in either editor. Other TextField edit notifications retain their
+existing behavior: an admitted nonempty paste can still notify when it replaces
+a selection with identical text.
+
+The form attaches continuously to one immutable TaskId. Post-route settlement
+drains an owned subject-qualified batch, releases the form boundary, then edits
+Planner. Non-Completed fields settle before Completed can lock them. Apply,
+Cancel and retarget drain first; failed Apply keeps its draft/session. A consumed
+batch cannot recreate a canceled draft, while later accepted input on the same
+attachment can start another draft.
+
+Retargeting A to B keeps the outer form, ScrollArea content, GroupBox root and
+task table, but retires the inner field descendants and A's receiver. B receives
+fresh fields and a fresh binder. Old A writers remain isolated; returning to A
+mounts its retained unapplied draft. Ordinary edits and completion changes on
+the same task keep unaffected field mounts. Projection compares current values
+and reports narrow paint/layout effects; qualified ComboBox synchronization
+still uses `with_composite_editors`. Structural form/action-row changes happen
+at settlement, never in `Screen::update`, and neither input path polls widgets
+to obtain application values.
 
 ## 1. The Consumer Contract
 

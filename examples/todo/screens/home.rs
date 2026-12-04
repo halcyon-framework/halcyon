@@ -19,6 +19,7 @@ use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::{NodeId, WidgetHandle, WidgetTree};
 use halcyon::engines::cell_source::Severity;
 use halcyon::model::dialog::DialogHandle;
+use halcyon::model::form_binder::{FormBinder, ValueSlot};
 use halcyon::prelude::{Button, Flex, Label, TextField};
 use halcyon::runtime::actions::{
     ActionClaim, ActionContinuation, ActionDefinition, ActionExposure, ActionFacts, ActionId,
@@ -57,6 +58,36 @@ mod context_tests {
         Event, EventPhase, KeyCode, KeyEvent, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode,
     };
     use halcyon::core::widget::EventContext;
+
+    fn flush(todo: &mut TodoScreen, cx: &mut ScreenContext<'_>, tree: &mut WidgetTree) {
+        let mut settlement = ScreenContext::new(&mut *cx.app, &mut *cx.screens,
+            &mut *cx.modals, Some(tree));
+        todo.flush_pending_actions(&mut settlement);
+    }
+
+    #[test]
+    fn typed_form_cancel_retires_pending_action_binding_metadata() {
+        let mut todo = TodoScreen::new();
+        let mut app = AppContext::new(todo_theme(false));
+        let (mut screens, mut modals) = (ScreenStack::new(), ModalStack::new());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let id = TaskId(1);
+        todo.inspected = Some(id);
+        assert!(todo.model.borrow_mut().edit(id, Edit::Title("Initial draft".into())));
+        { let mut cx = ScreenFrameContext { app: &mut app, tree: &mut tree, parent_node: root };
+          let _ = todo.build(&mut cx); }
+        let retired = todo.mounted.as_ref().unwrap().new_inspector_commands.unwrap();
+        let form = todo.mounted.as_ref().unwrap().inspector.as_ref().unwrap().root;
+        let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+        todo.settle(&mut cx, Intent::Cancel(id));
+        todo.flush_pending_actions(&mut cx);
+        let mounted = todo.mounted.as_ref().unwrap();
+        assert!(mounted.new_inspector_commands.is_none());
+        assert_eq!(mounted.inspector.as_ref().unwrap().root, form);
+        assert!(retired.into_iter().all(|node| cx.tree.as_deref().unwrap().node(node).is_none()));
+        assert!(!todo.model.borrow().has_draft(id));
+    }
 
     #[test]
     fn footer_recipes_preserve_live_handles_counts_projection_and_wrap() {
@@ -196,6 +227,8 @@ mod context_tests {
         { let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
           todo.settle(&mut cx, Intent::Inspect(task)); }
         todo.model.borrow_mut().edit(task, Edit::Title("Retained draft".into()));
+        { let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+          todo.flush_pending_actions(&mut cx); }
         todo.update(&mut tree);
         let draft = todo.model.borrow().draft(task).unwrap().clone();
         let mount = todo.mounted.as_ref().unwrap();
@@ -373,10 +406,10 @@ mod context_tests {
         let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
         let (inspected, focused) = (TaskId(1), TaskId(9));
         todo.settle(&mut cx, Intent::Select(inspected));
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
         todo.settle(&mut cx, Intent::Inspect(inspected));
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         let form = todo.mounted.as_ref().unwrap().inspector.as_ref().unwrap().root;
         {
             let mut model = todo.model.borrow_mut();
@@ -385,7 +418,7 @@ mod context_tests {
             assert!(model.edit(focused, Edit::Estimate(23)));
         }
         todo.settle(&mut cx, Intent::Select(focused));
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         assert_eq!(todo.inspected, Some(inspected));
         assert_eq!(todo.mounted.as_ref().unwrap().inspector.as_ref().unwrap().root, form);
         let focused_draft = todo.model.borrow().draft(focused).unwrap().clone();
@@ -406,28 +439,28 @@ mod context_tests {
         assert!(todo.model.borrow_mut().edit(inspected, Edit::Completed(false)));
         let draft = todo.model.borrow().draft(inspected).unwrap().clone();
         let title = todo.model.borrow().task(focused).unwrap().title.clone();
-        let search = todo.mounted.as_ref().unwrap().search;
-        mounted_mut::<TextField>(&mut tree, search).set_text(&title);
-        todo.update(&mut tree);
+        let search = todo.mounted.as_ref().unwrap().search_value.writer();
+        search.set(title);
+        flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.inspected.is_none());
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
         assert_eq!(todo.model.borrow().draft(inspected), Some(&draft));
-        mounted_mut::<TextField>(&mut tree, search).set_text("");
-        todo.update(&mut tree);
+        search.set(String::new());
+        flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
         todo.settle(&mut cx, Intent::Inspect(inspected));
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         todo.settle(&mut cx, Intent::ClearCurrent);
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.inspected.is_none());
         assert_eq!(todo.model.borrow().draft(inspected), Some(&draft));
         todo.settle(&mut cx, Intent::Select(inspected));
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
         todo.settle(&mut cx, Intent::Inspect(inspected));
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.model.borrow_mut().delete(inspected));
-        todo.update(&mut tree);
+        flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.inspected.is_none());
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
     }
@@ -443,7 +476,6 @@ enum Intent {
     NewTask,
     Created(bool),
     RowCompleted(bool),
-    InspectorCompleted(TaskId, bool),
     Apply(TaskId),
     Cancel(TaskId),
     RowContext(TaskId, Point, Vec<TaskId>),
@@ -459,7 +491,10 @@ struct FooterMounts {
 
 struct Mounted {
     actions: NodeId,
+    #[cfg(test)]
     search: NodeId,
+    search_binder: FormBinder,
+    search_value: ValueSlot<String>,
     counts: [WidgetHandle<LabelValueReadout>; 4],
     sort: NodeId,
     theme: NodeId,
@@ -505,9 +540,9 @@ impl Mounted {
         tree: &mut WidgetTree,
         model: &Rc<RefCell<Planner>>,
         current: Option<TaskId>,
-        intents: &Rc<RefCell<Vec<Intent>>>,
     ) {
         let Some(id) = current else {
+            self.new_inspector_commands = None;
             if let Some(inspector) = self.inspector.take() {
                 tree.replace_widget_only(self.task_region, Box::new(Flex::column()));
                 tree.remove_node(inspector.root);
@@ -518,10 +553,7 @@ impl Mounted {
         // Change the layout owner around the task list. The list and its
         // scrolling and selection owners keep their original nodes.
         let inspector = self.inspector.get_or_insert_with(|| {
-            let completion_intents = Rc::clone(intents);
-            let inspector = TaskForm::mount(tree, self.task_region, model, id, move |id, value| {
-                completion_intents.borrow_mut().push(Intent::InspectorCompleted(id, value));
-            });
+            let inspector = TaskForm::mount(tree, self.task_region, model, id);
             let ratio = Rc::clone(&self.task_split_ratio);
             let split = SplitPane::horizontal(self.task_pane, inspector.root)
                 .with_compact_gutter(true)
@@ -533,8 +565,14 @@ impl Mounted {
             tree.replace_widget_only(self.task_region, Box::new(split));
             inspector
         });
-        inspector.project(tree, model, id);
-        if let Some(nodes) = inspector.project_actions(tree, model.borrow().has_draft(id), || {
+        if inspector.project(tree, model, id) {
+            self.new_inspector_commands = None;
+        }
+        let has_draft = model.borrow().has_draft(id);
+        if !has_draft {
+            self.new_inspector_commands = None;
+        }
+        if let Some(nodes) = inspector.project_actions(tree, has_draft, || {
             [Button::with_text("Apply"), Button::with_text("Cancel")]
         }) {
             self.new_inspector_commands = Some(nodes);
@@ -546,8 +584,6 @@ impl Mounted {
         tree: &mut WidgetTree,
         model: &Rc<RefCell<Planner>>,
         status: &str,
-        intents: &Rc<RefCell<Vec<Intent>>>,
-        inspected: &mut Option<TaskId>,
     ) -> bool {
         let mut project_changed = false;
         let project_key = mounted_mut::<TreeView>(tree, self.projects)
@@ -562,24 +598,28 @@ impl Mounted {
             }
         }
 
+        let focused_row = tree.read_widget(self.tasks.handle(), ListView::focused_row)
+            .expect("current TODO task ListView focus");
+        let selected = tree.read_widget(self.tasks.handle(), ListView::selection_count)
+            .expect("current TODO task selection");
         let mut planner = model.borrow_mut();
         if planner.current().is_none()
-            && let Some(row) = tree.read_widget(self.tasks.handle(), ListView::focused_row)
-                .expect("current TODO task ListView focus")
+            && let Some(row) = focused_row
         {
             // A filter can clear current while the list keeps its focus. Select only admits visible tasks.
             planner.select(TaskId(row.raw()));
         }
         let selection_available = planner.current().is_some();
+        let version = planner.order_input_revision();
+        let counts = planner.counts();
+        let matching = planner.matching_count();
+        drop(planner);
+
         if self.selection_available != selection_available {
             self.selection_available = selection_available;
             tree.request_widget_enabled(self.actions, selection_available)
                 .expect("mounted DropdownMenu supports ordinary availability");
         }
-        let version = planner.order_input_revision();
-        let counts = planner.counts();
-        let matching = planner.matching_count();
-        drop(planner);
 
         if self.order_input != version {
             self.order_input = version;
@@ -596,10 +636,6 @@ impl Mounted {
             tree.mark_layout_dirty(body);
         }
 
-        if inspected.is_some_and(|id| !model.borrow().contains_visible(id)) {
-            *inspected = None;
-        }
-        self.project_inspector(tree, model, *inspected, intents);
         for (handle, value) in self.counts.iter().zip([
             counts.total,
             counts.today,
@@ -621,8 +657,6 @@ impl Mounted {
                 effects.invalidate_paint();
             }
         }).expect("current TODO footer progress mount");
-        let selected = tree.read_widget(self.tasks.handle(), ListView::selection_count)
-            .expect("current TODO task selection");
         let mut selection = if selected == 1 {
             "1 task selected".into()
         } else {
@@ -709,15 +743,18 @@ impl TodoScreen {
         cx.push_toast(self.status.clone(), 4200, None);
     }
 
-    fn capture_edits(&mut self, tree: &mut WidgetTree) {
-        let Some(mount) = &self.mounted else { return };
+    fn drain_values(&mut self, cx: &ScreenContext<'_>) {
+        let Some(mount) = &mut self.mounted else { return };
+        let mut query = None;
+        mount.search_binder.bind(cx, |values| {
+            query = values.take(&mount.search_value).expect("mounted search slot");
+        });
+        let edits = mount.inspector.as_mut().map(|form| form.drain(cx));
+        // No form boundary or widget borrow overlaps application mutation.
         let mut model = self.model.borrow_mut();
-        if let Some(inspector) = &mount.inspector {
-            inspector.capture_edits(tree, &mut model);
-        }
-        let text = mounted_mut::<TextField>(tree, mount.search).text();
-        if model.filters().query != text {
-            model.filter(|filters| filters.query = text.into());
+        if let Some(edits) = edits { edits.apply(&mut model); }
+        if let Some(query) = query && model.filters().query != query {
+            model.filter(|filters| filters.query = query);
             self.status.clear();
         }
     }
@@ -869,6 +906,7 @@ impl TodoScreen {
     }
 
     fn settle(&mut self, cx: &mut ScreenContext<'_>, intent: Intent) {
+        self.drain_values(cx);
         match intent {
             Intent::Status(status) => {
                 self.status.clear();
@@ -927,9 +965,6 @@ impl TodoScreen {
                     "Task reopened."
                 }
                 .into();
-            }
-            Intent::InspectorCompleted(id, value) => {
-                self.model.borrow_mut().edit(id, Edit::Completed(value));
             }
             Intent::Apply(id) => {
                 let result = self.model.borrow_mut().apply(id);
@@ -997,8 +1032,11 @@ impl TodoScreen {
     }
 
     fn project_settled_inspector(&mut self, cx: &mut ScreenContext<'_>) {
+        if self.inspected.is_some_and(|id| !self.model.borrow().contains_visible(id)) {
+            self.inspected = None;
+        }
         if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
-            mount.project_inspector(tree, &self.model, self.inspected, &self.intents);
+            mount.project_inspector(tree, &self.model, self.inspected);
         }
     }
 
@@ -1081,6 +1119,7 @@ impl Screen for TodoScreen {
     fn execute_action(
         &mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject,
     ) -> ActionOutcome {
+        self.drain_values(cx);
         let outcome = if NEW_TASK.arguments(request).is_some() {
             self.settle(cx, Intent::NewTask);
             ActionOutcome::Handled
@@ -1114,6 +1153,7 @@ impl Screen for TodoScreen {
     fn complete_action(
         &mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject,
     ) -> ActionOutcome {
+        self.drain_values(cx);
         if DELETE.arguments(request).is_none() {
             return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
         }
@@ -1151,9 +1191,13 @@ impl Screen for TodoScreen {
             .mount(tree, root);
         tree.set_flex(toolbar.toolbar, FlexParams::new(0.0, 0.0, 0.0));
         let toolbar = toolbar.content;
-        let search = TextField::new()
+        let search_binder = FormBinder::new();
+        let search_value = search_binder.slot();
+        let search_writer = search_value.writer();
+        let mut search = TextField::new()
             .with_placeholder("Search tasks")
             .with_text(self.model.borrow().filters().query.as_str());
+        search.set_on_change(move |text| search_writer.set(text.to_owned()));
         let search = tree.add_child(toolbar, Box::new(search), None, 0);
         tree.set_flex(search, FlexParams::fixed(180.0));
         let status = segments(&["All", "Open", "Completed"], 0, &self.intents, |i| {
@@ -1297,7 +1341,10 @@ impl Screen for TodoScreen {
 
         let mut mounted = Mounted {
             actions,
+            #[cfg(test)]
             search,
+            search_binder,
+            search_value,
             counts,
             sort,
             theme,
@@ -1317,7 +1364,8 @@ impl Screen for TodoScreen {
             matches,
             status,
         };
-        mounted.project(tree, &self.model, &self.status, &self.intents, &mut self.inspected);
+        mounted.project(tree, &self.model, &self.status);
+        mounted.project_inspector(tree, &self.model, self.inspected);
         self.mounted = Some(mounted);
         self.project_menus(tree, Some(cx.app));
         &mut self.placeholder
@@ -1343,9 +1391,8 @@ impl Screen for TodoScreen {
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         self.action_provider = cx.action_provider();
-        if let Some(tree) = cx.tree.as_deref_mut() {
-            self.capture_edits(tree);
-        }
+        self.drain_values(cx);
+        self.model.borrow_mut().set_today(Local::now().date_naive());
         self.settle_delete(cx);
         self.settle_menu(cx);
         let pending = std::mem::take(&mut *self.intents.borrow_mut());
@@ -1354,8 +1401,9 @@ impl Screen for TodoScreen {
         }
         self.settle_task_context(cx);
         if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
-            mount.project(tree, &self.model, &self.status, &self.intents, &mut self.inspected);
+            mount.project(tree, &self.model, &self.status);
         }
+        self.project_settled_inspector(cx);
         self.retire_stale_context(cx);
         if let Some(tree) = cx.tree.as_deref_mut() {
             if let Some(nodes) = self.mounted.as_mut().and_then(|mount| mount.new_inspector_commands.take()) {
@@ -1369,8 +1417,8 @@ impl Screen for TodoScreen {
         }
         if let Some(form) = self
             .mounted
-            .as_ref()
-            .and_then(|mount| mount.inspector.as_ref())
+            .as_mut()
+            .and_then(|mount| mount.inspector.as_mut())
         {
             form.sync_choices(cx)
                 .expect("live task form choices synchronize at the post-route owner boundary");
@@ -1379,10 +1427,8 @@ impl Screen for TodoScreen {
     }
 
     fn update(&mut self, tree: &mut WidgetTree) {
-        self.capture_edits(tree);
-        self.model.borrow_mut().set_today(Local::now().date_naive());
         if let Some(mount) = &mut self.mounted {
-            mount.project(tree, &self.model, &self.status, &self.intents, &mut self.inspected);
+            mount.project(tree, &self.model, &self.status);
         }
         self.project_menus(tree, None);
     }

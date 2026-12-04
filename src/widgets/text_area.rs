@@ -206,6 +206,7 @@ impl Default for TextAreaState {
 /// - Enter key for newlines
 pub struct TextArea {
     id: WidgetInternalId,
+    on_change: Option<Box<dyn FnMut(&str)>>,
     state: TextAreaState,
     focused: bool,
     caret_animation_demand: Option<bool>,
@@ -398,6 +399,7 @@ impl TextArea {
     pub fn new() -> Self {
         Self {
             id: WidgetInternalId::new(),
+            on_change: None,
             state: TextAreaState::new(),
             focused: false,
             caret_animation_demand: None,
@@ -487,6 +489,21 @@ impl TextArea {
 
     pub fn text(&self) -> &str {
         self.state.document.text()
+    }
+
+    /// Observe accepted user changes to committed text, once per changed edit.
+    ///
+    /// Preedit, navigation, denied/no-op edits and programmatic text assignment
+    /// do not emit. The borrowed text is valid only during the callback; copy
+    /// owned data into a form writer rather than capturing application owners.
+    pub fn set_on_change<F: FnMut(&str) + 'static>(&mut self, f: F) {
+        self.on_change = Some(Box::new(f));
+    }
+
+    fn fire_on_change(&mut self) {
+        if let Some(callback) = &mut self.on_change {
+            callback(self.state.document.text());
+        }
     }
 
     #[cfg(any(target_arch = "wasm32", test))]
@@ -588,6 +605,17 @@ impl TextArea {
     }
 
     fn record_edit(&mut self, before: EditSnapshot, kind: EditKind, timestamp_ms: u64) {
+        let changed = self.on_change.is_some() && before.text != self.state.document.text();
+        self.record_edit_with_change(before, kind, timestamp_ms, changed);
+    }
+
+    fn record_edit_with_change(
+        &mut self,
+        before: EditSnapshot,
+        kind: EditKind,
+        timestamp_ms: u64,
+        changed: bool,
+    ) {
         delegate::record_edit(
             &mut self.state.undo_history,
             self.state.document.text(),
@@ -597,9 +625,14 @@ impl TextArea {
             kind,
             timestamp_ms,
         );
+        if changed {
+            self.fire_on_change();
+        }
     }
 
     fn perform_undo(&mut self, cx: &mut EventContext) -> bool {
+        let before = (self.on_change.is_some() && self.state.undo_history.can_undo())
+            .then(|| self.text().to_owned());
         let performed = delegate::perform_undo(
             &mut self.state.ime_pre_composition_snapshot,
             &mut self.state.undo_history,
@@ -609,6 +642,9 @@ impl TextArea {
             &self.layout_dirty,
         );
         if performed {
+            if before.as_deref().is_some_and(|text| text != self.text()) {
+                self.fire_on_change();
+            }
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
@@ -621,6 +657,8 @@ impl TextArea {
     }
 
     fn perform_redo(&mut self, cx: &mut EventContext) -> bool {
+        let before = (self.on_change.is_some() && self.state.undo_history.can_redo())
+            .then(|| self.text().to_owned());
         let performed = delegate::perform_redo(
             &mut self.state.ime_pre_composition_snapshot,
             &mut self.state.undo_history,
@@ -630,6 +668,9 @@ impl TextArea {
             &self.layout_dirty,
         );
         if performed {
+            if before.as_deref().is_some_and(|text| text != self.text()) {
+                self.fire_on_change();
+            }
             self.state.document.mark_modified();
             // INV-TEXT-GEOM-PHASE: Mark cache stale after document mutation
             self.layout_dirty.set(true);
@@ -3434,6 +3475,10 @@ impl Widget for TextArea {
                         if self.layout_dirty.get() {
                             self.rebuild_layout_cache_now(cx.text_engine());
                         }
+                        // Undo may start at preedit, before a silent projection.
+                        // Notification compares only this admitted commit's text.
+                        let committed_before = self.on_change.is_some()
+                            .then(|| self.state.document.text().to_owned());
                         let boundaries = self.state.layout_cache.boundaries();
                         delegate::perform_ime_commit_insert(
                             self.state.document.content_mut(),
@@ -3443,7 +3488,9 @@ impl Widget for TextArea {
                             text,
                         );
                         let timestamp = cx.frame_time_ms();
-                        self.record_edit(before, EditKind::ImeCommit, timestamp);
+                        let changed = committed_before.as_deref()
+                            .is_some_and(|text| text != self.state.document.text());
+                        self.record_edit_with_change(before, EditKind::ImeCommit, timestamp, changed);
                         self.state.document.mark_modified();
                         self.layout_dirty.set(true);
                         self.state.layout_cache.mark_stale();
@@ -4164,6 +4211,118 @@ mod tests {
     use crate::core::theme::Theme;
 
     #[test]
+    fn text_area_change_edit_history_clipboard_and_programmatic_boundaries() {
+        use crate::core::event::{Modifiers, PhysicalKeyCode, TextInputEvent};
+        use crate::platform::{clipboard::Clipboard, font_manager_text_engine::FontManagerTextEngine};
+        use std::{cell::RefCell, rc::Rc};
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let output = changes.clone();
+        let mut area = TextArea::new().with_text("ab");
+        area.set_on_change(move |text| output.borrow_mut().push(text.to_owned()));
+        let mut engine = FontManagerTextEngine::new_with_system_ui();
+        layout_text_area(&mut area, &mut engine, Constraints::tight(Size::new(320.0, 100.0)));
+        let mut clipboard = Clipboard::new().expect("existing clipboard transport");
+        clipboard.use_memory_transport_for_test("paste\nλ");
+        let mut cx = EventContext::new(TreeWidgetId(1), std::ptr::null_mut(), 1,
+            &mut clipboard, Some(&mut engine), None, false, false, KeyboardAuthorityMode::Capture);
+        let input = |text: &str, modifiers| Event::Text(TextInputEvent { text: text.into(), modifiers });
+        let key = |code| Event::Key(KeyEvent { key_code: code, physical_key: PhysicalKeyCode::Unknown,
+            is_down: true, is_repeat: false, modifiers: Modifiers::default(), text: None });
+        area.handle_event(&mut cx, &key(KeyCode::Left), EventPhase::Target);
+        assert!(changes.borrow().is_empty());
+        area.handle_event(&mut cx, &input("x", Modifiers::default()), EventPhase::Target);
+        assert_eq!(&*changes.borrow(), &["xab"]);
+        area.handle_event(&mut cx, &key(KeyCode::Enter), EventPhase::Target);
+        assert_eq!(changes.borrow().last().unwrap(), "x\nab");
+        area.handle_event(&mut cx, &key(KeyCode::Backspace), EventPhase::Target);
+        assert_eq!(changes.borrow().last().unwrap(), "xab");
+        area.handle_event(&mut cx, &key(KeyCode::Delete), EventPhase::Target);
+        assert_eq!(changes.borrow().last().unwrap(), "xb");
+        let command = Modifiers { meta: cfg!(target_os = "macos"), ctrl: !cfg!(target_os = "macos"), ..Modifiers::default() };
+        area.handle_event(&mut cx, &input("a", command), EventPhase::Target);
+        area.handle_event(&mut cx, &input("v", command), EventPhase::Target);
+        assert_eq!(changes.borrow().last().unwrap(), "paste\nλ");
+        area.handle_event(&mut cx, &input("a", command), EventPhase::Target);
+        area.handle_event(&mut cx, &input("x", command), EventPhase::Target);
+        assert_eq!(changes.borrow().last().unwrap(), "");
+        let count = changes.borrow().len();
+        area.handle_event(&mut cx, &input("z", command), EventPhase::Target);
+        assert_eq!(changes.borrow().last().unwrap(), "paste\nλ");
+        area.handle_event(&mut cx, &input("z", Modifiers { shift: true, ..command }), EventPhase::Target);
+        assert_eq!(changes.borrow().last().unwrap(), "");
+        assert_eq!(changes.borrow().len(), count + 2);
+        area.handle_event(&mut cx, &key(KeyCode::Backspace), EventPhase::Target);
+        area.handle_event(&mut cx, &key(KeyCode::Delete), EventPhase::Target);
+        area.handle_event(&mut cx, &input("", Modifiers::default()), EventPhase::Target);
+        assert_eq!(changes.borrow().len(), count + 2);
+        area.config.is_read_only = true;
+        area.handle_event(&mut cx, &input("denied", Modifiers::default()), EventPhase::Target);
+        area.config.is_read_only = false;
+        area.config.is_enabled = false;
+        area.handle_event(&mut cx, &input("denied", Modifiers::default()), EventPhase::Target);
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(crate::widgets::flex::Flex::column()), None, 0);
+        area.set_text("programmatic", &mut tree, root);
+        assert_eq!(changes.borrow().len(), count + 2);
+        assert_eq!(TextArea::new().with_text("initial").text(), "initial");
+    }
+
+    #[test]
+    fn text_area_change_native_and_browser_ime_and_selection_replacement() {
+        use crate::core::event_router::browser_text::BrowserTextAction;
+        use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+        use std::{cell::RefCell, rc::Rc};
+        for browser in [false, true] {
+            let changes = Rc::new(RefCell::new(Vec::new()));
+            let output = changes.clone();
+            let mut area = TextArea::new().with_text("a");
+            area.set_on_change::<_>(move |text| output.borrow_mut().push(text.to_owned()));
+            let mut engine = FontManagerTextEngine::new_with_system_ui();
+            layout_text_area(&mut area, &mut engine, Constraints::tight(Size::new(320.0, 100.0)));
+            let mut cx = EventContext::new(TreeWidgetId(1), std::ptr::null_mut(), 1,
+                std::ptr::null_mut(), Some(&mut engine), None, false, false, KeyboardAuthorityMode::Capture);
+            let deliver = |area: &mut TextArea, cx: &mut EventContext<'_>, event: ImeEvent| {
+                if browser { area.handle_browser_text(cx, BrowserTextAction::Composition(event)) }
+                else { area.handle_event(cx, &Event::Ime(event), EventPhase::Target) }
+            };
+            deliver(&mut area, &mut cx, ImeEvent::PreEdit { text: "preedit".into(), cursor: None });
+            deliver(&mut area, &mut cx, ImeEvent::Cancel);
+            assert!(changes.borrow().is_empty());
+            area.state.selection = Selection { anchor: 0, head: 1 };
+            area.state.cursor.pos = 1;
+            deliver(&mut area, &mut cx, ImeEvent::Commit { text: "a".into() });
+            assert!(changes.borrow().is_empty());
+            area.state.selection = Selection { anchor: 0, head: 1 };
+            deliver(&mut area, &mut cx, ImeEvent::Commit { text: "λ\nβ".into() });
+            assert_eq!(&*changes.borrow(), &["λ\nβ"]);
+            deliver(&mut area, &mut cx, ImeEvent::Commit { text: String::new() });
+            assert_eq!(changes.borrow().len(), 1);
+
+            let mut projection_tree = WidgetTree::new();
+            let projection_root = projection_tree.create_root(
+                Box::new(crate::widgets::flex::Flex::column()), None, 0);
+            area.set_text("a", &mut projection_tree, projection_root);
+            deliver(&mut area, &mut cx, ImeEvent::PreEdit { text: "preedit".into(), cursor: None });
+            area.set_text("b", &mut projection_tree, projection_root);
+            assert_eq!(area.state.ime_pre_composition_snapshot.as_ref().unwrap().text, "a");
+            assert_eq!(area.state.selection.anchor, area.state.selection.head);
+            deliver(&mut area, &mut cx, ImeEvent::Commit { text: String::new() });
+            assert_eq!(area.text(), "b");
+            assert_eq!(changes.borrow().len(), 1, "silent projection is not a commit change");
+
+            area.set_text("a", &mut projection_tree, projection_root);
+            deliver(&mut area, &mut cx, ImeEvent::PreEdit { text: "preedit".into(), cursor: None });
+            area.set_text("b", &mut projection_tree, projection_root);
+            area.state.selection = Selection { anchor: 0, head: 1 };
+            area.state.cursor.pos = 1;
+            deliver(&mut area, &mut cx, ImeEvent::Commit { text: "a".into() });
+            assert_eq!(area.text(), "a");
+            assert_eq!(&*changes.borrow(), &["λ\nβ", "a"],
+                "returning to Undo's old bytes still changes this commit's input");
+        }
+    }
+
+    #[test]
     fn text_area_caret_demand_settles_after_release_without_stalling_scroll() {
         use crate::core::app::{FrameReason, FrameTime, RetainedSceneTestHarness};
         use crate::core::event::{
@@ -4296,7 +4455,8 @@ mod tests {
                 for text in &texts {
                     assert_eq!(text.font_size, theme.typography.input_font_size);
                     assert_eq!(text.color, theme.colors.typography.primary.into());
-                    assert_eq!(text.z_index, LAYER_CONTENT + 2);
+                    // The existing stock mechanical input bands precede glyphs.
+                    assert_eq!(text.z_index, LAYER_CONTENT + 5);
                     assert!(text.backgrounds.is_empty());
                 }
                 for caret in carets {
@@ -4604,7 +4764,7 @@ mod tests {
 
     fn layout_text_area(
         text_area: &mut TextArea,
-        engine: &mut NonFiniteMetricsEngine,
+        engine: &mut dyn TextEngine,
         constraints: Constraints,
     ) -> LayoutResult {
         let mut tree = WidgetTree::new();

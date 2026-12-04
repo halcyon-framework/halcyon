@@ -927,6 +927,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     click(label_hit(changed.priority_header.unwrap()));
     let sorted = wait("ordinary Priority header sort", &|state| state.priority_sorted && state.priority[1].is_some());
     let wheel_point = center(sorted.table.2);
+    let mut notes_target = None;
     for (delta, visible, label) in [
         (-1400.0, false, "scroll away from the edited task"),
         (1400.0, true, "scroll back to the same edited task"),
@@ -942,7 +943,55 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         if let Some(choice) = &state.priority[1] {
             assert_eq!(choice.value, "Low");
         }
+        notes_target = Some(state);
     }
+
+    let restored = notes_target.unwrap();
+    assert!(restored.rows[1].is_some());
+    row(restored.rows[1].unwrap());
+    let notes_form = wait_form("Notes attached to the actual subject", &|form| form.draft.id == TaskId(1));
+    let before_notes = notes_form.form.as_ref().unwrap().draft.notes.clone();
+    let scroll_notes = |form: &Form| {
+        let time = clock.get() + Duration::from_millis(250);
+        let point = Point::new(form.viewport.x + 8.0, form.viewport.y + 10.0);
+        send(vec![RawInputEvent::PointerWheel {
+            window_id: WindowId::PRIMARY, time, device: PointerDevice::Mouse,
+            delta: WheelDelta::Pixels(0.0, -1000.0), position: point,
+        }], time, point);
+    };
+    scroll_notes(notes_form.form.as_ref().unwrap());
+    let reachable = wait_form("reachable Notes and actions", &|form| {
+        center(form.notes).y >= form.viewport.y && center(form.notes).y < form.viewport.bottom()
+            && form.action_hits
+    });
+    let owners = reachable.form.as_ref().unwrap().fields.iter()
+        .map(|field| (field.owner, field.instance)).collect::<Vec<_>>();
+    click(center(reachable.form.as_ref().unwrap().notes));
+    text(" typed first");
+    key(KeyCode::Enter, PhysicalKeyCode::Enter);
+    text("typed second");
+    let edited = wait_form("multiline Notes reaches the subject draft", &|form| {
+        form.draft.notes.contains("typed first\ntyped second") && form.action_hits
+    });
+    let edited = edited.form.unwrap();
+    assert_eq!(edited.fields.iter().map(|field| (field.owner, field.instance))
+        .collect::<Vec<_>>(), owners, "accepted Notes input preserves current mounts");
+    assert_eq!(edited.committed.notes, before_notes);
+    click(center(edited.actions.unwrap()[1]));
+    let cancelled = wait_form("Notes Cancel consumes the batch without replay", &|form| {
+        form.draft.notes == before_notes && form.actions.is_none()
+    });
+    click(center(cancelled.form.as_ref().unwrap().notes));
+    text(" applied notes");
+    let pending_notes = wait_form("new Notes input on the same session", &|form| {
+        form.draft.notes.contains("applied notes") && form.action_hits
+    });
+    let notes_value = pending_notes.form.as_ref().unwrap().draft.notes.clone();
+    click(center(pending_notes.form.as_ref().unwrap().actions.unwrap()[0]));
+    let applied_notes = wait_form("Notes Apply publishes the exact owned value", &|form| {
+        form.committed.notes == notes_value && form.actions.is_none()
+    });
+    assert_eq!(applied_notes.form.unwrap().draft.notes, notes_value);
 
     println!(
         "TODO inspector viewports {:?} and {:?}; field scroll {}; reachable action and indicator rects {:?} below Notes {:?}",
