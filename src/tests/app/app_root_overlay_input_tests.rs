@@ -3988,14 +3988,33 @@
         }
     }
 
+    struct MountedActivationBase {
+        placeholder: ScreenHost,
+        activations: Rc<Cell<u32>>,
+    }
+
+    impl Screen for MountedActivationBase {
+        fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+            cx.mount_child(Box::new(ActivatingWidget::new(Rc::clone(&self.activations))));
+            &mut self.placeholder
+        }
+
+        fn take_rebuild_flag(&mut self) -> bool { false }
+    }
+
+    fn mount_activation_base(app: &mut AppRoot, tree: &mut WidgetTree, activations: Rc<Cell<u32>>) -> TreeWidgetId {
+        app.push_screen(Box::new(MountedActivationBase { placeholder: ScreenHost::new(), activations }));
+        app.rebuild_active_view(tree);
+        tree.widget_id_for_node(app.base_screen_node.unwrap()).unwrap()
+    }
+
     fn app_with_focused_base_activation(
         activations: Rc<Cell<u32>>,
     ) -> (AppRoot, WidgetTree, EventRouter, InteractionDomainState) {
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
-        let base_node = tree.add_child(root, Box::new(ActivatingWidget::new(activations)), None, 0);
-        let base_widget_id = tree.widget_id_for_node(base_node).unwrap();
         let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let base_widget_id = mount_activation_base(&mut app_root, &mut tree, activations);
         let mut event_router = EventRouter::new();
         let mut domain_state = InteractionDomainState::new();
 
@@ -4388,14 +4407,8 @@
         let modal_activations = Rc::new(Cell::new(0));
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
-        let base_node = tree.add_child(
-            root,
-            Box::new(ActivatingWidget::new(Rc::clone(&base_activations))),
-            None,
-            0,
-        );
-        let base_widget_id = tree.widget_id_for_node(base_node).unwrap();
         let mut app_root = AppRoot::new(AppContext::new(Theme::dark()), root);
+        let base_widget_id = mount_activation_base(&mut app_root, &mut tree, Rc::clone(&base_activations));
         let mut event_router = EventRouter::new();
         let mut domain_state = InteractionDomainState::new();
 

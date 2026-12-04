@@ -414,7 +414,7 @@ impl AppRoot {
                         tree,
                         parent_node: self.root_node,
                     };
-                    let _ = entry.screen.build(&mut frame_cx);
+                    entry.screen.mount(&mut frame_cx);
                 }
 
                 // Store the mounted node in AppRoot (not in entry). This must be
@@ -429,7 +429,7 @@ impl AppRoot {
                 assert_eq!(
                     mounted_children.len(),
                     1,
-                    "INV-REBUILD-ROOT: Screen::build must mount exactly one root widget"
+                    "INV-REBUILD-ROOT: base Screen::mount must mount exactly one root widget"
                 );
                 self.base_screen_node = mounted_children.first().copied();
                 entry.mounted_node = self.base_screen_node;
@@ -492,7 +492,7 @@ impl AppRoot {
                             tree,
                             parent_node: self.root_node,
                         };
-                        let _ = entry.screen.build(&mut frame_cx);
+                        entry.screen.mount(&mut frame_cx);
                     }
 
                     // Store the mounted node by exact insertion delta, not sibling order.
@@ -505,7 +505,7 @@ impl AppRoot {
                     assert_eq!(
                         mounted_children.len(),
                         1,
-                        "INV-REBUILD-MODAL: modal Screen::build must mount exactly one root widget"
+                        "INV-REBUILD-MODAL: modal[{idx}] Screen::mount must mount exactly one root widget"
                     );
                     entry.mounted_node = mounted_children.first().copied();
                     self.overlay_root.iter_mut().nth(idx)
@@ -533,6 +533,7 @@ impl AppRoot {
                         idx
                     );
                 }
+                entry.screen.update(tree);
             }
 
             // Push all entries back in order (bottom-to-top)

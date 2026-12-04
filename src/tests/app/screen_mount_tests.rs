@@ -1,0 +1,359 @@
+use super::*;
+use crate::core::composition::{build, flex, widget};
+use crate::core::event::{InteractionDomainState, PointerButton, PointerDevice};
+use crate::core::widget::{Widget, WidgetDowncast};
+use crate::core::widget_tree::WidgetHandle;
+use crate::platform::font_manager_text_engine::FontManagerTextEngine;
+use crate::widgets::{button::Button, flex::Flex, label::Label};
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+#[derive(Clone)]
+struct Probe {
+    name: &'static str,
+    log: Log,
+    rebuild: Rc<Cell<bool>>,
+    value: Rc<Cell<u32>>,
+    pending: Rc<Cell<u32>>,
+    displayed: Rc<Cell<Option<u32>>>,
+    mounts: Rc<RefCell<Option<(WidgetHandle<Flex>, WidgetHandle<Label>, WidgetHandle<Button>)>>>,
+}
+
+impl Probe {
+    fn new(name: &'static str, log: &Log) -> Self {
+        Self { name, log: log.clone(), rebuild: Rc::new(Cell::new(false)),
+            value: Rc::new(Cell::new(0)), pending: Rc::new(Cell::new(0)),
+            displayed: Rc::new(Cell::new(None)), mounts: Rc::new(RefCell::new(None)) }
+    }
+
+    fn record(&self, event: &str) { self.log.borrow_mut().push(format!("{}:{event}", self.name)); }
+
+    fn install(&self, cx: &mut ScreenFrameContext<'_>) {
+        self.record("mount");
+        let pending = self.pending.clone();
+        let (root, (label, button)) = cx.mount(flex(Flex::column(), (
+            widget(Label::new(format!("{}:{}", self.name, self.value.get()))).capture(),
+            widget(Button::with_text(self.name).on_click(move || pending.set(pending.get() + 1))).capture(),
+        )).capture()).unwrap();
+        self.displayed.set(Some(self.value.get()));
+        *self.mounts.borrow_mut() = Some((root, label, button));
+    }
+
+    fn update(&self, tree: &mut WidgetTree) {
+        self.record("update");
+        if self.displayed.get() != Some(self.value.get()) {
+            let mounts = self.mounts.borrow();
+            tree.update_widget(&mounts.as_ref().unwrap().1, |label, effects| {
+                label.set_text(format!("{}:{}", self.name, self.value.get()));
+                effects.invalidate_layout();
+            }).unwrap();
+            self.displayed.set(Some(self.value.get()));
+        }
+    }
+
+    fn flush(&self) {
+        self.record("flush");
+        self.value.set(self.value.get() + self.pending.replace(0));
+    }
+
+    fn label(&self) -> WidgetHandle<Label> { self.mounts.borrow().as_ref().unwrap().1.clone() }
+    fn root(&self, tree: &WidgetTree) -> NodeId { tree.resolve_widget(&self.mounts.borrow().as_ref().unwrap().0).unwrap() }
+}
+
+struct MountOnly(Probe);
+impl Screen for MountOnly {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) { self.0.install(cx); }
+    fn update(&mut self, tree: &mut WidgetTree) { self.0.update(tree); }
+    fn flush_pending_actions(&mut self, _: &mut ScreenContext<'_>) { self.0.flush(); }
+    fn take_rebuild_flag(&mut self) -> bool { self.0.rebuild.replace(false) }
+    fn mark_rebuild(&mut self) { self.0.rebuild.set(true); }
+}
+
+struct LegacyOnly { probe: Probe, placeholder: Label }
+impl Screen for LegacyOnly {
+    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        self.probe.record("build");
+        self.probe.install(cx);
+        &mut self.placeholder
+    }
+    fn update(&mut self, tree: &mut WidgetTree) { self.probe.update(tree); }
+}
+
+struct Both(Probe);
+impl Screen for Both {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) { self.0.install(cx); }
+    fn build<'a>(&'a mut self, _: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+        panic!("mount override must take precedence")
+    }
+    fn update(&mut self, tree: &mut WidgetTree) { self.0.update(tree); }
+    fn take_rebuild_flag(&mut self) -> bool { false }
+}
+
+fn app() -> (AppRoot, WidgetTree, NodeId) {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+    (AppRoot::new(AppContext::new(Theme::light()), root), tree, root)
+}
+
+fn captions(nodes: &[SceneNode]) -> Vec<String> {
+    let mut out = Vec::new();
+    for node in nodes {
+        match node {
+            SceneNode::Text(text) => out.push(text.text.clone()),
+            SceneNode::RetainedFragment(fragment) => out.extend(captions(&fragment.children)),
+            SceneNode::Clip(clip) => out.extend(captions(&clip.children)),
+            SceneNode::Layer(layer) => out.extend(captions(&layer.children)),
+            SceneNode::Scroll(scroll) => out.extend(captions(&scroll.children)),
+            _ => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn mount_only_and_both_overrides_use_one_actual_root_beside_existing_overlay() {
+    for both in [false, true] {
+        let (mut app, mut tree, root) = app();
+        let overlay = tree.add_child(root, Box::new(ToastWidget::new(app.context.toast_manager.clone())), None, 200);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let probe = Probe::new("base", &log);
+        let screen: Box<dyn Screen> = if both { Box::new(Both(probe.clone())) } else { Box::new(MountOnly(probe.clone())) };
+        app.push_screen(screen);
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(&*log.borrow(), &["base:mount", "base:update"]);
+        assert_eq!(app.base_screen_node, Some(probe.root(&tree)));
+        assert_ne!(app.base_screen_node, Some(overlay));
+        assert_eq!(tree.children(root), vec![overlay, probe.root(&tree)]);
+        let label = probe.label();
+        log.borrow_mut().clear();
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(&*log.borrow(), &["base:update"]);
+        assert_eq!(tree.resolve_widget(&label), tree.resolve_widget(&probe.label()));
+    }
+}
+
+#[test]
+fn legacy_build_bridge_preserves_direct_calls_and_always_rebuild_default() {
+    let (mut app, mut tree, root) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let probe = Probe::new("legacy", &log);
+    let mut direct = LegacyOnly { probe: probe.clone(), placeholder: Label::new("") };
+    let child = tree.add_child(root, Box::new(Flex::column()), None, 0);
+    {
+        let mut cx = ScreenFrameContext { app: &mut app.context, tree: &mut tree, parent_node: child };
+        let _ = direct.build(&mut cx);
+    }
+    assert_eq!(&*log.borrow(), &["legacy:build", "legacy:mount"]);
+    tree.remove_node(child);
+    log.borrow_mut().clear();
+    app.push_screen(Box::new(direct));
+    app.rebuild_active_view(&mut tree);
+    let first = probe.label();
+    app.rebuild_active_view(&mut tree);
+    assert!(tree.resolve_widget(&first).is_err());
+    assert_eq!(&*log.borrow(), &[
+        "legacy:build", "legacy:mount", "legacy:update", "legacy:build", "legacy:mount", "legacy:update",
+    ]);
+}
+
+struct Neither;
+impl Screen for Neither {}
+
+#[test]
+#[should_panic(expected = "INV-SCREEN-CONSTRUCTION: implement Screen::mount or Screen::build")]
+fn missing_construction_override_is_an_explicit_failure() {
+    let (mut app, mut tree, _) = app();
+    app.push_screen(Box::new(Neither));
+    app.rebuild_active_view(&mut tree);
+}
+
+struct Roots(usize);
+impl Screen for Roots {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        for _ in 0..self.0 { cx.mount(widget(Label::new("root"))).unwrap(); }
+    }
+}
+
+#[test]
+fn insertion_delta_rejects_zero_and_multiple_base_or_modal_roots() {
+    for modal in [false, true] {
+        for roots in [0, 2] {
+            let (mut app, mut tree, root) = app();
+            let overlay = tree.add_child(root, Box::new(Label::new("existing overlay")), None, 200);
+            if modal { app.open_modal(Box::new(Roots(roots))); } else { app.push_screen(Box::new(Roots(roots))); }
+            let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.rebuild_active_view(&mut tree))).unwrap_err();
+            let message = error.downcast_ref::<String>().map(String::as_str).or_else(|| error.downcast_ref::<&str>().copied()).unwrap();
+            assert!(message.contains(if modal { "modal[0] Screen::mount" } else { "base Screen::mount" }), "{message}");
+            assert!(tree.node(overlay).is_some());
+        }
+    }
+}
+
+#[test]
+fn retained_base_and_two_modals_update_in_order_without_granting_covered_actions() {
+    let (mut app, mut tree, root) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let base = Probe::new("base", &log);
+    let lower = Probe::new("lower", &log);
+    let top = Probe::new("top", &log);
+    app.push_screen(Box::new(MountOnly(base.clone())));
+    app.open_modal(Box::new(MountOnly(lower.clone())));
+    app.open_modal(Box::new(MountOnly(top.clone())));
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["base:mount", "base:update", "lower:mount", "lower:update", "top:mount", "top:update"]);
+    let original = [base.label(), lower.label(), top.label()];
+    assert_eq!(app.active_input_root_node(), top.root(&tree));
+    let mut text = FontManagerTextEngine::new_with_system_ui();
+    let mut frames = RetainedSceneTestHarness::new();
+    let mut frame = |app: &AppRoot, tree: &mut WidgetTree| frames.frame(tree, root,
+        Constraints::tight(Size::new(400.0, 240.0)), &app.context.theme,
+        &mut text, &crate::core::icons::builtin_registry());
+    let first = frame(&app, &mut tree);
+    assert!(first.scene_built);
+    assert!(!frame(&app, &mut tree).scene_built, "settled projection reuses its published scene");
+    drop(frame);
+    let button = tree.resolve_widget(&top.mounts.borrow().as_ref().unwrap().2).unwrap();
+    let pos = tree.get_absolute_paint_rect(button).unwrap().center();
+    let mut router = EventRouter::new();
+    let mut domain = InteractionDomainState::new();
+    router.sync_focus_scopes(&mut tree, &app.modal_mounted_nodes(), &mut domain);
+    for event in [
+        FusedInputEvent::PointerDown { window_id: WindowId::PRIMARY, time: Instant::now(), pos,
+            device: PointerDevice::Mouse, button: PointerButton::Primary, click_count: 1 },
+        FusedInputEvent::PointerUp { window_id: WindowId::PRIMARY, time: Instant::now(), pos,
+            device: PointerDevice::Mouse, button: PointerButton::Primary },
+    ] {
+        router.route_input_event(&mut tree, event, Some(app.active_input_root_node()), &mut text,
+            None, &mut domain, &mut app.context.registry.binding_registry);
+    }
+    log.borrow_mut().clear();
+    app.flush_pending_actions_all(&mut tree);
+    assert_eq!(&*log.borrow(), &["top:flush", "base:flush"]);
+    assert_eq!((base.value.get(), lower.value.get(), top.value.get()), (0, 0, 1));
+    base.value.set(2);
+    lower.value.set(3);
+    log.borrow_mut().clear();
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["base:update", "lower:update", "top:update"]);
+    for (old, probe) in original.iter().zip([&base, &lower, &top]) {
+        assert_eq!(tree.resolve_widget(old), tree.resolve_widget(&probe.label()));
+    }
+    let changed = frames.frame(&mut tree, root, Constraints::tight(Size::new(400.0, 240.0)),
+        &app.context.theme, &mut text, &crate::core::icons::builtin_registry());
+    let output = captions(&changed.scene_root);
+    for expected in ["base:2", "lower:3", "top:1"] { assert!(output.iter().any(|text| text == expected), "{output:?}"); }
+    lower.rebuild.set(true);
+    log.borrow_mut().clear();
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["base:update", "lower:mount", "lower:update", "top:update"]);
+    assert!(tree.resolve_widget(&original[1]).is_err());
+    assert!(tree.resolve_widget(&original[0]).is_ok());
+    assert!(tree.resolve_widget(&original[2]).is_ok());
+    let closed = top.label();
+    assert!(app.close_modal());
+    log.borrow_mut().clear();
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["base:update", "lower:update"]);
+    assert!(tree.resolve_widget(&closed).is_err());
+    assert_eq!(app.active_input_root_node(), lower.root(&tree));
+}
+
+#[test]
+fn inactive_screen_does_not_update_and_return_remounts_fresh_identity() {
+    let (mut app, mut tree, _) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let original = Probe::new("original", &log);
+    app.push_screen(Box::new(MountOnly(original.clone())));
+    app.rebuild_active_view(&mut tree);
+    let retired = original.label();
+    let next = Probe::new("next", &log);
+    app.push_screen(Box::new(MountOnly(next.clone())));
+    log.borrow_mut().clear();
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["next:mount", "next:update"]);
+    assert!(tree.resolve_widget(&retired).is_err());
+    original.value.set(7);
+    let gone = next.label();
+    app.pop_screen();
+    log.borrow_mut().clear();
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["original:mount", "original:update"]);
+    assert!(tree.resolve_widget(&gone).is_err());
+    assert!(tree.resolve_widget(&retired).is_err());
+    assert!(tree.resolve_widget(&original.label()).is_ok());
+}
+
+struct Nested { child: MountOnly }
+impl Screen for Nested {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let parent = cx.mount_child(Box::new(Flex::column()));
+        self.child.mount(&mut ScreenFrameContext { app: &mut *cx.app, tree: &mut *cx.tree, parent_node: parent });
+    }
+    fn update(&mut self, tree: &mut WidgetTree) { self.child.update(tree); }
+    fn take_rebuild_flag(&mut self) -> bool { self.child.take_rebuild_flag() }
+    fn mark_rebuild(&mut self) { self.child.mark_rebuild(); }
+    fn on_enter(&mut self, cx: &mut ScreenContext<'_>) { self.child.on_enter(cx); }
+    fn on_leave(&mut self, cx: &mut ScreenContext<'_>) { self.child.on_leave(cx); }
+    fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool { self.child.handle_input(event, cx) }
+    fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) { self.child.flush_pending_actions(cx); }
+}
+
+#[test]
+fn explicit_nested_mount_forwards_update_and_rebuild_once() {
+    let (mut app, mut tree, _) = app();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let child = Probe::new("child", &log);
+    app.push_screen(Box::new(Nested { child: MountOnly(child.clone()) }));
+    app.rebuild_active_view(&mut tree);
+    let original = child.label();
+    assert!(tree.node(child.root(&tree)).unwrap().parent == app.base_screen_node);
+    log.borrow_mut().clear();
+    child.rebuild.set(true);
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["child:mount", "child:update"]);
+    assert!(tree.resolve_widget(&original).is_err());
+    log.borrow_mut().clear();
+    app.rebuild_active_view(&mut tree);
+    assert_eq!(&*log.borrow(), &["child:update"]);
+    assert_eq!(app.screens.len(), 1);
+    assert!(app.modals.is_empty());
+}
+
+struct Misreported(Label);
+impl WidgetDowncast for Misreported {
+    fn as_any(&self) -> &dyn std::any::Any { &self.0 }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any { &mut self.0 }
+}
+impl Widget for Misreported {
+    fn id(&self) -> crate::utils::id::WidgetInternalId { self.0.id() }
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> crate::core::layout::LayoutResult { self.0.layout(cx, constraints, children) }
+    fn paint(&self, cx: &mut crate::core::widget::PaintContext, rect: RectF, children: &[NodeId]) { self.0.paint(cx, rect, children); }
+}
+
+struct HandledFailure;
+impl Screen for HandledFailure {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let before = cx.tree.children(cx.parent_node);
+        let mut retired = None;
+        let result = cx.mount(flex(Flex::row(), build(|scope| {
+            retired = Some(scope.mount(widget(Label::new("candidate child")).capture())?);
+            scope.mount(widget(Misreported(Label::new("bad capture"))).capture())?;
+            Ok(())
+        })));
+        assert!(result.is_err());
+        assert_eq!(cx.tree.children(cx.parent_node), before);
+        assert!(cx.tree.resolve_widget(retired.as_ref().unwrap()).is_err());
+        cx.mount(widget(Label::new("declared error presentation"))).unwrap();
+    }
+}
+
+#[test]
+fn handled_recipe_failure_retires_only_candidate_before_declared_screen_root() {
+    let (mut app, mut tree, root) = app();
+    let sibling = tree.add_child(root, Box::new(Label::new("overlay")), None, 200);
+    app.push_screen(Box::new(HandledFailure));
+    app.rebuild_active_view(&mut tree);
+    assert!(tree.node(sibling).is_some());
+    assert_eq!(tree.children(root).len(), 2);
+    assert_ne!(app.base_screen_node, Some(sibling));
+}

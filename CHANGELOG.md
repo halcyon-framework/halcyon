@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Screen mounting and modal updates** — Construct Screens with a unit-returning `mount` hook while preserving legacy `build` implementations. Retained traversal updates the active base and every mounted modal once in order; Hello World and TODO's NewTask modal no longer need placeholder widgets.
 - **Completed task Priority** — Release a nonready resident Choice's paint claim so the real subdued read-only caption remains visible after completion, filtering and reflow. Preserve its value and resident identity for genuine editor reentry.
 - **Closed ListView construction** — Mount a configured ListView through the consumed recipe with its existing ScrollArea, body, footer and shared scroll coordination. TODO uses qualified host/body identity for its precise updates; Showcase retains its virtualized 10,000-row source and resident Choice editors.
 - **Scoped construction results** — Build Flex children with ordinary loops and branches, return named outputs, and preserve explicit sibling placement through recipes. TODO's footer uses named handles; Showcase System Gauges use scoped construction and checked paint-only updates.

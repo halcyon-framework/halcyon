@@ -460,7 +460,6 @@ struct FormNodes {
 }
 
 pub(super) struct NewTask {
-    placeholder: Label,
     rebuild: bool,
     model: Rc<RefCell<Planner>>,
     project: ProjectId,
@@ -473,7 +472,6 @@ impl NewTask {
     pub(super) fn new(model: Rc<RefCell<Planner>>, on_created: impl Fn(bool) + 'static) -> Self {
         let project = model.borrow().filters().project.default_project();
         Self {
-            placeholder: Label::new(""),
             rebuild: true,
             model,
             project,
@@ -485,7 +483,7 @@ impl NewTask {
 }
 
 impl Screen for NewTask {
-    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         let root = cx.mount_child(Box::new(Flex::column().with_padding(EdgeInsets::all(12.0))));
         let above = cx
             .tree
@@ -606,7 +604,6 @@ impl Screen for NewTask {
             project,
             error,
         });
-        &mut self.placeholder
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {

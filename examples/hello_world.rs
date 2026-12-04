@@ -6,7 +6,6 @@ use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::composition::{flex, widget};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{EdgeInsets, FlexParams};
-use halcyon::core::widget::Widget;
 use halcyon::core::widget_tree::{WidgetHandle, WidgetTree};
 use halcyon::prelude::{Button, Flex, Label};
 use std::cell::Cell;
@@ -16,7 +15,6 @@ fn main() {
     let mut config = AppConfig::new("Halcyon - Hello World").with_size(440.0, 260.0);
     config.theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
     App::new(config).run(HelloWorld {
-        placeholder: Label::new(""),
         rebuild: true,
         clicks: 0,
         pending_clicks: Rc::new(Cell::new(0)),
@@ -26,7 +24,6 @@ fn main() {
 }
 
 struct HelloWorld {
-    placeholder: Label,
     rebuild: bool,
     clicks: u64,
     pending_clicks: Rc<Cell<u64>>,
@@ -35,7 +32,7 @@ struct HelloWorld {
 }
 
 impl Screen for HelloWorld {
-    fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
         let pending_clicks = Rc::clone(&self.pending_clicks);
         let button = Button::with_text("Click me").on_click(move || {
             pending_clicks.set(
@@ -61,7 +58,6 @@ impl Screen for HelloWorld {
             ))
             .expect("Hello World composition");
         self.status = Some(status);
-        &mut self.placeholder
     }
 
     fn handle_input(&mut self, _event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {

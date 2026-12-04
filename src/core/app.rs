@@ -8762,7 +8762,7 @@ impl<'a> ScreenFrameContext<'a> {
 
     /// SPEC-HAL-018 Stage 10: Mount a widget as a child of the current parent node.
     ///
-    /// Called by Screen::build() implementations to add their root widget
+    /// Called by Screen::mount() or legacy Screen::build() to add their root widget
     /// (and its subtree) to the tree under ScreenHost.
     ///
     /// Returns the NodeId of the newly mounted widget.
@@ -8782,10 +8782,12 @@ impl<'a> ScreenFrameContext<'a> {
 
 /// SPEC-HAL-018: A full-screen UI state.
 ///
-/// Each screen owns its own widget tree and exposes its root widget via
-/// `build()`. Navigation and app-level logic go through `ScreenContext`.
+/// A Screen installs one root in the App's existing WidgetTree through
+/// [`Screen::mount`], or the compatible legacy [`Screen::build`] bridge.
+/// The tree owns its widgets; the Screen owns application state and retained
+/// identities. Navigation and app-level logic go through `ScreenContext`.
 ///
-/// Stage 4: `build()` uses `ScreenFrameContext` (build-time only, no navigation).
+/// Construction uses `ScreenFrameContext` (no navigation).
 /// Lifecycle methods (`on_enter`, `on_leave`, `handle_app_event`) use full `ScreenContext`.
 ///
 /// # Incremental Rebuild Pattern (Stage 12B/15)
@@ -8797,54 +8799,11 @@ impl<'a> ScreenFrameContext<'a> {
 /// By default, `take_rebuild_flag()` returns true (always rebuild).
 /// For screens that want incremental rebuild behavior, implement the pattern:
 ///
-/// ```ignore
-/// struct MyScreen {
-///     // Screen state
-///     counter: u32,
-///     // Internal rebuild flag
-///     needs_rebuild: bool,
-/// }
-///
-/// impl MyScreen {
-///     fn new() -> Self {
-///         Self {
-///             counter: 0,
-///             needs_rebuild: true, // Initial build required
-///         }
-///     }
-/// }
-///
-/// impl Screen for MyScreen {
-///     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {
-///         // Reset state on screen entry
-///         self.counter = 0;
-///         self.needs_rebuild = true;
-///     }
-///
-///     fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
-///         // When state changes, mark for rebuild and notify context
-///         if some_state_change {
-///             self.counter += 1;
-///             self.needs_rebuild = true;
-///             cx.invalidate(); // or cx.request_screen_rebuild()
-///             return true;
-///         }
-///         false
-///     }
-///
-///     fn mark_rebuild(&mut self) {
-///         self.needs_rebuild = true;
-///     }
-///
-///     fn take_rebuild_flag(&mut self) -> bool {
-///         std::mem::take(&mut self.needs_rebuild)
-///     }
-///
-///     fn build<'a>(&'a mut self, cx: &mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-///         // Build widgets based on current state
-///     }
-/// }
-/// ```
+/// Keep a Boolean rebuild flag, set it from `mark_rebuild`, and return
+/// `std::mem::take(&mut self.needs_rebuild)` from `take_rebuild_flag`.
+/// Use [`Screen::update`] for nonstructural projection into retained widgets;
+/// structural changes require the existing construction/deferred boundary.
+/// The repository's `hello_world` example shows the complete counter pattern.
 pub trait Screen {
     /// Definitions implemented by this screen's ordinary operation owner.
     fn action_definitions(&self) -> &[crate::runtime::actions::ActionDefinition] { &[] }
@@ -8899,17 +8858,47 @@ pub trait Screen {
         self.evaluate_action(request, Some(subject))
     }
 
-    /// Build and return the root widget for this screen.
+    /// Install exactly one root under the supplied parent (HAL-410).
     ///
-    /// The returned reference must point into widget state owned by the
-    /// screen itself.
+    /// WidgetTree owns the installed widgets. This unit-returning construction
+    /// hook needs no Screen-owned placeholder. The default bridges to legacy
+    /// [`Screen::build`] once; an override takes precedence over that bridge.
+    /// Navigation must not happen during construction.
     ///
-    /// Stage 4: Uses `ScreenFrameContext` which only provides app context.
-    /// Navigation (push/pop/replace) must NOT happen inside build().
+    /// ```
+    /// use halcyon::core::app::{Screen, ScreenFrameContext};
+    /// use halcyon::core::composition::widget;
+    /// use halcyon::widgets::label::Label;
+    ///
+    /// struct Greeting;
+    /// impl Screen for Greeting {
+    ///     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+    ///         cx.mount(widget(Label::new("Hello, world!")))
+    ///             .expect("Greeting root construction");
+    ///     }
+    /// }
+    /// let screen: Box<dyn Screen> = Box::new(Greeting);
+    /// ```
+    fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+        let mut legacy_cx = ScreenFrameContext {
+            app: &mut *cx.app,
+            tree: &mut *cx.tree,
+            parent_node: cx.parent_node,
+        };
+        let _ = self.build(&mut legacy_cx);
+    }
+
+    /// Legacy construction hook; its historical return value is ignored by App.
+    ///
+    /// Existing build-only implementations and direct calls remain supported.
+    /// New implementations can override [`Screen::mount`] instead. Overriding
+    /// neither method is a construction invariant failure in every build.
     fn build<'a>(
         &'a mut self,
-        cx: &'a mut ScreenFrameContext<'a>,
-    ) -> &'a mut dyn crate::core::widget::Widget;
+        _cx: &'a mut ScreenFrameContext<'a>,
+    ) -> &'a mut dyn crate::core::widget::Widget {
+        panic!("INV-SCREEN-CONSTRUCTION: implement Screen::mount or Screen::build")
+    }
 
     /// Called when this screen becomes the active (top) screen.
     fn on_enter(&mut self, _cx: &mut ScreenContext<'_>) {}
@@ -9026,7 +9015,10 @@ pub trait Screen {
     }
 
     /// Per-frame update hook with tree access.
-    /// Runs every frame regardless of rebuild flag.
+    /// Runs once per retained traversal for the mounted active base and each
+    /// mounted modal, regardless of rebuild flag: base first, then modals
+    /// bottom to top, after each entry's construction decision (HAL-410).
+    /// A covered modal's update does not grant input or action eligibility.
     /// Use for data-driven value updates on retained widgets.
     /// Do NOT modify tree structure here. Value updates on existing widgets
     /// and non-structural relative-pointer semantic-cancel intents are allowed.
@@ -9441,6 +9433,10 @@ pub(crate) mod app_root_overlay_input_tests;
 #[cfg(test)]
 #[path = "../tests/app/app_signal_tests.rs"]
 mod app_signal_tests;
+
+#[cfg(test)]
+#[path = "../tests/app/screen_mount_tests.rs"]
+mod screen_mount_tests;
 
 // ============================================================================
 // SPEC-HAL-018 Stage 16: App Facade for Simplified Example Setup

@@ -4,7 +4,8 @@
 //! owners. Recipes own configuration until [`mount`] consumes it. Only an
 //! explicit `capture()` creates a typed mount handle; dropping the output does
 //! not remove the installed widgets. Construct at an existing lawful structural
-//! boundary, such as [`Screen::build`](crate::core::app::Screen::build).
+//! boundary, such as [`Screen::mount`](crate::core::app::Screen::mount) or
+//! the compatible legacy [`Screen::build`](crate::core::app::Screen::build).
 //!
 //! ```
 //! use halcyon::core::composition::{flex, mount, widget};

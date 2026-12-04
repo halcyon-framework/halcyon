@@ -79,12 +79,42 @@ reuse boundary warrants it. Applications need not reproduce framework internals.
 
 `todo::TodoScreen::new()` is an ordinary public Screen. A parent Screen can
 mount its header and an allocated content frame, then delegate the child's
-`Screen::build` with a scoped `ScreenFrameContext` whose `parent_node` is that
+`Screen::mount` with a scoped `ScreenFrameContext` whose `parent_node` is that
 frame and whose `app` and `tree` are the existing references. Forward normal
 Screen lifecycle, input, pending-action settlement, update and rebuild flags.
 The parent keeps the same App, retained tree, renderer and input owner; child
 modal requests enter that App's ordinary modal stack. Removing the child uses
 the normal leave/unmount lifecycle. See the [concrete source seam](../../examples/todo/README.md#mounting-under-an-existing-app).
+
+## Current-source Screen construction and update
+
+**Availability: unreleased source API, absent from published `0.274.0-beta`.**
+The complete [Hello World counter](../../examples/hello_world.rs) implements
+unit-returning `Screen::mount`; [TODO's NewTask modal](../../examples/todo/screens/overlays.rs)
+uses the same hook. Install exactly one root under `cx.parent_node`, using
+ordinary construction or `cx.mount(recipe)`. The real widgets belong to the
+existing tree, so the Screen needs no placeholder Widget or returned borrow.
+
+Legacy build-only Screens remain supported: the default `mount` reborrows the
+context and calls `build` once. When both are implemented, App calls only
+`mount`. Implementing neither fails at construction. Direct legacy `build`
+calls remain available; the borrowed return does not select App's actual root.
+
+Each retained traversal calls `update` once for the active mounted base, then
+each mounted modal bottom to top, after that entry's own construction decision.
+A covered modal may project data, but gains no input or action eligibility.
+The default rebuild policy still requests rebuilding every traversal. Retained
+Screens keep the existing flag pattern and use checked handles and narrow
+effects for changed values. Insert/remove/replace at the existing lawful
+construction or deferred boundary, never inside `update`, Layout or Paint.
+
+A manually nested child is not another App-managed stack entry: its parent
+explicitly forwards the supported lifecycle, input, pending actions, update
+and rebuild requests once. A returned Screen remounts fresh concrete handles;
+keeping its Rust object does not keep a removed widget alive. Existing child
+native windows retain their surface-scoped scene and domain/teardown paths.
+This API does not provide retained child-window attachment or transactional
+restoration of an old root after failed construction.
 
 ## Current-source construction recipes
 
@@ -94,7 +124,7 @@ The historical metadata and published-package starter above retain their
 original scope. The complete [Hello World](../../examples/hello_world.rs)
 and [TODO footer](../../examples/todo/screens/home.rs) use this API now.
 
-At the existing `Screen::build` boundary, `cx.mount(recipe)` transfers the
+At `Screen::mount` or the legacy `Screen::build` boundary, `cx.mount(recipe)` transfers the
 supplied widgets into the same ordinary tree. `flex(Flex::row(), children)`
 uses that configured Flex; it creates no extra wrapper node or layout owner.
 `widget(value)` also accepts independently implemented external Widgets.
