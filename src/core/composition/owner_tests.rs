@@ -1,7 +1,7 @@
 //! Registered under WidgetTree solely for its private lazy mount facts.
 use super::*;
 use crate::core::app::RetainedSceneTestHarness;
-use crate::core::composition::{flex, mount, widget};
+use crate::core::composition::{build, flex, mount, widget};
 use crate::core::layout::{EdgeInsets, FlexParams};
 use crate::core::scene::SceneNode;
 use crate::core::theme::Theme;
@@ -39,6 +39,38 @@ fn composition_only_requested_captures_initialize_lazy_mount_liveness() {
         assert_eq!(
             node.concrete_mount.live.get().is_some(),
             captured.contains(&NodeId(index))
+        );
+    }
+}
+
+#[test]
+fn composition_scoped_children_keep_static_mount_liveness_uninitialized() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let handle = mount(
+        &mut tree,
+        root,
+        flex(
+            Flex::column(),
+            build(|scope| {
+                for caption in ["one", "two"] {
+                    scope.mount(widget(Label::new(caption)))?;
+                }
+                scope.mount(widget(Label::new("captured")).capture())
+            }),
+        ),
+    )
+    .unwrap();
+    let captured = tree.resolve_widget(&handle).unwrap();
+    for (index, node) in tree
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| n.as_ref().map(|n| (i, n)))
+    {
+        assert_eq!(
+            node.concrete_mount.live.get().is_some(),
+            NodeId(index) == captured
         );
     }
 }

@@ -10,7 +10,7 @@ use super::overlays::{
 };
 use chrono::Local;
 use halcyon::core::app::{Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::composition::{flex, mount, widget};
+use halcyon::core::composition::{build, flex, mount, widget};
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::icon::IconId;
 use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams, Justification};
@@ -446,6 +446,14 @@ enum Intent {
     Apply(TaskId),
     Cancel(TaskId),
     RowContext(TaskId, Point, Vec<TaskId>),
+}
+
+struct FooterMounts {
+    progress: WidgetHandle<ProgressBar>,
+    completion: WidgetHandle<Label>,
+    matches: WidgetHandle<Label>,
+    status: WidgetHandle<Label>,
+    counts: [WidgetHandle<LabelValueReadout>; 4],
 }
 
 struct Mounted {
@@ -1242,7 +1250,7 @@ impl Screen for TodoScreen {
             ),
         );
 
-        let ((), (((progress, completion), matches, status), (), (total, today, overdue, completed))) = mount(
+        let ((), FooterMounts { progress, completion, matches, status, counts }) = mount(
             tree, root, flex(Flex::column().with_spacing(2.0), (
                 widget(Divider::horizontal()),
                 flex(
@@ -1252,27 +1260,36 @@ impl Screen for TodoScreen {
                         .with_padding(EdgeInsets::new(4.0, padding, 4.0, padding))
                         .with_justify_content(Justification::End)
                         .with_spacing(8.0),
-                    (
-                        flex(Flex::row().with_spacing(12.0).with_align_items(Alignment::Center), (
-                            flex(Flex::row().with_spacing(12.0).with_align_items(Alignment::Center), (
-                                widget(ProgressBar::new()).with_flex(FlexParams::fixed(158.0)).capture(),
-                                widget(Label::new("").with_size(12.0)).capture(),
-                            )).with_flex(FlexParams::fixed(320.0)),
-                            widget(Label::new("").with_size(12.0)).capture(),
-                            widget(Label::new("").with_size(12.0)).capture(),
-                        )),
-                        widget(FlexSpacer::new()).with_flex(FlexParams::flexible(1.0)),
-                        flex(Flex::row().with_spacing(8.0).with_align_items(Alignment::Center), (
+                    build(|footer| {
+                        let (progress, completion, matches, status) = footer.mount(flex(
+                            Flex::row().with_spacing(12.0).with_align_items(Alignment::Center),
+                            build(|leading| {
+                                let (progress, completion) = leading.mount(flex(
+                                    Flex::row().with_spacing(12.0).with_align_items(Alignment::Center), (
+                                        widget(ProgressBar::new()).with_flex(FlexParams::fixed(158.0)).capture(),
+                                        widget(Label::new("").with_size(12.0)).capture(),
+                                    ),
+                                ).with_flex(FlexParams::fixed(320.0)))?;
+                                let matches = leading.mount(widget(Label::new("").with_size(12.0)).capture())?;
+                                let status = leading.mount(widget(Label::new("").with_size(12.0)).capture())?;
+                                Ok((progress, completion, matches, status))
+                            }),
+                        ))?;
+                        footer.mount(widget(FlexSpacer::new()).with_flex(FlexParams::flexible(1.0)))?;
+                        let (total, today, overdue, completed) = footer.mount(flex(
+                            Flex::row().with_spacing(8.0).with_align_items(Alignment::Center), (
                             widget(LabelValueReadout::new("Total", "0").with_severity(Severity::Neutral)).capture(),
                             widget(LabelValueReadout::new("Today", "0").with_severity(Severity::Warning)).capture(),
                             widget(LabelValueReadout::new("Overdue", "0").with_severity(Severity::Error)).capture(),
                             widget(LabelValueReadout::new("Completed", "0").with_severity(Severity::Success)).capture(),
-                        )),
-                    ),
+                            ),
+                        ))?;
+                        Ok(FooterMounts { progress, completion, matches, status,
+                            counts: [total, today, overdue, completed] })
+                    }),
                 ),
             )),
         ).expect("TODO footer composition");
-        let counts = [total, today, overdue, completed];
 
         let mut mounted = Mounted {
             actions,

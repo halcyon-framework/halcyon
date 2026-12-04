@@ -109,6 +109,29 @@ return `()`, nested Flex outputs follow their children's tuple shape, and a
 captured Flex returns `(WidgetHandle<Flex>, children_output)`. Tuples support
 zero through eight children, with further nesting as needed.
 
+For a named result or a loop, pass `build(|scope| { ... })` as a Flex's
+children. It runs once after that actual Flex is installed; `scope.mount`
+uses the same checked construction operation. It can borrow local inputs
+and return an application-defined owned struct without exposing the layout's
+tuple shape. The temporary scope cannot escape. TODO's private `FooterMounts`
+now names its eight outputs while preserving the existing footer hierarchy.
+
+The actual [System Gauges section](../../examples/showcase/tab_display.rs)
+uses the same surface: a scoped loop constructs its first row and ordinary
+tuple children construct NETWORK/GPU. The Screen retains five
+`WidgetHandle<Gauge>` values and projects through `update_widget` with the
+existing paint-only effect. Leaving/reentering follows its existing rebuild
+policy; an old handle never binds to a newly mounted gauge. This is ordinary
+Rust construction, not a dynamic collection runtime or a per-frame recipe.
+All four Widget/Flex recipe types also support `with_z_order(i16)`, forwarding
+the existing sibling placement unchanged. The last call wins, including
+across `capture()` and `with_flex()`; default zero and tuple order remain.
+
+Scoped construction and placement are also unreleased source APIs absent from
+`0.274.0-beta`. A propagated build error uses the enclosing Flex's existing
+candidate cleanup. An explicitly handled failed child is already removed,
+and the closure may mount a following child normally.
+
 Use the existing tree's structural boundary for installation/removal, and
 typed scoped access for later projection. Recipes are consumed once; dropping
 their outputs does not unmount anything. A returned installation error removes

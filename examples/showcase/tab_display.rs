@@ -2,6 +2,7 @@
 // Method body moved from examples/showcase.rs:770-1090 (HEAD cb61e7e2).
 
 use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
+use halcyon::core::composition::{build, flex, mount, widget};
 use halcyon::core::event::{Event, EventPhase, FusedInputEvent};
 use halcyon::core::layout::{Constraints, FlexParams, LayoutResult};
 use halcyon::core::math::{Point, RectF, Size};
@@ -43,6 +44,123 @@ use std::sync::Arc;
 use web_time::{Duration, Instant};
 
 use super::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halcyon::core::app::{AppContext, EngineTicker, ModalStack, ScreenStack, build_scene};
+    use halcyon::core::event::KeyboardAuthorityMode;
+    use halcyon::core::layout_transition::ActiveLayoutTransitions;
+    use halcyon::core::scene::{RadialGaugeNode, SceneGraph, SceneNode};
+    use halcyon::core::transition::TransitionLayer;
+    use halcyon::core::widget_tree::{WidgetAccessError, WidgetTree};
+    use halcyon::platform::font_manager_text_engine::FontManagerTextEngine;
+    use halcyon::widgets::screen_host::ScreenHost;
+
+    fn scene_facts(nodes: &[SceneNode], gauges: &mut Vec<RadialGaugeNode>, text: &mut Vec<String>) {
+        for node in nodes {
+            match node {
+                SceneNode::RadialGauge(gauge) => gauges.push(gauge.clone()),
+                SceneNode::Text(label) => text.push(label.text.clone()),
+                SceneNode::RetainedFragment(fragment) => scene_facts(&fragment.children, gauges, text),
+                SceneNode::Clip(clip) => scene_facts(&clip.children, gauges, text),
+                SceneNode::Scroll(scroll) => scene_facts(&scroll.children, gauges, text),
+                SceneNode::Layer(layer) => scene_facts(&layer.children, gauges, text),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn scoped_system_gauges_preserve_configuration_and_mounts() {
+        let theme = Theme::light();
+        let mut app = AppContext::new(theme.clone());
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut screen = ShowcaseScreen::new(); screen.current_section = Section::Display;
+        let content = { let mut cx = ScreenFrameContext { app: &mut app, tree: &mut tree, parent_node: root };
+            screen.mount(&mut cx, root) };
+        let handles = screen.gauge_ids.clone(); assert_eq!(handles.len(), 5);
+        let nodes: Vec<_> = handles.iter().map(|h| tree.resolve_widget(h).unwrap()).collect();
+        let row1 = tree.parent(nodes[0]).unwrap(); let row2 = tree.parent(nodes[3]).unwrap();
+        assert_eq!(tree.children(row1), nodes[..3]); assert_eq!(tree.children(row2), nodes[3..]);
+        let column = tree.parent(row1).unwrap(); assert_eq!(tree.children(column), [row1,row2]);
+        assert!(tree.node(tree.parent(column).unwrap()).unwrap().widget().as_any().is::<GroupBox>());
+        for (node,z) in [(row1,0),(row2,1)] {
+            assert_eq!(tree.node(node).unwrap().z_order,z);
+            let layout = tree.node(node).unwrap().widget().as_any().downcast_ref::<Flex>().unwrap();
+            assert_eq!(layout.spacing(),8.0);
+        }
+        assert_eq!(tree.node(column).unwrap().widget().as_any().downcast_ref::<Flex>().unwrap().spacing(),8.0);
+        assert_eq!(nodes.iter().map(|&n| tree.node(n).unwrap().z_order).collect::<Vec<_>>(),[0,1,2,0,1]);
+        for (node,handle) in nodes.iter().zip(&handles) {
+            assert_eq!(tree.node(*node).unwrap().flex,FlexParams::flexible(1.0));
+            assert!(tree.read_widget(handle, |g| !g.hit_testable() && g.needs_animation()).unwrap());
+        }
+        let mut text_engine = FontManagerTextEngine::new_with_system_ui();
+        let icons = halcyon::core::icons::builtin_registry();
+        let mut transitions = TransitionLayer::default(); let mut active = ActiveLayoutTransitions::default();
+        let mut ticker = EngineTicker::new(Instant::now());
+        let mut frame = |tree: &mut WidgetTree| -> SceneGraph {
+            ticker.begin_frame();
+            build_scene(tree,root,Constraints::tight(Size::new(780.0,900.0)),&theme,&mut text_engine,&icons,
+                0,0.016,&mut transitions,&mut active,None,1.0,None,None,false,&mut Vec::new(),None,None,
+                KeyboardAuthorityMode::Navigation)
+        };
+        let initial = frame(&mut tree); let mut gauges = Vec::new(); let mut labels = Vec::new();
+        scene_facts(&initial.root,&mut gauges,&mut labels); assert_eq!(gauges.len(),5);
+        let geometry: Vec<_> = nodes.iter().map(|&n| tree.get_absolute_paint_rect(n).unwrap()).collect();
+        for (i,(caption,mode,style,sweep,origin,thickness,major,minor)) in [
+            ("CPU",2,1,0.75,0.0,0.15,5,1), ("MEMORY",2,3,0.75,0.0,0.15,5,1),
+            ("DISK I/O",1,0,0.75,0.0,0.12,5,0), ("NETWORK",2,0,1.0,0.0,0.15,5,1),
+            ("GPU",2,3,0.75,0.5,0.15,4,1),
+        ].into_iter().enumerate() {
+            let g = gauges.iter().find(|g|g.rect==geometry[i]).unwrap();
+            assert!(labels.iter().any(|label|label==caption));
+            assert_eq!((g.mode,g.fill_style,g.sweep_angle,g.origin_fill,g.thickness,g.major_divisions,g.minor_per_major),
+                (mode,style,sweep,origin,thickness,major,minor));
+            assert_eq!(g.zone_count,if i==0 {4}else{0});
+            let color=Color::from_hex([0x3498DB,0x3498DB,0x00BCD4,0xE74C3C,0x2ECC71][i]);
+            assert_eq!(g.fill_color,[color.r,color.g,color.b,color.a]);
+            assert!(g.rect.width>0.0&&g.rect.height>0.0);
+        }
+        let cpu = gauges.iter().find(|g|g.rect==geometry[0]).unwrap();
+        assert_eq!(cpu.zones.map(|(start,end,_)|(start,end)),[(0.0,0.3),(0.3,0.6),(0.6,0.85),(0.85,1.0)]);
+        let negative=Color::from_hex(0xE74C3C);
+        assert_eq!(gauges.iter().find(|g|g.rect==geometry[4]).unwrap().fill_color_negative,
+            [negative.r,negative.g,negative.b,negative.a]);
+        screen.engine.alpha.value=25.0;screen.engine.beta.value=75.0;screen.engine.gamma.value=40.0;
+        screen.engine.delta.value=90.0;screen.engine.omega.value=-50.0;
+        screen.update_values(&mut tree);
+        for &node in &nodes { assert!(tree.node(node).unwrap().dirty_paint);assert!(!tree.node(node).unwrap().dirty_layout); }
+        let changed=frame(&mut tree);let mut gauges=Vec::new();let mut labels=Vec::new();
+        scene_facts(&changed.root,&mut gauges,&mut labels);
+        for (i,fill) in [0.25,0.75,0.4,0.9,0.25].into_iter().enumerate() {
+            assert_eq!(gauges.iter().find(|g|g.rect==geometry[i]).unwrap().fill,fill);
+            assert_eq!(tree.get_absolute_paint_rect(nodes[i]).unwrap(),geometry[i]);
+            assert_eq!(tree.widget_handle::<Gauge>(nodes[i]).unwrap(),handles[i]);
+            let value=[25.0,75.0,40.0,90.0,-50.0][i];
+            assert!(labels.contains(&(screen.fmt_val)(value)),"actual configured formatter");
+        }
+        let mut screens=ScreenStack::new();let mut modals=ModalStack::new();
+        screen.tab_sink.set(Some(Section::InputsAndControls.tab_id()));
+        {let mut cx=ScreenContext::new(&mut app,&mut screens,&mut modals,None);screen.flush_pending_actions(&mut cx);}
+        assert_eq!(screen.current_section,Section::InputsAndControls);assert!(screen.take_rebuild_flag());
+        tree.remove_node(content);
+        let left={let mut cx=ScreenFrameContext{app:&mut app,tree:&mut tree,parent_node:root};screen.mount(&mut cx,root)};
+        assert!(screen.gauge_ids.is_empty());
+        assert!(handles.iter().all(|h|tree.resolve_widget(h)==Err(WidgetAccessError::RetiredMount)));
+        screen.tab_sink.set(Some(Section::Display.tab_id()));
+        {let mut cx=ScreenContext::new(&mut app,&mut screens,&mut modals,None);screen.flush_pending_actions(&mut cx);}
+        tree.remove_node(left);
+        {let mut cx=ScreenFrameContext{app:&mut app,tree:&mut tree,parent_node:root};screen.mount(&mut cx,root);}
+        assert_eq!(screen.gauge_ids.len(),5);
+        assert!(screen.gauge_ids.iter().zip(&handles).all(|(fresh,old)|fresh!=old));
+        assert!(handles.iter().all(|h|tree.resolve_widget(h)==Err(WidgetAccessError::RetiredMount)));
+        let restored=frame(&mut tree);let mut gauges=Vec::new();let mut labels=Vec::new();
+        scene_facts(&restored.root,&mut gauges,&mut labels);assert_eq!(gauges.len(),5);
+    }
+}
 
 struct ShapePrimitivePreview {
     id: WidgetInternalId,
@@ -185,25 +303,6 @@ impl ShowcaseScreen {
             None,
             0,
         );
-        let gauge_col = cx.tree.add_child(
-            gauges_box,
-            Box::new(Flex::column().with_spacing(8.0)),
-            None,
-            0,
-        );
-        let gauge_row1 =
-            cx.tree
-                .add_child(gauge_col, Box::new(Flex::row().with_spacing(8.0)), None, 0);
-        let gauge_row2 =
-            cx.tree
-                .add_child(gauge_col, Box::new(Flex::row().with_spacing(8.0)), None, 1);
-        halcyon::replace_widget!(
-            cx.tree,
-            gauges_box,
-            GroupBox::new(gauge_col, "System Gauges")
-                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
-        );
-
         // Demo gauges — all fake data, various styles
         let gauge_specs: &[(&str, &Metric, Color, GaugeFillStyle, GaugeMode, f32, f64)] = &[
             (
@@ -267,10 +366,9 @@ impl ShowcaseScreen {
             },
         ];
 
-        for (i, &(label, metric, color, fill_style, mode, arc_deg, origin)) in
-            gauge_specs.iter().enumerate()
-        {
-            let g = Gauge::new()
+        let make_gauge = |spec: &(&str, &Metric, Color, GaugeFillStyle, GaugeMode, f32, f64)| {
+            let &(label, metric, color, fill_style, mode, arc_deg, origin) = spec;
+            Gauge::new()
                 .with_config(GaugeConfig {
                     min: 0.0,
                     max: 100.0,
@@ -305,16 +403,8 @@ impl ShowcaseScreen {
                     live: true,
                     ..Default::default()
                 })
-                .with_value(metric.value);
-            let (parent, order) = if i < 3 {
-                (gauge_row1, i as i16)
-            } else {
-                (gauge_row2, (i - 3) as i16)
-            };
-            let g_id = cx.tree.add_child(parent, Box::new(g), None, order);
-            cx.tree.set_flex(g_id, FlexParams::flexible(1.0));
-            self.gauge_ids.push(g_id);
-        }
+                .with_value(metric.value)
+        };
 
         // GPU: Bidirectional sentiment gauge (origin at center = 0)
         let gpu_gauge = Gauge::new()
@@ -342,9 +432,37 @@ impl ShowcaseScreen {
                 ..Default::default()
             })
             .with_value(0.0);
-        let gpu_id = cx.tree.add_child(gauge_row2, Box::new(gpu_gauge), None, 1);
-        cx.tree.set_flex(gpu_id, FlexParams::flexible(1.0));
-        self.gauge_ids.push(gpu_id);
+        let (content, gauges) = mount(cx.tree, gauges_box, flex(
+            Flex::column().with_spacing(8.0),
+            build(|column| {
+                let mut gauges = column.mount(flex(Flex::row().with_spacing(8.0), build(|row| {
+                    let mut gauges = Vec::with_capacity(3);
+                    for (i, spec) in gauge_specs[..3].iter().enumerate() {
+                        gauges.push(row.mount(widget(make_gauge(spec))
+                            .with_flex(FlexParams::flexible(1.0))
+                            .with_z_order(i as i16).capture())?);
+                    }
+                    Ok(gauges)
+                })).with_z_order(0))?;
+                let (network, gpu) = column.mount(flex(Flex::row().with_spacing(8.0), (
+                    widget(make_gauge(&gauge_specs[3])).with_flex(FlexParams::flexible(1.0))
+                        .with_z_order(0).capture(),
+                    widget(gpu_gauge).with_flex(FlexParams::flexible(1.0))
+                        .with_z_order(1).capture(),
+                )).with_z_order(1))?;
+                gauges.extend([network, gpu]);
+                Ok(gauges)
+            }),
+        ).capture()).expect("System Gauges composition");
+        let gauge_col = cx.tree.resolve_widget(&content).expect("new System Gauges content");
+        drop(content);
+        halcyon::replace_widget!(
+            cx.tree,
+            gauges_box,
+            GroupBox::new(gauge_col, "System Gauges")
+                .with_background(Color::from_srgb(0.0, 0.0, 0.0, 0.015))
+        );
+        self.gauge_ids = gauges;
 
         // ─── Combined row: CPU Cores (left) + Metrics History (right) ───
         // ─── Section: Metrics ──────────────────────

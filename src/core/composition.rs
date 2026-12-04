@@ -30,6 +30,7 @@ use crate::core::widget::Widget;
 use crate::core::widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree};
 use crate::widgets::flex::Flex;
 use std::fmt;
+use std::marker::PhantomData;
 
 /// A consumed, sealed construction recipe with an owned result.
 ///
@@ -41,16 +42,69 @@ pub trait Mount: private::Sealed {
     type Output;
 }
 
-/// Ordered children: the empty tuple or one through eight [`Mount`] values.
-/// Outputs retain the tuple shape, including uncaptured unit outputs.
+/// Ordered children: a tuple of zero through eight [`Mount`] values, or a
+/// consumed [`build`] closure. Tuple outputs retain their exact shape.
 pub trait Children: private::SealedChildren {
     type Output;
+}
+
+/// Temporary construction access to the actual containing Flex.
+///
+/// Supplied only to [`build`], with no public tree access or constructor. Its
+/// borrow cannot escape in the construction result:
+///
+/// ```compile_fail
+/// use halcyon::core::composition::{build, flex, mount, widget};
+/// use halcyon::core::widget_tree::WidgetTree;
+/// use halcyon::widgets::{flex::Flex, label::Label};
+/// let mut tree = WidgetTree::new();
+/// let parent = tree.create_root(Box::new(Flex::column()), None, 0);
+/// let escaped = mount(&mut tree, parent, flex(Flex::row(), build(|scope| {
+///     scope.mount(widget(Label::new("ordinary child")))?;
+///     Ok(scope)
+/// })));
+/// ```
+pub struct MountScope<'a> {
+    tree: &'a mut WidgetTree,
+    parent: NodeId,
+}
+
+impl MountScope<'_> {
+    /// Consume one recipe under this scope's immediate current parent, using
+    /// the ordinary checked installation and candidate cleanup operation.
+    pub fn mount<R: Mount>(&mut self, recipe: R) -> Result<R::Output, MountError> {
+        mount(self.tree, self.parent, recipe)
+    }
+}
+
+/// Consumed child construction returning a caller-defined output.
+/// This implements [`Children`], not [`Mount`], and installs no extra root.
+pub struct BuildChildren<F, O> {
+    children: F,
+    output: PhantomData<fn() -> O>,
+}
+
+/// Prepare synchronous scoped child construction for an actual Flex.
+///
+/// The closure runs once after its containing Flex is installed. It can borrow
+/// caller input, use ordinary loops/branches and return a named result. A
+/// propagated error removes the enclosing candidate through the existing Flex
+/// owner; a handled child error permits subsequent mounts in the same scope.
+pub fn build<F, O>(children: F) -> BuildChildren<F, O>
+where
+    F: FnOnce(&mut MountScope<'_>) -> Result<O, MountError>,
+{
+    BuildChildren {
+        children,
+        output: PhantomData,
+    }
 }
 
 /// One owned ordinary Widget, without implicit handle capture.
 pub struct WidgetRecipe<W: Widget> {
     widget: W,
     params: Option<FlexParams>,
+    z_order: i16,
 }
 
 /// One owned Widget whose successful installation returns a typed handle.
@@ -63,6 +117,7 @@ pub struct FlexRecipe<C: Children> {
     layout: Flex,
     children: C,
     params: Option<FlexParams>,
+    z_order: i16,
 }
 
 /// A Flex recipe returning its own typed handle and its children's outputs.
@@ -76,6 +131,7 @@ pub fn widget<W: Widget>(widget: W) -> WidgetRecipe<W> {
     WidgetRecipe {
         widget,
         params: None,
+        z_order: 0,
     }
 }
 
@@ -85,10 +141,18 @@ pub fn flex<C: Children>(layout: Flex, children: C) -> FlexRecipe<C> {
         layout,
         children,
         params: None,
+        z_order: 0,
     }
 }
 
 impl<W: Widget> WidgetRecipe<W> {
+    /// Set existing sibling placement; the last value wins. This is not a
+    /// renderer layer or geometry assignment. Capture preserves this value.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+
     /// Apply existing tree-owned FlexParams after ordinary installation.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
@@ -102,6 +166,12 @@ impl<W: Widget> WidgetRecipe<W> {
 }
 
 impl<W: Widget> CapturedWidgetRecipe<W> {
+    /// Set existing sibling z_order, preserving capture and FlexParams.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+
     /// Apply existing tree-owned FlexParams after ordinary installation.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.recipe.params = Some(params);
@@ -110,6 +180,12 @@ impl<W: Widget> CapturedWidgetRecipe<W> {
 }
 
 impl<C: Children> FlexRecipe<C> {
+    /// Set existing sibling placement; capture preserves the last value.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.z_order = z_order;
+        self
+    }
+
     /// Apply existing tree-owned FlexParams to this Flex in its parent.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.params = Some(params);
@@ -123,6 +199,12 @@ impl<C: Children> FlexRecipe<C> {
 }
 
 impl<C: Children> CapturedFlexRecipe<C> {
+    /// Set existing sibling z_order, preserving capture and FlexParams.
+    pub fn with_z_order(mut self, z_order: i16) -> Self {
+        self.recipe.z_order = z_order;
+        self
+    }
+
     /// Apply existing tree-owned FlexParams to this Flex in its parent.
     pub fn with_flex(mut self, params: FlexParams) -> Self {
         self.recipe.params = Some(params);
@@ -219,8 +301,11 @@ mod private {
         cx: &mut Install<'_>,
         widget: W,
         params: Option<FlexParams>,
+        z_order: i16,
     ) -> NodeId {
-        let node = cx.tree.add_child(cx.parent, Box::new(widget), None, 0);
+        let node = cx
+            .tree
+            .add_child(cx.parent, Box::new(widget), None, z_order);
         if let Some(params) = params {
             cx.tree.set_flex(node, params);
         }
@@ -262,7 +347,7 @@ impl<W: Widget> private::Sealed for WidgetRecipe<W> {
         self,
         mut cx: private::Install<'_>,
     ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
-        let node = private::insert(&mut cx, self.widget, self.params);
+        let node = private::insert(&mut cx, self.widget, self.params, self.z_order);
         Ok(private::Installed { node, output: () })
     }
 }
@@ -288,7 +373,7 @@ impl<C: Children> private::Sealed for FlexRecipe<C> {
         self,
         mut cx: private::Install<'_>,
     ) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
-        let node = private::insert(&mut cx, self.layout, self.params);
+        let node = private::insert(&mut cx, self.layout, self.params, self.z_order);
         match self.children.install_children(private::Install {
             tree: cx.tree,
             parent: node,
@@ -317,6 +402,28 @@ impl<C: Children> private::Sealed for CapturedFlexRecipe<C> {
 
 impl Children for () {
     type Output = ();
+}
+
+impl<F, O> Children for BuildChildren<F, O>
+where
+    F: FnOnce(&mut MountScope<'_>) -> Result<O, MountError>,
+{
+    type Output = O;
+}
+
+impl<F, O> private::SealedChildren for BuildChildren<F, O>
+where
+    F: FnOnce(&mut MountScope<'_>) -> Result<O, MountError>,
+{
+    fn install_children(
+        self,
+        cx: private::Install<'_>,
+    ) -> Result<<Self as Children>::Output, MountError> {
+        (self.children)(&mut MountScope {
+            tree: cx.tree,
+            parent: cx.parent,
+        })
+    }
 }
 impl private::SealedChildren for () {
     fn install_children(

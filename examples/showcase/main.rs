@@ -17,7 +17,8 @@ use halcyon::core::signal_bus::{SignalPayload, SignalSource};
 use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::theme::Theme;
 use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
-use halcyon::core::widget_tree::NodeId;
+use halcyon::core::widget_tree::{NodeId, WidgetHandle};
+use halcyon::widgets::gauge::Gauge;
 use halcyon::model::breadcrumbs::{BreadcrumbsSink, breadcrumbs_sink};
 use halcyon::model::form_binder::FormBinder;
 use halcyon::model::tab_bar::{TabBarSink, tab_bar_sink};
@@ -628,8 +629,8 @@ pub(crate) struct ShowcaseScreen {
     tab_scroll_x: f32,
     // Pre-allocated formatter closures (avoid per-frame Arc allocation)
     fmt_val: Arc<dyn Fn(f64) -> String>,
-    // Retained widget NodeIds for data updates (avoid rebuild)
-    gauge_ids: Vec<NodeId>,
+    // Retained concrete Gauge mounts; other dashboard paths keep their IDs.
+    gauge_ids: Vec<WidgetHandle<Gauge>>,
     core_ids: Vec<NodeId>,
     sparkline_ids: Vec<NodeId>,
     spark_value_label_ids: Vec<NodeId>,
@@ -800,18 +801,11 @@ impl ShowcaseScreen {
             &self.engine.delta,
             &self.engine.omega,
         ];
-        for (&node_id, metric) in self.gauge_ids.iter().zip(gauge_metrics.iter()) {
-            let updated = if let Some(node) = tree.node_mut(node_id) {
-                if let Some(gauge) = node.widget_mut().as_any_mut().downcast_mut::<Gauge>() {
-                    gauge.set_value(metric.value);
-                }
-                true
-            } else {
-                false
-            };
-            if updated {
-                tree.mark_paint_dirty(node_id);
-            }
+        for (handle, metric) in self.gauge_ids.iter().zip(gauge_metrics.iter()) {
+            tree.update_widget(handle, |gauge, effects| {
+                gauge.set_value(metric.value);
+                effects.invalidate_paint();
+            }).expect("current System Gauge mount");
         }
 
         // Update core gauges
