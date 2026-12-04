@@ -63,7 +63,26 @@ These additions are unreleased source APIs, separate from published `0.274.0-bet
 
 Import `main.rs` as a Rust module, following the same source-sharing convention as Showcase. Construct `todo::TodoScreen::new()` as an ordinary Screen. Importing the module does not start an App; call `todo::run()` only for the standalone entry. `todo::todo_theme(false)` constructs the example's initial theme.
 
-A parent Screen can mount its own header and a bounded content frame, then call the child's unit-returning `Screen::mount` with a scoped `ScreenFrameContext` using that frame as `parent_node` and the same `app` and `tree` references. In current source, this bridges to TODO's existing legacy `build`; it is not an API of published `0.274.0-beta`. Delegate the child's ordinary Screen lifecycle, input, pending-action settlement, update and rebuild flag through the parent exactly once. The current App remains the only route/modal/input owner; do not create another App, window, renderer or canvas. The example's mount-only New task modal and Delete flow use that App's ordinary modal stack. A parent that removes this screen must deliver its normal leave/unmount lifecycle.
+A complete runnable [Hosted TODO](../hosted_todo/README.md) demonstrates a parent
+with its own Workspace header and allocated child frame. The parent reborrows
+the same App/tree into `ScreenFrameContext`, then calls the child's unit-returning
+`Screen::mount` once. In current source this bridges to TODO's legacy `build`;
+it is not an API of published `0.274.0-beta`.
+
+Forward `on_enter`, `on_leave`, the consuming result of `handle_input`,
+`flush_pending_actions`, `update`, `mark_rebuild` and `take_rebuild_flag` once.
+Also forward all six action hooks: `action_definitions`, `default_action_request`,
+`evaluate_action`, `execute_action`, `evaluate_action_confirmation` and
+`complete_action`. AppRoot indexes the registered parent, so construction alone
+does not enroll the child's commands. The [complete source](../hosted_todo.rs)
+preserves TODO's actual owner and arguments through these delegates.
+
+The current App remains the sole route/modal/input owner; New task and Delete
+use its ordinary modal stack. A deliberate rebuild replaces the whole parent
+and child root; ordinary retained edits do not. Leaving delivers the child's
+normal lifecycle, and returning creates fresh mounts. This bounded one-child
+host does not supply independent nested navigation, multiple action namespaces,
+signals or retained child-window attachment.
 
 See the [application structure guide](../../docs/guide/application-structure.md) for the model/provider and draft boundaries. This example demonstrates one screen and local data; it does not demonstrate persistence, accounts, asynchronous services or multi-page navigation.
 

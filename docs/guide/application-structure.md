@@ -77,14 +77,29 @@ reuse boundary warrants it. Applications need not reproduce framework internals.
 
 ## Parent mounting
 
-`todo::TodoScreen::new()` is an ordinary public Screen. A parent Screen can
-mount its header and an allocated content frame, then delegate the child's
-`Screen::mount` with a scoped `ScreenFrameContext` whose `parent_node` is that
-frame and whose `app` and `tree` are the existing references. Forward normal
-Screen lifecycle, input, pending-action settlement, update and rebuild flags.
-The parent keeps the same App, retained tree, renderer and input owner; child
-modal requests enter that App's ordinary modal stack. Removing the child uses
-the normal leave/unmount lifecycle. See the [concrete source seam](../../examples/todo/README.md#mounting-under-an-existing-app).
+The runnable [Hosted TODO](../../examples/hosted_todo/README.md) supplies the
+complete native/Web recipe. Its [parent Screen](../../examples/hosted_todo.rs)
+owns a Workspace header and flexible content frame, then mounts the canonical
+`todo::TodoScreen` with a reborrow of the same App/tree and that explicit parent.
+Importing either module has no startup side effect. Only the parent is registered.
+
+The parent forwards `on_enter`, `on_leave`, `handle_input` (including its actual
+consuming result), `flush_pending_actions`, `update`, `mark_rebuild` and
+`take_rebuild_flag` once. It also forwards `action_definitions`,
+`default_action_request`, `evaluate_action`, `execute_action`,
+`evaluate_action_confirmation` and `complete_action` with unchanged arguments.
+AppRoot indexes the registered parent's definitions; merely mounting widgets
+does not enroll child actions. These delegates preserve the actual TODO owner,
+including Apply/Cancel and Delete's qualified confirmation continuation.
+
+The same App owns input, rendering and New task/Delete modals. Ordinary edits
+retain both roots. A child rebuild request replaces the enclosing Screen and
+its header too; leaving and returning creates fresh concrete mounts. This host
+documents only its concrete child's required hooks: it does not establish
+arbitrary Screen embedding, multiple child action namespaces, independent nested
+navigation, app events/signals, modal-as-child behavior or retained multi-window
+attachment. Plain composition remains appropriate for subviews without their
+own Screen lifecycle. These are current-source APIs, not published `0.274.0-beta`.
 
 ## Current-source Screen construction and update
 
