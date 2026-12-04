@@ -29,6 +29,12 @@ cargo run --locked -p halcyon-rs --example listview_basic
 cargo run --locked -p halcyon-rs --example treeview_basic
 ```
 
+The current-source `hello_world` counter uses the unreleased HAL-407 typed
+widget access API. See [the complete update flow](data-and-update-patterns.md#current-source-update-a-mounted-widget)
+for handle ownership, pending activation settlement and retained invalidation.
+This source change does not repin the historical inventories below or claim
+that the API exists in the published `0.274.0-beta` crate.
+
 See [Showcase](../../examples/showcase/README.md) for tab navigation and modal overlays.
 
 For same-surface Z order, run `cargo run --locked -p halcyon-rs --example compositor_surface_order`. Its tests cover the two- and three-rectangle paint cases. [Source](../../examples/compositor_surface_order.rs)

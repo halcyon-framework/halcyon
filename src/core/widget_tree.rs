@@ -31,6 +31,9 @@ use std::sync::{Arc, OnceLock};
 use crate::core::widget_availability::PendingWidgetAvailability;
 pub use crate::core::widget_availability::WidgetAvailabilityError;
 
+mod typed_access;
+pub use typed_access::{WidgetAccessError, WidgetHandle, WidgetInvalidation};
+
 /// Opaque engine snapshot identity; equality does not establish live membership.
 #[derive(Debug, Clone)]
 pub(crate) struct WidgetTreeLifetimeToken(Arc<()>);

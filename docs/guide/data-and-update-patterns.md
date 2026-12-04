@@ -22,6 +22,81 @@ admitted and which layout, scene, and renderer work that frame performs"
 (INV-354-AUTH-1) [authority: binding — SPEC-HAL-354:54-55]. No async
 mutation of UI state, ever [authority: binding — SPEC-HAL-002 §3.3].
 
+## Current source: update a mounted widget
+
+**Availability: unreleased source API, added under HAL-407 on 2026-12-04.**
+`WidgetHandle` and the operations below are not in the published
+`0.274.0-beta` crate. This section describes the current source implementation;
+the revision-pinned historical sections below retain their original scope.
+The [published-package starter](getting-started.md) remains a separate recipe.
+
+Start with the complete [Hello World counter](../../examples/hello_world.rs):
+
+```sh
+cargo run --locked -p halcyon-rs --example hello_world
+```
+
+Click **Click me** to change the displayed count. The Screen owns that count.
+The Button callback records pending activations in an instance-local sink;
+`flush_pending_actions` consumes the exact pending count once. `Screen::update`
+then projects a changed count onto the mounted Label. Equal counts do no work.
+
+The Screen stores `Option<WidgetHandle<Label>>`, not a Label reference. WidgetTree
+owns the Label. Construction captures its handle immediately after installing
+the widget, and a deliberate rebuild captures a new handle. The complete source
+contains the existing `Screen::build` placeholder and rebuild flag; no additional
+Screen integration API is required.
+
+The projection in that example is a focused usage excerpt at the retained
+`Screen::update` boundary:
+
+```rust
+tree.update_widget(status, |label, effects| {
+    effects.invalidate_layout();
+    label.set_text(text);
+}).expect("current HelloWorld status mount");
+```
+
+Here `status` borrows the stored handle and `text` is the owned changed caption.
+Text can change intrinsic measurement, so this operation reports layout, which
+includes paint. A known paint-only property change uses `invalidate_paint`.
+Inherited dependencies may use `invalidate_paint_subtree` or
+`invalidate_layout_subtree`; they are not a reason to dirty an unrelated view.
+The helper does not infer a setter's effects or schedule a frame. Its collector
+starts empty and applies reported effects after the widget borrow ends, even if
+the application returns an inner `Err` or unwinds. It supplies no rollback.
+
+Read owned observations with `tree.read_widget(&handle, |label| label.text.clone())`.
+Neither a read nor an update can return a reference into the widget. Read/no-op
+operations preserve existing clean output and hit-test caches. Public item
+contracts live beside [WidgetTree's typed access implementation](../../src/core/widget_tree/typed_access.rs).
+
+`WidgetHandle<dyn Widget>` supports heterogeneous storage through `handle.erase()`;
+`typed_widget_handle::<Label>` performs checked recovery. Handles retain the exact
+tree lifetime and concrete installation. They can travel with owned worker
+results, but workers acquire no tree access. The recipient must still check its
+request, document and editing-session relevance before projecting a result.
+
+For dynamic views, `RetiredMount` is an expected outcome after removal or true
+replacement, including replacement by the same widget type. Discard work for
+that retired view; never look up its successor by the old slot or label type.
+WrongTree, TypeMismatch and OwnerContextRequired instead identify integration
+errors. A temporary engine lease is TemporarilyUnavailable. Resolve a handle to
+a NodeId only for immediate use at the same lawful owner boundary, and retain
+the handle across intervening work.
+
+The counter's `expect` asserts its fixed mounted-Label invariant; it is not the
+error policy for a removable inspector. The
+[public consumer regressions](../../tests/typed_widget_access_tests.rs) exercise
+two independent inspectors, a nested instance, explicit retirement/recreation
+and refusal of a delayed old target. This bounded example uses ordinary Rust
+composition and does not require the hypothetical full workbench application.
+
+Typed access grants state/property access only. It cannot replace a widget Box,
+rewire sealed roles, mutate Layout/Paint, or bypass a composite host's qualified
+editor operations. Internal editor snapshots and changes continue through
+`ScreenContext::with_composite_editors` and `CompositeEditorOwnerContext`.
+
 ## 1. The Consumer Contract
 
 ```text

@@ -57,6 +57,9 @@ architecture and never silently resolves contradictions.
 - **Build a first application:** [Getting started](getting-started.md) gives
   a complete crates.io starter with its own lockfile and native and Web run
   commands. The source-tree examples have a separate set of commands.
+- **Update a mounted control in current source:** [Typed widget access](data-and-update-patterns.md#current-source-update-a-mounted-widget)
+  connects the unreleased HAL-407 API to the complete Hello World counter,
+  scoped effects and dynamic target retirement. The published starter is unchanged.
 - **Organize an application:** [Application structure](application-structure.md)
   covers the canonical TODO example, state and data-provider
   ownership, and shared native and Web entry points.

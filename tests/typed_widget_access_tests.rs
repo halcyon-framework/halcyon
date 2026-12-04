@@ -1,0 +1,297 @@
+//! External HAL-407 consumer qualification; no private access or caller downcasts.
+
+use halcyon::core::layout::{Constraints, LayoutResult};
+use halcyon::core::math::RectF;
+use halcyon::core::widget::{LayoutContext, PaintContext, Widget, WidgetDowncast};
+use halcyon::core::widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree};
+use halcyon::utils::id::WidgetInternalId;
+use halcyon::widgets::{button::Button, flex::Flex, label::Label};
+use std::any::Any;
+use std::cell::Cell;
+use std::collections::HashSet;
+use std::hash::Hash;
+use std::rc::Rc;
+
+// Deliberately not Clone/Eq/Hash/Send/Sync: the handle must not inherit bounds.
+struct ExternalWidget {
+    id: WidgetInternalId,
+    value: String,
+    dropped: Rc<Cell<usize>>,
+}
+impl Drop for ExternalWidget {
+    fn drop(&mut self) {
+        self.dropped.set(self.dropped.get() + 1);
+    }
+}
+impl WidgetDowncast for ExternalWidget {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+impl Widget for ExternalWidget {
+    fn id(&self) -> WidgetInternalId {
+        self.id
+    }
+    fn layout(&mut self, _: &mut LayoutContext, _: Constraints, _: &[NodeId]) -> LayoutResult {
+        LayoutResult::zero()
+    }
+    fn paint(&self, _: &mut PaintContext, _: RectF, _: &[NodeId]) {}
+}
+
+#[test]
+fn hal407_external_widget_and_label_use_checked_public_access() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let dropped = Rc::new(Cell::new(0));
+    let node = tree.add_child(
+        root,
+        Box::new(ExternalWidget {
+            id: WidgetInternalId::new(),
+            value: "before".into(),
+            dropped: dropped.clone(),
+        }),
+        None,
+        0,
+    );
+    let custom = tree.widget_handle::<ExternalWidget>(node).unwrap();
+    let label_node = tree.add_child(root, Box::new(Label::new("before")), None, 0);
+    let label = tree.widget_handle::<Label>(label_node).unwrap();
+    tree.update_widget(&custom, |widget, effects| {
+        widget.value = "after".into();
+        effects.invalidate_paint();
+    })
+    .unwrap();
+    tree.update_widget(&label, |widget, effects| {
+        effects.invalidate_layout();
+        widget.set_text("after");
+    })
+    .unwrap();
+    assert_eq!(
+        tree.read_widget(&custom, |widget| widget.value.clone())
+            .unwrap(),
+        "after"
+    );
+    assert_eq!(
+        tree.read_widget(&label, |widget| widget.text.clone())
+            .unwrap(),
+        "after"
+    );
+    assert!(matches!(
+        tree.widget_handle::<Button>(label_node),
+        Err(WidgetAccessError::TypeMismatch { .. })
+    ));
+    assert!(matches!(
+        tree.typed_widget_handle::<Button>(&label.erase()),
+        Err(WidgetAccessError::TypeMismatch { .. })
+    ));
+    assert_eq!(
+        tree.widget_handle::<Label>(NodeId(usize::MAX)),
+        Err(WidgetAccessError::NodeMissing)
+    );
+    assert_eq!(
+        tree.any_widget_handle(NodeId(usize::MAX)),
+        Err(WidgetAccessError::NodeMissing)
+    );
+    drop(tree);
+    assert_eq!(
+        dropped.get(),
+        1,
+        "retained identity does not retain widget resources"
+    );
+    drop(custom);
+    assert_eq!(dropped.get(), 1);
+}
+
+#[test]
+fn hal407_metadata_bounds_erasure_hashing_and_thread_transport_are_independent_of_widgets() {
+    fn require<T: Clone + std::fmt::Debug + Eq + Hash + Send + Sync>() {}
+    require::<WidgetHandle<ExternalWidget>>();
+    require::<WidgetHandle<dyn Widget>>();
+    let mut tree = WidgetTree::new();
+    let node = tree.create_root(Box::new(Label::new("hello")), None, 0);
+    let label = tree.widget_handle::<Label>(node).unwrap();
+    let erased = label.erase();
+    let returned = std::thread::spawn(move || erased).join().unwrap();
+    assert_eq!(tree.typed_widget_handle::<Label>(&returned).unwrap(), label);
+    let mut set = HashSet::new();
+    assert!(set.insert(label.clone()));
+    assert!(!set.insert(tree.widget_handle::<Label>(node).unwrap()));
+    let mut other = WidgetTree::new();
+    let other_node = other.create_root(Box::new(Label::new("other")), None, 0);
+    assert_eq!(node, other_node);
+    assert_eq!(
+        tree.widget_id_for_node(node),
+        other.widget_id_for_node(other_node)
+    );
+    assert!(set.insert(other.widget_handle::<Label>(other_node).unwrap()));
+    assert_eq!(
+        other.resolve_widget(&label),
+        Err(WidgetAccessError::WrongTree)
+    );
+    let calls = Cell::new(0);
+    assert_eq!(
+        other.read_widget(&label, |_| calls.set(1)),
+        Err(WidgetAccessError::WrongTree)
+    );
+    assert_eq!(
+        other.update_widget(&label, |_, _| calls.set(1)),
+        Err(WidgetAccessError::WrongTree)
+    );
+    assert_eq!(calls.get(), 0);
+}
+
+#[test]
+fn hal407_true_same_type_replacement_and_reused_slot_never_revive_old_handles() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let node = tree.add_child(root, Box::new(Label::new("first")), None, 0);
+    let owner = tree.widget_id_for_node(node).unwrap();
+    let old = tree.widget_handle::<Label>(node).unwrap();
+    tree.replace_widget_only(node, Box::new(Label::new("replacement")));
+    assert_eq!(tree.widget_id_for_node(node), Some(owner));
+    let current = tree.widget_handle::<Label>(node).unwrap();
+    assert_ne!(old, current);
+    let calls = Cell::new(0);
+    assert_eq!(
+        tree.read_widget(&old, |_| calls.set(1)),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    assert_eq!(
+        tree.update_widget(&old, |_, _| calls.set(1)),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    assert_eq!(
+        tree.typed_widget_handle::<Label>(&old.erase()),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    tree.remove_node(node);
+    assert_eq!(
+        tree.any_widget_handle(node),
+        Err(WidgetAccessError::NodeMissing)
+    );
+    let reused = tree.add_child(root, Box::new(Label::new("successor")), None, 0);
+    assert_eq!(reused, node);
+    assert_eq!(
+        tree.resolve_widget(&current),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    assert_eq!(
+        tree.resolve_widget(&old),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    assert_eq!(
+        tree.read_widget(&tree.widget_handle::<Label>(reused).unwrap(), |widget| {
+            widget.text.clone()
+        })
+        .unwrap(),
+        "successor"
+    );
+    assert_eq!(calls.get(), 0);
+}
+
+struct Inspector {
+    root: WidgetHandle<Flex>,
+    value: WidgetHandle<Label>,
+}
+impl Inspector {
+    fn mount(tree: &mut WidgetTree, parent: NodeId, caption: &str) -> Self {
+        let root = tree.add_child(parent, Box::new(Flex::column()), None, 0);
+        let value = tree.add_child(root, Box::new(Label::new(caption)), None, 0);
+        Self {
+            root: tree.widget_handle(root).unwrap(),
+            value: tree.widget_handle(value).unwrap(),
+        }
+    }
+    fn project(&self, tree: &mut WidgetTree, text: &str) -> Result<(), WidgetAccessError> {
+        tree.update_widget(&self.value, |label, effects| {
+            if label.text != text {
+                effects.invalidate_layout();
+                label.set_text(text);
+            }
+        })
+    }
+}
+
+#[test]
+fn hal407_nested_independent_inspectors_reject_delayed_results_after_recreation() {
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let left = Inspector::mount(&mut tree, root, "A");
+    let right = Inspector::mount(&mut tree, root, "B");
+    let nested_parent = tree.resolve_widget(&left.root).unwrap();
+    let nested = Inspector::mount(&mut tree, nested_parent, "nested A");
+    left.project(&mut tree, "A2").unwrap();
+    nested.project(&mut tree, "nested A2").unwrap();
+    assert_eq!(
+        tree.read_widget(&right.value, |label| label.text.clone())
+            .unwrap(),
+        "B"
+    );
+    let delayed_target = left.value.clone();
+    let old_root = tree.resolve_widget(&left.root).unwrap();
+    tree.remove_node(old_root);
+    let reopened = Inspector::mount(&mut tree, root, "new A");
+    assert_eq!(
+        left.project(&mut tree, "late old A"),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    assert_eq!(
+        nested.project(&mut tree, "late nested A"),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    assert_eq!(
+        tree.update_widget(&delayed_target, |label, effects| {
+            effects.invalidate_layout();
+            label.set_text("stale result");
+        }),
+        Err(WidgetAccessError::RetiredMount)
+    );
+    reopened.project(&mut tree, "new A2").unwrap();
+    assert_eq!(
+        tree.read_widget(&reopened.value, |label| label.text.clone())
+            .unwrap(),
+        "new A2"
+    );
+    assert_eq!(
+        tree.read_widget(&right.value, |label| label.text.clone())
+            .unwrap(),
+        "B"
+    );
+}
+
+#[test]
+fn hal407_repeated_retirement_drops_real_widgets_while_handle_metadata_survives() {
+    let dropped = Rc::new(Cell::new(0));
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let mut old = Vec::new();
+    for i in 0..64 {
+        let node = tree.add_child(
+            root,
+            Box::new(ExternalWidget {
+                id: WidgetInternalId::new(),
+                value: i.to_string(),
+                dropped: dropped.clone(),
+            }),
+            None,
+            0,
+        );
+        old.push(tree.widget_handle::<ExternalWidget>(node).unwrap());
+        tree.remove_node(node);
+        assert_eq!(tree.node_count(), 1);
+        assert_eq!(dropped.get(), i + 1);
+        assert_eq!(
+            tree.resolve_widget(old.last().unwrap()),
+            Err(WidgetAccessError::RetiredMount)
+        );
+    }
+    assert!(
+        old.iter()
+            .all(|handle| tree.resolve_widget(handle) == Err(WidgetAccessError::RetiredMount))
+    );
+    drop(tree);
+    assert_eq!(dropped.get(), 64);
+}

@@ -6,7 +6,7 @@ use halcyon::core::appearance::ButtonMaterialPolicy;
 use halcyon::core::event::FusedInputEvent;
 use halcyon::core::layout::{EdgeInsets, FlexParams};
 use halcyon::core::widget::Widget;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
+use halcyon::core::widget_tree::{WidgetHandle, WidgetTree};
 use halcyon::prelude::{Button, Flex, Label};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -17,7 +17,8 @@ fn main() {
     App::new(config).run(HelloWorld {
         placeholder: Label::new(""),
         rebuild: true,
-        clicks: Rc::new(Cell::new(0)),
+        clicks: 0,
+        pending_clicks: Rc::new(Cell::new(0)),
         status: None,
         displayed_clicks: 0,
     });
@@ -26,8 +27,9 @@ fn main() {
 struct HelloWorld {
     placeholder: Label,
     rebuild: bool,
-    clicks: Rc<Cell<u64>>,
-    status: Option<NodeId>,
+    clicks: u64,
+    pending_clicks: Rc<Cell<u64>>,
+    status: Option<WidgetHandle<Label>>,
     displayed_clicks: u64,
 }
 
@@ -43,14 +45,19 @@ impl Screen for HelloWorld {
             .add_child(column, Box::new(Label::new("Hello, world!")), None, 0);
         cx.tree.set_flex(greeting, FlexParams::fixed(24.0));
 
-        let clicks = Rc::clone(&self.clicks);
+        let pending_clicks = Rc::clone(&self.pending_clicks);
         let button = Button::with_text("Click me").on_click(move || {
-            clicks.set(clicks.get().checked_add(1).expect("click count overflow"));
+            pending_clicks.set(
+                pending_clicks
+                    .get()
+                    .checked_add(1)
+                    .expect("pending click count overflow"),
+            );
         });
         let button = cx.tree.add_child(column, Box::new(button), None, 0);
         cx.tree.set_flex(button, FlexParams::fixed(42.0));
 
-        self.displayed_clicks = self.clicks.get();
+        self.displayed_clicks = self.clicks;
         let status = cx.tree.add_child(
             column,
             Box::new(Label::new(format!("Clicks: {}", self.displayed_clicks))),
@@ -58,7 +65,11 @@ impl Screen for HelloWorld {
             0,
         );
         cx.tree.set_flex(status, FlexParams::fixed(23.0));
-        self.status = Some(status);
+        self.status = Some(
+            cx.tree
+                .widget_handle::<Label>(status)
+                .expect("freshly installed HelloWorld Label"),
+        );
         &mut self.placeholder
     }
 
@@ -66,22 +77,28 @@ impl Screen for HelloWorld {
         false
     }
 
+    fn flush_pending_actions(&mut self, _cx: &mut ScreenContext<'_>) {
+        let pending = self.pending_clicks.replace(0);
+        self.clicks = self
+            .clicks
+            .checked_add(pending)
+            .expect("click count overflow");
+    }
+
     fn update(&mut self, tree: &mut WidgetTree) {
-        let clicks = self.clicks.get();
+        let clicks = self.clicks;
         if clicks == self.displayed_clicks {
             return;
         }
-        let Some(status) = self.status else {
+        let Some(status) = self.status.as_ref() else {
             return;
         };
-        let Some(label) = tree
-            .node_mut(status)
-            .and_then(|node| node.widget_mut().as_any_mut().downcast_mut::<Label>())
-        else {
-            return;
-        };
-        label.set_text(format!("Clicks: {clicks}"));
-        tree.mark_layout_dirty(status);
+        let text = format!("Clicks: {clicks}");
+        tree.update_widget(status, |label, effects| {
+            effects.invalidate_layout();
+            label.set_text(text);
+        })
+        .expect("current HelloWorld status mount");
         self.displayed_clicks = clicks;
     }
 
