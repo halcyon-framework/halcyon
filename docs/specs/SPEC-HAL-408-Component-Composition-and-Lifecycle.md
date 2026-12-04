@@ -667,3 +667,142 @@ claimed behavior and platform support. Preserve the existing examples
 and public constructors. Report the first slice independently; do not
 claim that general dynamic component composition, rich composite adapters,
 HAL-410 integration, reactivity or the whole SRW have been completed.
+
+## 12. Scoped children and named construction results - 2026-12-04
+
+**Status: Binding, additive continuation of section 11.**
+
+The implemented section 11 consumer now returns deeply nested tuples for the
+actual TODO footer. Its output pattern mirrors the entire layout hierarchy,
+including discarded unit values. This is unnecessary coupling between
+application state and presentation topology. Showcase also constructs ordinary
+children in Rust loops, with existing explicit sibling z_order values.
+These are observed consumer needs, not reasons for a new runtime or
+replacement of the working tuple API.
+
+### 12.1 Public contract
+
+Add to the existing halcyon::core::composition module:
+
+```rust
+pub struct MountScope<'a> {
+    // private construction borrow and parent
+}
+
+pub struct BuildChildren<F, O> {
+    // private consumed closure and output typing
+}
+
+pub fn build<F, O>(children: F) -> BuildChildren<F, O>
+where
+    F: FnOnce(&mut MountScope<'_>) -> Result<O, MountError>;
+
+impl MountScope<'_> {
+    pub fn mount<R: Mount>(
+        &mut self,
+        recipe: R,
+    ) -> Result<R::Output, MountError>;
+}
+```
+
+These declarations specify the public type and signature surface; the comment
+fields are not literal implementation structs. BuildChildren implements
+Children<Output = O> and the existing private sealed lowering for the stated
+closure bound. It is not a Mount recipe and installs no root of its own.
+The containing Flex remains the actual parent of children created through it.
+Existing tuples, including their exact output shapes, remain valid. MountScope
+has no public constructor, tree access, parent setter, Clone or stored App
+capability. It is supplied only by the actual private Children installation.
+
+The closure may borrow caller-owned data and consume owned values; it needs no
+'static, Send, Sync or Clone bound. It executes exactly once, synchronously,
+after its containing Flex is installed, under the same real construction
+operation. It may use normal Rust branches, loops, nested recipes and named
+output structs. Its output type is independent of its temporary construction
+borrow. No reference into that context may escape. No automatic child
+factory, persistent component scope, subscription or rerun is introduced.
+
+All four existing recipe types additionally expose:
+
+```rust
+pub fn with_z_order(self, z_order: i16) -> Self;
+```
+
+The existing default is zero; an explicit value is passed unchanged to the
+ordinary add_child call. Repeated builder calls take the last value.
+Capture preserves configured placement regardless of builder call order.
+This is the existing sibling z_order field, not a new renderer layer or
+an authority to assign geometry. Insertion order remains invocation order.
+
+### 12.2 Installation and failure
+
+MountScope::mount delegates to the existing section 11 mount operation
+with its private current tree and parent. Nested installations and any
+returned errors obey exactly the existing phase, parent, capture and
+candidate-removal rules. There is no second installer, node representation,
+phase or identity. No closure call occurs merely from preparing BuildChildren.
+
+If a child mount returns Err, that child's candidate has already been
+removed according to section 11. A caller may explicitly handle that error
+inside the closure and proceed, or propagate it. If the closure returns Err,
+the enclosing newly installed Flex and all still-installed candidate
+descendants are removed by the existing FlexRecipe failure path.
+Unrelated siblings remain. Do not retain or publish usable component
+handles/registrations before the enclosing construction succeeds.
+The API does not claim rollback of arbitrary external side effects,
+catch panics or retry user code. No new runtime storage or dynamic
+dispatch is required; any collection output belongs to the caller.
+
+### 12.3 Real consumer witnesses
+
+In TODO's existing footer band, retain its divider, ordinary Flex hierarchy,
+layout configuration, eight typed handles and actual projection. Replace the
+deep outer tuple destructuring with a build closure returning one private
+named FooterMounts value containing progress, completion, matches, status
+and the four count handles. Use local ordinary tuple recipes where the
+output is short and clear. The closure must permit independent construction
+of leading group, spacer and trailing readouts without requiring its caller
+to know their internal tuple shapes. Retain the existing application owner
+and footer field semantics. Do not change data, input, commands or layout.
+
+In Showcase's existing Gauges tab, migrate the complete System Gauges
+content (the two Flex rows and all five Gauge instances), not a newly added
+demo. Preserve the existing GroupBox content relation and ordinary outer
+ScrollArea/GroupBox construction; no new composite role API is admitted
+here. The first row constructs CPU, MEMORY and DISK I/O from the existing
+gauge_specs slice using an ordinary Rust loop within build. The second row
+constructs NETWORK and the existing bidirectional GPU gauge. Retain the
+existing source metrics, exact configs, formatter, zones, spacing, flex
+and original per-row sibling z_order values. Retain only the five
+requested Gauge handles in the existing Screen's gauge collection.
+A temporary capture of the actual content Flex for immediate GroupBox
+wiring is permitted under HAL-407; do not retain it afterward.
+Keep Gauge display-only and its existing set_value semantics. The ordinary
+retained update loop uses checked HAL-407 access to the actual handles and
+the existing paint-only effect. Do not alter the Gauge renderer, animation,
+value generation or behavior of any other dashboard widgets. The existing
+Screen clears/rebuilds its gauge collection on section changes; no new
+tab caching or lifetime policy is implied.
+
+### 12.4 Qualification
+
+Qualify an external ordinary helper using a short-lived borrowed input,
+nested build and tuples, a named owned result, a loop and a conditional
+child, explicit z_order and capture in either builder order. Verify actual
+membership, order, effects, and capture only where requested. Exercise a
+returned closure error after a successful child, preserving established
+siblings and retiring the exact candidate through ordinary removal.
+Also exercise an explicitly handled failed child followed by a successful
+child. The borrowed construction context must not escape in a successful
+output; include a focused compile-failure witness.
+
+Use the actual TODO footer tests and real native/Web completion/filter and
+wrap behavior. Use the existing Showcase Gauge section, actual configured
+five gauges, data updates and leaving/reentering the tab; retain the
+existing update and rendering behavior and qualify the relevant native/Web
+consumer paths. Measure no new mandatory per-frame graph or recipe work;
+do not infer a benchmark result from this design. Preserve all prior
+section 11 consumers and their tests. The new API is not a universal
+dynamic collection engine or extension point for arbitrary composite
+children. No changes to the Screen trait or specialized rendering are
+authorized by this slice.
