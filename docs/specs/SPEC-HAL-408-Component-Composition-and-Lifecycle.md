@@ -806,3 +806,168 @@ section 11 consumers and their tests. The new API is not a universal
 dynamic collection engine or extension point for arbitrary composite
 children. No changes to the Screen trait or specialized rendering are
 authorized by this slice.
+
+## 13. Closed composite construction: ListView - 2026-12-04
+
+**Status: Binding, additive continuation of sections 11-12.**
+
+### 13.1 Consumer need and existing owner
+
+The actual TODO task table and Showcase List View tab both manually create
+and connect the same ListView, ScrollArea, ListViewBody and ListViewFooter.
+Both allocate an instance-local HorizontalScrollLink and horizontal freeze
+flag, connect those to the same ListView and ScrollArea, and wire the body's
+content role. The TODO path uses take_body_scroll_area; the Showcase path
+constructs the equivalent unwired ScrollArea directly. TODO additionally
+retains the body's identity for precise existing invalidation and geometry
+observations.
+
+This section removes repeated structural assembly from those consumers.
+It does not replace ListView's configuration, provider, CMS/HTS, interaction
+policy or resident editor implementation. HAL-192 and HAL-193 remain binding.
+The narrow HAL-193 amendment admits this external construction adapter;
+no additional trait implementation on ListView itself is authorized.
+
+### 13.2 Public surface
+
+In the existing halcyon::core::composition module add:
+
+```rust
+pub struct ListViewRecipe<S: DataSource + 'static> { /* private */ }
+pub struct CapturedListViewRecipe<S: DataSource + 'static> { /* private */ }
+pub struct ListViewMount<S: DataSource + 'static> { /* private */ }
+
+pub fn list_view<S: DataSource + 'static>(
+    list: ListView<S>,
+) -> ListViewRecipe<S>;
+
+impl<S: DataSource + 'static> ListViewRecipe<S> {
+    pub fn with_horizontal_scrollbar(self, enabled: bool) -> Self;
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_z_order(self, z_order: i16) -> Self;
+    pub fn capture(self) -> CapturedListViewRecipe<S>;
+}
+
+impl<S: DataSource + 'static> CapturedListViewRecipe<S> {
+    pub fn with_horizontal_scrollbar(self, enabled: bool) -> Self;
+    pub fn with_flex(self, params: FlexParams) -> Self;
+    pub fn with_z_order(self, z_order: i16) -> Self;
+}
+
+impl<S: DataSource + 'static> ListViewMount<S> {
+    pub fn handle(&self) -> &WidgetHandle<ListView<S>>;
+    pub fn body_node(&self, tree: &WidgetTree)
+        -> Result<NodeId, WidgetAccessError>;
+}
+```
+
+The structs' fields are private, not the comment-only structures above.
+The recipes implement the existing sealed Mount contract, with Output = ()
+for ListViewRecipe and Output = ListViewMount<S> for CapturedListViewRecipe.
+They compose with existing tuples, build and both mount entry points.
+A caller supplies an owned, configured, not-yet-assembled ListView, before
+taking its body/footer or wiring its scroll link. Existing ordinary
+ListView configuration methods are unchanged. The recipe owns assembly
+of this instance's scroll link and freeze; a caller needing a different
+existing externally managed assembly uses the unchanged direct path.
+
+The horizontal scrollbar default is false, matching ScrollArea::new_unwired.
+Vertical scrollbar behavior and all other scroll configuration retain the
+existing default. Placement defaults and last-call semantics are those of
+sections 11-12. There is no separate column descriptor, policy builder,
+provider, collection representation or mandatory new configuration type.
+
+### 13.3 Installation
+
+Use the single existing sealed installation operation. Its phase/parent
+checks precede tree mutation. During installation prepare one existing
+HorizontalScrollLink and one Rc<Cell<bool>> initialized false. Attach
+them to the supplied ListView through set_horizontal_scroll_link.
+Obtain the ordinary unwired ScrollArea through take_body_scroll_area,
+configure its horizontal scrollbar with the recipe's requested value,
+and attach those same link/freeze values. Obtain the actual body and footer
+through create_body_widget and create_footer_widget. These are preparation
+operations on the unassembled widget, before inserting anything.
+
+Use the existing recipe insertion primitive to install the configured
+ListView root with its requested FlexParams and z_order. Install exactly
+the existing ScrollArea as first direct child, ListViewBody as the sole
+wired ScrollArea content, and ListViewFooter as second direct child.
+Internal child placement retains the existing default None key/zero
+z_order. Wire the actual ScrollArea to the installed body exactly once
+through wire_content, before first layout. A zero-height footer remains
+structural, as in both consumers. No dummy node, replacement, alternative
+layout pass, new scroll link authority or separately mounted rows is
+introduced.
+
+The recipe does not implicitly call finalize_config. It consumes the
+configuration as supplied. TODO retains its explicit finalize_config,
+including default/persisted configuration behavior; Showcase retains
+its existing configuration sequence. No configuration is replayed after
+installation. Existing constructor/role-invariant panics retain their
+contracts and are not converted into generic rollback.
+
+For the uncaptured recipe no additional handle capture is required.
+For the captured recipe, capture the actual host and actual ListViewBody
+with HAL-407 after completing the required structure. Return ListViewMount
+only when both captures succeed. On any returned capture error remove the
+new root as a whole through existing remove_node, not a separately removed
+sealed content child; propagate MountError::Access. An enclosing Flex
+continues to own its existing candidate cleanup. No independent old
+sibling or existing consumer resource is removed.
+
+### 13.4 Retained interoperation
+
+ListViewMount is an owned named construction result, not a mounted widget
+or another lifetime/ownership system. It contains only the two existing
+qualified handles. handle returns the host's typed identity for the normal
+HAL-407 operations. body_node first validates the captured host via
+resolve_widget, then validates and resolves the captured body through
+the same existing authority. It is an immediate observation, never a
+saved slot or permission to operate on an implicit successor. It supplies
+the existing narrow body invalidation/geometry interoperation needed by
+TODO. The body handle is private: no new body mutation, child-extension,
+editor-access or row-factory capability follows from this result.
+The actual closed structural relationship remains governed by HAL-192,
+HAL-193 and HAL-154. Dropping ListViewMount does not remove its widgets.
+
+A caller may also capture the ordinary ListView host independently through
+HAL-407, regardless of how it was constructed. Recipe capture is only
+construction convenience. This contract does not require every future
+composite to expose a body or to have the same capture result.
+
+### 13.5 Actual consumers and qualification
+
+Migrate the complete existing ListView assembly in
+examples/todo/views/tasks.rs and examples/showcase/tab_list_view.rs,
+preserving every existing provider and configuration setting. TODO's
+mount_task_list returns the named captured result and applies the
+existing flexible root placement during mounting. Its Screen retains
+ListViewMount<TaskSource> rather than separate raw root/body slots.
+Use handle with read_widget for focus, confirmed sorting and selection
+observations; update_widget for existing sort, refresh and contextual
+row projection operations. Preserve the existing narrow body paint/layout
+effects by resolving body_node immediately before the existing invalidation.
+Do not invent unconditional host/subtree invalidation or change application
+settlement, provider-confirmed order, context targets, drafts or inspection.
+Adapt existing geometry/identity witnesses to resolve current handles.
+Showcase uses the uncaptured recipe, retains no new handles for its list,
+and keeps all six columns, pinned index, choice options and 10,000 rows.
+
+Qualify ordinary composition of the actual closed ListView, exact root and
+required-child topology, one shared link/freeze through existing behavior,
+placement/defaults and opt-in capture. Exercise independent mounts, retired
+captured result and body refusal after retirement/replacement. Reuse an
+existing ListView fixture for actual finite-viewport realization, editor
+residency and linked horizontal scrolling, including a bounded realization
+witness on the actual 10,000-row Showcase source. Do not mount logical
+records as generic recipe children. Do not change CMS/HTS, DataAdapter,
+editing or rendering to make a qualification pass. Use existing relevant
+ListView regressions and actual TODO and Showcase native/Web consumers:
+TODO completion, priority/due editing, sort/filter, context and inspector;
+Showcase pinned column, horizontal/vertical scrolling and Choice editing.
+Check that actual changed mounts preserve existing behavior and bounded
+realization. Distinguish tests, actual visible frames and physical input.
+No new performance benchmark, live policy reconfiguration, arbitrary
+cell/widget factories, general composite extension trait or full widget
+migration is claimed or authorized by this slice.
