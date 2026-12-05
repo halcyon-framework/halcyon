@@ -386,11 +386,10 @@ impl DataEngine {
 // `sysinfo` at the crate minimum CPU interval (~200ms — cpu_usage() is a diff
 // and reads zero if sampled faster). It writes the latest sample into a shared
 // Mutex<ProcSample> and NEVER touches the widget tree. The status bar reads the
-// shared sample every frame in `refresh_proc_label` (Screen::update), which is
-// the sanctioned per-frame ingress — external data enters engine state only
-// inside the frame loop, never from the thread (SPEC-HAL-002 Pillars B and F).
-// The real-time perception comes from the per-frame label refresh, not from the
-// sampling rate.
+// shared sample in `refresh_proc_label` during `Screen::update`. Only that
+// UI-thread update changes widgets; the sampler never touches the tree
+// (SPEC-HAL-002 Pillars B and F). This refresh cadence is independent of the
+// sampler interval and does not measure rendered or presented frames.
 
 #[derive(Clone, Copy, Default)]
 struct ProcSample {
@@ -648,7 +647,7 @@ pub(crate) struct ShowcaseScreen {
     uptime_label_id: Option<NodeId>,
     proc_label_id: Option<NodeId>,
     /// Latest process CPU/mem sample, written by the `sysinfo` sampler thread,
-    /// read each frame by `refresh_proc_label`. The thread never touches the
+    /// read during `Screen::update` by `refresh_proc_label`. The thread never touches the
     /// widget tree (SPEC-HAL-002 Pillars B/F).
     proc_metrics: Option<Arc<Mutex<ProcSample>>>,
     // Console tab streaming state (SPEC-HAL-305). `console_id` is the live
@@ -910,10 +909,9 @@ impl ShowcaseScreen {
         }
     }
 
-    /// Refresh the status-bar update-rate + uptime labels. Both live in the persistent
-    /// status bar (present on every tab), so — unlike `update_values`, which is
-    /// Display-only (gated on `gauge_ids`) — this MUST run every frame on every
-    /// tab, the same way `refresh_proc_label` does.
+    /// Refresh the update-rate and uptime labels during `Screen::update`.
+    /// Both exist on every tab, independently of the Display-only `gauge_ids`
+    /// gate used by `update_values`, like the process label.
     fn refresh_clock_labels(&self, tree: &mut halcyon::core::widget_tree::WidgetTree) {
         if let Some(node_id) = self.update_rate_label_id {
             let text = format!("{:>3.0} screen updates/s", self.updates_per_second);
@@ -1505,9 +1503,9 @@ impl Screen for ShowcaseScreen {
         if self.current_section == Section::LiveData {
             self.refresh_live_data_table(tree);
         }
-        // Status-bar widgets (process CPU/MEM, FPS, uptime) live on every tab,
-        // so they refresh every frame — NOT gated on gauge_ids the way
-        // update_values (Display-only gauge/sparkline data) is.
+        // Status-bar widgets (process CPU/MEM, screen updates/s, uptime) live on every tab.
+        // Each Screen::update refreshes them, independently of gauge_ids and the
+        // Display-only gauge/sparkline updates.
         self.refresh_proc_label(tree);
         self.refresh_clock_labels(tree);
 

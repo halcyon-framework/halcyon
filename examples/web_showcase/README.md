@@ -66,8 +66,10 @@ Ctrl+C. Rebuild the WASM and rerun bindgen before reloading after Rust changes.
 
 ## Platform boundaries
 
-The status bar's **screen updates/s** measures browser-controlled update cadence,
-not GPU FPS. Hover it for optional browser guidance; no active cap is detected.
+The status bar's **screen updates/s** counts calls to `ShowcaseScreen::update`,
+averaged over sample intervals of at least 0.5 seconds. It does not count
+rendered or presented frames or establish visual smoothness. Hover it for
+optional browser guidance; no active cap is detected.
 Safari may limit page rendering updates to near 60fps. For higher refresh rates,
 open Safari Settings > Advanced, enable Show features for web developers, then in
 Feature Flags disable Prefer Page Rendering Updates near 60fps and restart Safari.

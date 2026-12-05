@@ -83,6 +83,17 @@ unavailable in these modes, and the parent App owns its main menu.
   [tab_console.rs](tab_console.rs): `Console` and generated streaming demo lines.
 - [tip.rs](tip.rs): shared `TooltipHost` alias used by the Showcase.
 
-Showcase metrics, market data, event entries and generated console logs are
-demonstration data, not real telemetry or performance evidence. A demo or
-screenshot does not establish a new framework contract or conformance.
+Showcase's gauge and sparkline values, market data, event entries and generated
+console logs are demonstration data.
+
+The status bar contains different kinds of readings. **screen updates/s**
+counts calls to `ShowcaseScreen::update`, averaged over sample intervals of at
+least 0.5 seconds; it does not count rendered or presented frames. **uptime**
+is elapsed time since the Showcase's data engine was created. Standalone native
+CPU and memory values are sampled from the current process through `sysinfo`;
+they show placeholders until a sample is ready. Process metrics are unavailable
+in Hosted and Dedicated compositions and in the browser. **GPU: active** is a
+fixed caption, not a GPU utilization reading.
+
+These readouts do not establish device smoothness or benchmark results. A demo
+or screenshot does not establish a new framework contract or conformance.
