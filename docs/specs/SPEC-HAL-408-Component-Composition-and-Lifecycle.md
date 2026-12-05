@@ -971,3 +971,33 @@ realization. Distinguish tests, actual visible frames and physical input.
 No new performance benchmark, live policy reconfiguration, arbitrary
 cell/widget factories, general composite extension trait or full widget
 migration is claimed or authorized by this slice.
+
+## 14. Shared ordinary modal-frame recipe — 2026-12-05
+
+**Status: Binding, additive closed construction family.** This section adds one recipe to the sealed vocabulary of sections 11-13. It does not open public specialized-recipe implementation or alter HAL-410 Screen lifecycle.
+
+```rust
+pub fn modal_frame<R: Mount>(
+    title: impl Into<String>,
+    body: R,
+) -> ModalFrameRecipe<R>;
+```
+
+ModalFrameRecipe has private fields, implements Mount with Output = R::Output, and provides these consuming methods:
+
+```rust
+pub fn with_header_icon(self, icon: IconId) -> Self;
+pub fn with_flex(self, params: FlexParams) -> Self;
+```
+
+It consumes the title and body recipe exactly once. Construction performs no installation, modal navigation, capture or focus assignment. Installation creates one private ordinary modal-frame Widget and installs the supplied single Mount root as its actual only direct child in the same WidgetTree. That private Widget measures and centers the shared card within its allocated viewport and measures/places the ordinary body beneath the shared heading. HAL-137 section M owns the common presentation.
+
+Installation returns the body's exact owned Output after successful installation and wiring. It exposes no private-frame raw identity/handle, parallel state, subscription, new tree, public extension trait or replacement. The body may contain ordinary real widgets, Flex recipes and captured outputs. Their existing interaction, popup and lifetime owners remain unchanged.
+
+While construction is admitted, the recipe supplies its complete one-member child order to existing WidgetTree::set_control_subtree_order with ControlSubtreePlacement::Main { z_index: 16 }. All frame-owned paint is strictly below that anchor. This is a closed complete child group under HAL-359, not a generic maximum-Z or per-leaf rewrite. Layout/paint cannot perform this tree mutation.
+
+Wrong phase and missing-parent admission and MountError remain as section 11. If body installation fails, remove the newly constructed frame and all its candidate descendants before returning that original error; existing siblings remain untouched. No recovery from invariant panic, replay of installation or restoration of arbitrary on_mount side effects is promised. The private newly-created one-child order admission is a checked internal construction invariant, not an expected consumer failure or a new public error. A concise informative NOTE may explain that invariant beside its expect.
+
+Removing the installed frame through the existing structural owner retires all body handles normally. Dropping outputs does not unmount the frame. The frame does not itself open/close a modal, trap or restore focus, handle Escape/outside dismissal, own actions, or acquire input capture. An ordinary caller still opens a Screen using the existing modal owner.
+
+The required consumer is TODO NewTask: preserve its typed Name/Project binder, validation, real input controls, initial Name focus, Cancel/Create actions and modal lifetime while replacing its old spacer/placeholder Panel appearance with this recipe. Required tests cover nested output identity, real child placement/order, candidate cleanup and retirement, with same-unit tests after production declarations.

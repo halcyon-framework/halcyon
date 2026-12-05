@@ -1375,6 +1375,20 @@ mod context_tests {
     }
 
     fn accept_delete_confirmation(cx: &mut ScreenContext<'_>) {
+        use halcyon::{
+            core::{
+                app::{EngineTicker, layout_tree},
+                event::{InteractionDomains, WindowId},
+                event_router::EventRouter,
+                layout::Constraints,
+                math::Size,
+                rect_authority::LayoutAuthorityGuard,
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            runtime::binding_registry::BindingRegistry,
+            widgets::button::Button,
+        };
+
         let mut queued = cx.app.take_nav_queue();
         assert_eq!(queued.len(), 1);
         let NavCommand::OpenModal(mut dialog) = queued.remove(0) else {
@@ -1397,26 +1411,52 @@ mod context_tests {
         let [body] = children.as_slice() else {
             panic!("expected the mounted dialog body");
         };
-        let owner = tree.widget_id_for_node(*body).unwrap();
-        let tree_ptr = &mut tree as *mut WidgetTree;
-        let mut event_cx = EventContext::new(owner, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
-
-        for key_code in [KeyCode::Right, KeyCode::Enter] {
-            let event = Event::Key(KeyEvent {
-                key_code,
-                physical_key: PhysicalKeyCode::Unknown,
-                is_down: true,
-                is_repeat: false,
-                modifiers: Modifiers::default(),
-                text: None,
-            });
-            assert!(
-                tree.node_mut(*body)
-                    .unwrap()
-                    .widget_mut()
-                    .handle_event(&mut event_cx, &event, EventPhase::Target)
-            );
+        let actions = tree.children(*body);
+        assert_eq!(actions.len(), 2);
+        for (&node, expected) in actions.iter().zip(["Cancel", "Delete"]) {
+            let handle = tree.widget_handle::<Button>(node).unwrap();
+            assert_eq!(tree.read_widget(&handle, |button| button.text.clone()).unwrap().as_deref(), Some(expected));
         }
+        let mut text = FontManagerTextEngine::new_with_system_ui();
+        let start = std::time::Instant::now();
+        let mut ticker = EngineTicker::new(start);
+        ticker.begin_frame_at(start);
+        {
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(&mut tree, root, Constraints::tight(Size::new(1080.0, 660.0)), &cx.app.theme, &mut text, None);
+        }
+
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        let state = domains.resolve_window_mut(WindowId::PRIMARY).unwrap();
+        router.sync_focus_scopes(&mut tree, &[*body], state);
+        let cancel = tree.widget_id_for_node(actions[0]).unwrap();
+        router.request_focus_for_widget(&mut tree, cancel, state);
+        let mut bindings = BindingRegistry::new();
+        for key_code in [KeyCode::Right, KeyCode::Enter] {
+            for event in [
+                FusedInputEvent::KeyDown {
+                    window_id: WindowId::PRIMARY,
+                    time: std::time::Instant::now(),
+                    key_code,
+                    physical_key: PhysicalKeyCode::Unknown,
+                    reservation: None,
+                    modifiers: Modifiers::default(),
+                    repeat: false,
+                },
+                FusedInputEvent::KeyUp {
+                    window_id: WindowId::PRIMARY,
+                    time: std::time::Instant::now(),
+                    key_code,
+                    physical_key: PhysicalKeyCode::Unknown,
+                    reservation: None,
+                    modifiers: Modifiers::default(),
+                },
+            ] {
+                router.route_input_event(&mut tree, event, Some(*body), &mut text, None, state, &mut bindings);
+            }
+        }
+        assert_eq!(state.focus_manager.focused(), tree.widget_id_for_node(actions[1]));
 
         dialog.flush_pending_actions(cx);
         assert!(matches!(cx.app.take_nav_queue().as_slice(), [NavCommand::CloseModal]));

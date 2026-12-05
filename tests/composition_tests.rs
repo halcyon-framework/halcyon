@@ -2,7 +2,7 @@
 
 use halcyon::{
     core::{
-        composition::{Mount, MountError, build, flex, list_view, mount, widget},
+        composition::{Mount, MountError, build, flex, list_view, modal_frame, mount, widget},
         layout::{Constraints, FlexParams, LayoutResult},
         math::RectF,
         rect_authority::{LayoutAuthorityGuard, PaintAuthorityGuard},
@@ -538,4 +538,22 @@ fn scoped_handled_capture_error_allows_next_mount_without_duplicate_cleanup() {
     assert_eq!(tree.drain_pending_removals().len(), 1);
     assert_eq!(tree.read_widget(&output, |w| w.text.clone()).unwrap(), "following child");
     assert_eq!((lifetime.0.get(), lifetime.1.get()), (1, 1));
+}
+
+#[test]
+fn public_modal_frame_helper_returns_the_real_external_widget_output() {
+    fn form(title: &str, value: External) -> impl Mount<Output = WidgetHandle<External>> {
+        modal_frame(title, widget(value).capture()).with_header_icon(halcyon::core::icon::IconId::PLUS)
+    }
+    let value = External::new();
+    let id = value.id;
+    let mounts = value.mounts.clone();
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let output = mount(&mut tree, root, form("External form", value)).unwrap();
+    assert_eq!(mounts.get(), 1);
+    assert_eq!(tree.read_widget(&output, Widget::id).unwrap(), id);
+    let installed = tree.resolve_widget(&output).unwrap();
+    drop(output);
+    assert!(tree.node(installed).is_some(), "dropping output metadata does not unmount the form");
 }

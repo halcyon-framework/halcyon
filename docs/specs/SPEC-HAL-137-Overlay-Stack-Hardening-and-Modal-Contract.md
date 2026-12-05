@@ -273,3 +273,124 @@ SPEC-HAL-137 is satisfied when:
 **AUTH-137-1: “Modal is structural capture, not convention.”**
 **AUTH-137-2: “Dismiss is deterministic: one event, one target.”**
 **AUTH-137-3: “Overlay lifecycle is scheduled, never synchronous surprise work.”**
+
+## SECTION M — Shared modal presentation — 2026-12-05
+
+**Status: Binding, additive presentation amendment.** This section governs the common Dialog appearance and the ordinary form-modal frame. Sections A-L and HAL-127/128/235/236 retain all input, dismissal, identity, scheduling and restoration authority. No new overlay runtime is introduced.
+
+### M.1 Ownership and shared implementation
+
+Dialog and ordinary form modals SHALL share one private implementation of card metrics, background, border, shadow and heading presentation. A private layout Widget may host an ordinary real child subtree through HAL-408 section 14. It owns layout and decoration only; it is not another modal stack, action owner, focus domain, pointer-capture owner or dismissal coordinator. Mounting a frame alone does not open a modal.
+
+Dialog retains its configured button keys, results, default/cancel selection, dynamic-body update, handle and Screen lifecycle. Existing DialogConfig and DialogButton public field sets remain unchanged. Actual ordinary Button children own action input, appearance and framework focus under M.6; no virtual button paint/input owner remains. Appearance cannot infer a destructive role from a title, translated caption, button position or default/cancel flag.
+
+### M.2 Additive explicit appearance
+
+The existing Dialog exposes:
+
+```rust
+pub fn with_header_icon(self, icon: IconId) -> Self;
+pub fn with_destructive_button(
+    self,
+    key: impl Into<String>,
+) -> Result<Self, DialogAppearanceError>;
+```
+
+DialogAppearanceError implements Debug, PartialEq, Eq, Display and std::error::Error and has these exact variants:
+
+```rust
+pub enum DialogAppearanceError {
+    UnknownButtonKey { key: String },
+    AmbiguousButtonKey { key: String },
+}
+```
+
+with_destructive_button requires exactly one existing configured button with that key, records presentation for that exact button, and changes no command/result or default/cancel semantics. Zero matches returns UnknownButtonKey; more than one returns AmbiguousButtonKey. Reapplying a role to the same button is idempotent. Multiple distinct explicitly marked buttons are admitted. A destructive cancel/default combination is not rejected or reinterpreted. Destructive-key metadata selects dialog-level destructive emphasis, including the leading icon tint. It does not override the ordinary Button appearance or select another surface. Default/cancel/action semantics remain unchanged. with_header_icon uses the ordinary registry and push_icon path; an unknown registered identity follows existing icon absence behavior and emits no empty decorative tile.
+
+Add the built-in IconId::TRASH = IconId(24), named "trash", role Action, with a 24x24 viewbox and Stroke default mode. Author it through IconBuilder under HAL-265/265A. Existing IDs and definitions remain unchanged. This icon conveys appearance only and grants no delete action.
+
+### M.3 Default visual recipe — compact owner correction, 2026-12-05
+
+The maintainer rejected the initial oversized near-white card, large radii, icon badge and loose spacing. This section replaces the initial M.3 recipe. These are scoped modal defaults; global Theme, Panel, Button and other controls retain their existing defaults.
+
+- The ordinary form frame has a maximum width of 360 logical pixels, a viewport margin of 16, normal inner padding 16 and outer radius 4. Width and padding clamp to the actual finite viewport.
+- Dialog uses content-derived width rather than always consuming the maximum: measure the widest unwrapped body paragraph, the heading plus its optional icon/gap, and the complete natural footer row through the actual TextEngine. Desired width is the maximum of those content widths plus 32 and 280, capped at 360 and then by the viewport minus both margins. Wrapping happens at the resulting actual inner width. Footer rows may wrap as before. Empty text and absent icons contribute no fictitious width. Height follows actual heading/body/footer content; no fixed blank space, enlarged minimum height or filler.
+- The opaque modal surface uses the current Theme surfaces.level2 as its base. Paint one rounded two-stop vertical GradientDef through the existing admitted push_gradient_rect path: top is base.lerp(surfaces.level3, 0.15), bottom is base, both opaque; stop offsets 0 and 1, normalized p0=(0,0), p1=(0,1). This is a restrained neutral surface, with no pure-white override, new palette, image imitation, backdrop blur or new renderer feature.
+- Use current Theme shadow elevation[2], a one-physical-pixel outer border from borders.strong, and one inset physical-pixel hairline colored base.lerp(surfaces.level3, 0.5), opaque. Clamp the inset rectangle and radius for small bounds. The backdrop is black at alpha 0.30, bounded to the actual allocated viewport.
+- Heading uses the current default font at default size + 3 and primary text color, without advanced styled-font requirements. The optional registry icon is 20 pixels, with a 10-pixel gap, in a heading row at least 24 pixels high. It is a bare leading icon: no colored square, pastel badge, tile background or reserved 40-pixel icon block. Its role tint remains accent for normal presentation and semantic.error for explicitly destructive Dialog. Unknown icon identity emits no tile or icon. There is no separate title band or title separator.
+- Content follows the heading with 12 pixels of space. The Dialog footer follows body with 16 pixels of space. Preserve normal reading hierarchy and compact content-driven height.
+- Action controls are actual ordinary Button widgets under M.6. Their geometry, padding, typography, radii, material, states and focus come from the current Theme's normal Button path. Footer layout may right-align and wrap actual Buttons with an eight-pixel gap; it supplies no alternate button skin or caption painter.
+- At widths 320 and 390, actual TODO content must remain within its modal surface. The normal NewTask form uses available width up to 360; ordinary body layout remains its owner. No new scrolling or arbitrary long-document semantics are introduced.
+
+All colors resolve from the current Theme at paint or the lawful retained appearance-publication boundary. Light/Dark changes update retained appearance. No private theme owner, animation or scheduler is introduced.
+
+### M.4 Ordering and truthful focus
+
+Decoration uses real supported rounded gradient, border, shadow and registry-icon primitives, with explicit strictly ordered local Z values under HAL-359. Equal-Z cross-pipeline order and a giant maximum-Z workaround are forbidden.
+
+The shared form frame and Dialog root paint scrim at 0, shadow at 1, opaque rounded gradient surface at 2, outer border at 3, inset hairline at 4, optional bare registry icon at 5 and heading text at 6. The ordinary form frame's complete single body subtree is placed at Main anchor 16. Dialog paints body text at Main 7 and places its complete actual Button-child group at Main anchor 16. Both use the existing construction-time set_control_subtree_order contract. This preserves children's own local ordering, material and popup composition. No tree-order mutation occurs during layout or paint.
+
+All action controls use real ordinary Button paint/material paths. There is no self-rendered overlay-range Dialog button substitute, manually appended parent focus cue or TextBackgroundSpan panel/button geometry. AppRoot modal bands remain the owner placing modal content above base content.
+
+Exactly the current actual focused Button supplies its one coordinated focus projection from framework-owned facts through its ordinary appearance. The modal root does not mirror focused members or append another indicator. Pointer/keyboard capture and hover/press remain distinct facts. Default Cancel is established through the existing deferred-focus owner, and all activation follows the ordinary Button contract in M.6.
+
+### M.5 Consumers and qualification
+
+TODO confirm-delete explicitly selects TRASH and marks only its existing "delete" key destructive. Its existing default Cancel remains default. NewTask uses the shared form frame with PLUS and retains its real TextField, ComboBox, validation, typed FormBinder settlement, initial Name focus and real Cancel/Create Buttons.
+
+Qualification includes existing Dialog keyboard, absolute-panel geometry and retained dynamic-body tests, checked appearance-key failure cases, actual narrow layout and strict paint ordering, consumed-frame output/lifetime/cleanup behavior, and real current-source native and headed Web TODO/Hosted observations in Light and Dark. Observe Delete Cancel/Confirm and keyboard default/focus, NewTask validation/Create/Cancel and its real Project popup, plus retained interaction continuity. A concept image or successful build alone is not visual qualification.
+
+### M.6 Ordinary Button composition and shared UI style — 2026-12-05
+
+**Status: Binding, replacement of the rejected modal-specific button recipe.** Modal action controls use actual tree-owned crate::widgets::button::Button instances and their normal current Theme path. The earlier ModalButtonTone/modal_button_appearance_values API and its separate Neutral/Primary/Destructive paint recipe are withdrawn from this uncommitted unit. Do not retain, publish or consume them.
+
+#### M.6.1 Appearance and ownership
+
+Cancel, Delete, Create and other configured actions inherit the same Button typography, natural geometry, padding, radii, material selection, hover/pressed/disabled treatment, animations and focus composition as ordinary buttons in the enclosing application. The TODO application's existing Theme ButtonMaterialPolicy::SdfV3 therefore applies to its modal Buttons. Do not assign a prepared modal style, explicit SDF override, custom caption treatment, flat red/primary surface, copied SDF image, detached Button painter or parallel skin. Existing Button material admission, availability and declared fallback remain its owners.
+
+The form frame supplies only the compact modal surface/layout of M.3. NewTask retains its real ordinary Cancel/Create Buttons and existing callbacks, Name/Project binder, validation, initial Name focus and drafts. It does not own another button-style generation/republication loop.
+
+Dialog installs one actual Button per configured DialogButton, in configuration order, as real direct children of its private layout root. Each ordinary on_click callback forwards that immutable configured index/key to the existing Dialog result owner. DialogConfig/DialogButton public field sets, DialogHandle, dismissal policy and Screen lifecycle stay compatible. The root owns the common card/heading/body layout and dynamic body producer; the Buttons own their ordinary input, appearance, capture and actual framework keyboard focus. No virtual focused-button index, manually painted button, duplicated button press/hover state or parent focus indicator survives.
+
+Explicit destructive-key metadata remains checked under M.2, but only supplies dialog-level destructive emphasis such as the leading icon tint. It does not override an ordinary Button's surface or invent another role skin. Default/cancel flags retain their command and initial-focus meaning.
+
+#### M.6.2 Construction, layout and order
+
+Construct the private root and all actual Button children at the existing lawful Screen build/mount boundary, capture their concrete typed handles, wire the complete action set and install the complete child group through set_control_subtree_order(root, all_button_roots_in_config_order, Main { z_index: 16 }). This is one fresh closed construction, not a second tree, replacement during update, manual per-leaf Z or independently mounted painter.
+
+Measure and place Buttons through their actual ordinary Widget layout. Arrange them right-aligned with an eight-pixel gap and wrap complete rows when necessary. Do not impose modal-specific Button padding, radius, caption offsets or appearance metrics; button caption sizing/overflow remains the ordinary Button contract. Dialog title/body wrapping and compact content-fit card width remain M.3's layout policy. NewTask likewise retains actual ordinary Button layout.
+
+Both form frame and Dialog chrome use the M.4 main-range sequence. Dialog body text is at local Main 7; its complete action-child group is at Main 16. AppRoot's existing modal bands place this whole modal above base content. Real Button content, SDF images and own focus cues remain in their admitted child composition. Remove the old blanket self-rendered overlay hit-region/button-paint workaround. The engine modal boundary and existing dismissal policy still prevent base click-through. The existing actual panel-rect projection supplies outside dismissal.
+
+#### M.6.3 Focus and navigation
+
+Initial focus is requested through the existing deferred engine path for the first configured is_default Button, else first is_cancel, else first Button. No-button Dialog has no action focus target. The modal root remains a focus scope and is not an additional focusable action.
+
+Actual Button/FocusManager facts are the only current focus authority. Tab/Shift-Tab use the existing modal focus chain. To preserve Dialog's existing cyclic logical arrow behavior, the Dialog construction owner may wire a private optional pair of typed previous/next Button handles on each action Button, only for this freshly installed closed action set. Left/Up requests the previous member and Right/Down the next member, in configuration order with wrap. With zero or one member no link is required. This is immutable membership metadata, not current focus state or another focus manager.
+
+Ordinary public Button construction has no such links and retains its current navigation. A linked Button only handles its actually routed arrow key by resolving the qualified current neighbor and requesting the existing router focus redirect. It never writes FocusManager or framework facts. Add a private crate-only typed adapter to EventContext if necessary:
+
+```rust
+pub(crate) fn redirect_focus_to<W: Widget>(
+    &mut self,
+    target: &WidgetHandle<W>,
+) -> bool;
+```
+
+The adapter uses the existing current event tree, HAL-407 checked resolution and existing redirect_focus operation. Unavailable/retired/wrong-tree target returns false without redirect, fallback retarget or panic. It stores no target/focus global. The configured Button consumes a failed member-navigation request while retaining current focus, so an obsolete link cannot escape its modal group. The construction owner verifies the complete same-parent member set before wiring. A one-member set need not link to itself. Do not expose a new public navigation/group API.
+
+Enter/Space, key-repeat suppression, press/release timing, pointer first-exit cancellation, hover, capture, disabledness and activation are the ordinary Button contract under HAL-112/128/328. In particular, Button owns key-up activation and pointer capture; the old virtual Dialog implementation is not an alternative Button contract. Preserve valid click/keyboard operation, safe default Cancel, exactly-once result, modal trapping/restoration and no activation on invalid release. Do not recreate legacy press/re-entry shortcuts in a new custom handler.
+
+#### M.6.4 Lifetime and qualification
+
+A dynamic body update reflows the same root and the same Button mounts, preserving their actual focus/capture/action lifetimes. It does not rebuild or recapture successors. Genuine root replacement/removal uses existing engine retirement for all child handles, actions, capture and material resources. No detached clone/painter, local semantic focus mirror or manual callback replay is permitted.
+
+Tests and real native/Web observation must establish actual Button mounts, current Theme SdfV3 publication/admission in TODO, matching ordinary/modal material treatment, valid pointer and keyboard activation, invalid release/first-exit cancellation, default Cancel, Tab and cyclic arrows, retained body-update identities/focus/capture, theme change on the same live controls, ordinary NewTask validation/Create/Cancel and no base input leak. Adapt old virtual-owner implementation assertions to real child-owner facts while preserving every externally meaningful scenario and safety assertion. Keep all earlier source-specific failed/successful records accurately attributed.
+
+### M.7 Bounded inherited icon-validation coverage — 2026-12-05
+
+HAL-265A retains its declared Proposed status. Section M.2 adopts its authored-geometry/validation discipline for the new TRASH definition; this modal amendment does not retroactively adopt or certify the complete existing icon set.
+
+The inherited test named test_all_builtins_comply_with_visual_contract actually covers IDs 1 through 17. Preserve that existing test and its original coverage in this unit, and validate TRASH explicitly with the new modal_trash_has_stable_action_identity_and_valid_geometry owner test. The complete registry identity test still includes the new icon. Do not describe this bounded result as successful visual validation of all 24 built-ins.
+
+The attempted broader check through TRASH exposed the unchanged MAIL (ID 19) layer-2 quarter-grid coordinates (19.5, 8.25), (12, 13.75), (4.5, 8.25). Preserve that actual failed result as an unresolved inherited icon finding. It is not caused or fixed by modal presentation. Existing icon definitions and validate_icon remain unchanged; no skip/ignore, allowlist, altered precision rule or passing relabel is authorized. A separate icon correction requires its own inspected scope and preservation/visual qualification.

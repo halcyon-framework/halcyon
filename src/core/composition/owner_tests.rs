@@ -150,6 +150,23 @@ fn captions(nodes: &[SceneNode], output: &mut Vec<(String, Point, f32)>) {
 }
 
 #[test]
+fn composition_modal_frame_installs_complete_order_without_private_host_capture() {
+    use crate::core::composition::modal_frame;
+    let mut tree = WidgetTree::new();
+    let root = tree.create_root(Box::new(Flex::column()), None, 0);
+    let body = mount(&mut tree, root, modal_frame("Form", widget(Label::new("Body")).capture())).unwrap();
+    let body_node = tree.resolve_widget(&body).unwrap();
+    let host = tree.parent(body_node).unwrap();
+
+    let order = &tree.control_subtree_orders[&host];
+    assert_eq!(order.members, [(body_node, tree.widget_id_for_node(body_node).unwrap())]);
+    assert_eq!(order.placement, ControlSubtreePlacement::Main { z_index: 16 });
+    for (index, node) in tree.nodes.iter().enumerate().filter_map(|(i, n)| n.as_ref().map(|n| (i, n))) {
+        assert_eq!(node.concrete_mount.live.get().is_some(), NodeId(index) == body_node);
+    }
+}
+
+#[test]
 fn composition_equivalent_ordinary_layout_and_retained_projection_settle_without_replacement() {
     fn build(recipe: bool) -> (WidgetTree, NodeId, WidgetHandle<Label>) {
         let mut tree = WidgetTree::new();

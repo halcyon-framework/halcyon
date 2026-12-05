@@ -59,6 +59,7 @@ pub mod list_view;
 pub mod markdown;
 pub mod menu_bar;
 pub mod menu_surface;
+pub(crate) mod modal_frame;
 pub mod navigator;
 pub mod node_flow_surface;
 pub mod notification_log;

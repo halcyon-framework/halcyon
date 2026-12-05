@@ -11,6 +11,7 @@ use crate::{
         math::{RectF, Size},
         paint::{Color, RoundedCorners},
         scene_identity::SceneNodeKey,
+        text_engine::{compute_control_line_height, compute_control_text_baseline_y},
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
         widget_tree::NodeId,
     },
@@ -27,7 +28,6 @@ use crate::{
     },
 };
 
-const TRIGGER_HEIGHT: f32 = 30.0;
 const POPUP_MIN_WIDTH: f32 = 120.0;
 
 pub struct DropdownMenu {
@@ -173,21 +173,17 @@ impl DropdownMenu {
             cx.scene
                 .push_icon(icon, rect.x + (rect.width - size) * 0.5, rect.y + (rect.height - size) * 0.5, size, color, z);
         } else {
-            let font_size = cx.theme.typography.font_size;
+            let mut font_size = cx.theme.typography.font_size;
             let mut run = cx.text_engine.shape(&self.label, font_size);
             let width = (rect.width - 4.0).max(0.0);
             if run.width > width && run.width > 0.0 {
-                run = cx.text_engine.shape(&self.label, font_size * width / run.width);
+                font_size *= width / run.width;
+                run = cx.text_engine.shape(&self.label, font_size);
             }
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                rect.x + (rect.width - run.width) * 0.5,
-                rect.y + (rect.height - run.height) * 0.5,
-                color,
-                vec![],
-                z,
-                None,
-            );
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
+            cx.text_engine
+                .draw(&run, rect.x + (rect.width - run.width) * 0.5, baseline_y - metrics.ascent, color, z, cx.scene);
         }
         cx.scene.end_clip();
     }
@@ -224,16 +220,12 @@ impl DropdownMenu {
             }
             let label_rect = RectF::new(rect.x, rect.y, (seam - rect.x).max(0.0), rect.height);
             cx.scene.begin_clip(label_rect, None);
-            let run = cx.text_engine.shape(&self.label, cx.theme.typography.font_size);
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                label_rect.x + (label_rect.width - run.width) * 0.5,
-                rect.y + (rect.height - run.height) * 0.5,
-                content,
-                vec![],
-                2,
-                None,
-            );
+            let font_size = cx.theme.typography.font_size;
+            let run = cx.text_engine.shape(&self.label, font_size);
+            let metrics = cx.text_engine.font_metrics(font_size);
+            let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
+            cx.text_engine
+                .draw(&run, label_rect.x + (label_rect.width - run.width) * 0.5, baseline_y - metrics.ascent, content, 2, cx.scene);
             cx.scene.end_clip();
             let caret_rect = RectF::new(seam, rect.y, (rect.x + rect.width - seam).max(0.0), rect.height);
             cx.scene.begin_clip(caret_rect, None);
@@ -284,15 +276,21 @@ impl Widget for DropdownMenu {
         self.hovered = false;
     }
 
-    fn layout(&mut self, _cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
+        let metrics = cx.text_engine.font_metrics(cx.theme.typography.font_size);
+        let content_height = compute_control_line_height(cx.theme.typography.line_height, &metrics, cx.theme.typography.baseline_offset);
+        let height = (content_height + 2.0 * cx.theme.geometry.button.padding_y)
+            .min(constraints.max_height)
+            .max(constraints.min_height);
+
         let width = if self.trigger_icons.is_some() {
-            TRIGGER_HEIGHT.min(constraints.max_width).max(constraints.min_width)
+            height.min(constraints.max_width).max(constraints.min_width)
         } else if constraints.max_width.is_finite() {
             constraints.max_width
         } else {
             POPUP_MIN_WIDTH
         };
-        LayoutResult::fit(Size::new(width, TRIGGER_HEIGHT))
+        LayoutResult::fit(Size::new(width, height))
     }
 
     fn paint(&self, cx: &mut PaintContext, rect: RectF, _children: &[NodeId]) {
@@ -932,5 +930,222 @@ mod tests {
         assert_eq!(geometry(&tree), bounds);
         assert_eq!(hit(&tree), original_hit);
         assert!(!router.continuous_frames_requested());
+    }
+
+    #[test]
+    fn trigger_heights_follow_real_button_metrics_constraints_and_centered_toolbar_bounds() {
+        use crate::{
+            core::{
+                app::{EngineTicker, layout_tree},
+                layout::{Alignment, FlexParams},
+                rect_authority::LayoutAuthorityGuard,
+                theme::{DensityMode, Theme},
+                widget_tree::WidgetTree,
+            },
+            model::dropdown_menu::dropdown_menu_handle,
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::{button::Button, flex::Flex},
+        };
+
+        fn layout(tree: &mut WidgetTree, root: NodeId, constraints: Constraints, theme: &Theme, text: &mut FontManagerTextEngine) -> Size {
+            let now = std::time::Instant::now();
+            let mut ticker = EngineTicker::new(now);
+            ticker.begin_frame_at(now);
+
+            let _layout = LayoutAuthorityGuard::enter();
+            layout_tree(tree, root, constraints, theme, text, None)
+        }
+
+        fn trigger(label: &str, icon: bool, sdf: bool, enabled: bool) -> DropdownMenu {
+            let (controller, _) = dropdown_menu_handle();
+            let mut trigger = DropdownMenu::new(controller, label);
+            if icon {
+                trigger = trigger.with_icon_trigger(IconId::SUN, IconId::MOON);
+            }
+            if sdf {
+                trigger = trigger.with_sdf_trigger();
+            }
+            trigger.set_disabled(!enabled);
+            trigger
+        }
+
+        for density in [
+            DensityMode::Compact,
+            DensityMode::Regular,
+            DensityMode::Comfortable,
+            DensityMode::Intermediate30,
+        ] {
+            for dark in [false, true] {
+                for changed_metrics in [false, true] {
+                    let mut theme = if dark { Theme::dark_with_density(density) } else { Theme::light_with_density(density) };
+                    if changed_metrics {
+                        theme.typography.font_size += 7.0;
+                        theme.typography.line_height += 5.0;
+                        theme.typography.baseline_offset = 3.25;
+                    }
+                    let mut text = FontManagerTextEngine::new();
+
+                    for sdf in [false, true] {
+                        for enabled in [false, true] {
+                            let mut tree = WidgetTree::new();
+                            let root = tree.create_root(Box::new(Flex::row().with_align_items(Alignment::Center).with_spacing(8.0)), None, 0);
+                            let button = tree.add_child(root, Box::new(Button::with_text("New task").with_enabled(enabled)), None, 0);
+                            let actions = tree.add_child(root, Box::new(trigger("Actions", false, sdf, enabled)), None, 0);
+                            let sort = tree.add_child(root, Box::new(trigger("Sort", false, sdf, enabled)), None, 0);
+                            let icon = tree.add_child(root, Box::new(trigger("Theme", true, sdf, enabled)), None, 0);
+                            tree.node_mut(actions).unwrap().flex = FlexParams::fixed(140.0);
+                            tree.node_mut(sort).unwrap().flex = FlexParams::fixed(100.0);
+                            layout(&mut tree, root, Constraints::tight(Size::new(800.0, 100.0)), &theme, &mut text);
+
+                            let [button, actions, sort, icon] = [button, actions, sort, icon].map(|node| tree.get_absolute_paint_rect(node).unwrap());
+                            for rect in [actions, sort, icon] {
+                                assert_eq!(
+                                    (rect.y, rect.bottom()),
+                                    (button.y, button.bottom()),
+                                    "same centered toolbar bounds: {density:?}, dark={dark}, sdf={sdf}, enabled={enabled}, changed_metrics={changed_metrics}"
+                                );
+                            }
+                            assert_eq!(icon.width, icon.height);
+
+                            for constraints in [
+                                Constraints::unbounded(),
+                                Constraints::new(0.0, 200.0, 0.0, 18.0),
+                                Constraints::new(0.0, 200.0, 45.0, 80.0),
+                                Constraints::new(0.0, 200.0, 31.0, 31.0),
+                                Constraints::new(0.0, 12.0, 0.0, 80.0),
+                                Constraints::new(50.0, 80.0, 0.0, 80.0),
+                            ] {
+                                let mut reference_tree = WidgetTree::new();
+                                let reference = reference_tree.create_root(Box::new(Button::with_text("New task").with_enabled(enabled)), None, 0);
+                                let button_size = layout(&mut reference_tree, reference, constraints, &theme, &mut text);
+
+                                for icon in [false, true] {
+                                    let mut tree = WidgetTree::new();
+                                    let root = tree.create_root(Box::new(trigger("Actions", icon, sdf, enabled)), None, 0);
+                                    let actual = layout(&mut tree, root, constraints, &theme, &mut text);
+                                    assert_eq!(actual.height, button_size.height, "same actual constrained Button height: {constraints:?}");
+                                    assert!(actual.height >= constraints.min_height && actual.height <= constraints.max_height);
+                                    let expected_width = if icon {
+                                        actual.height.min(constraints.max_width).max(constraints.min_width)
+                                    } else if constraints.max_width.is_finite() {
+                                        constraints.max_width
+                                    } else {
+                                        POPUP_MIN_WIDTH
+                                    };
+                                    assert_eq!(actual.width, expected_width);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn trigger_captions_share_real_button_baseline_and_preserve_caret_geometry() {
+        use crate::{
+            core::{
+                app::RetainedSceneTestHarness,
+                event::{InteractionDomains, WindowId},
+                scene::SceneNode,
+                text_engine::TextEngine,
+                theme::Theme,
+                widget_tree::WidgetTree,
+            },
+            model::dropdown_menu::dropdown_menu_handle,
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::{button::Button, screen_host::ScreenHost},
+        };
+
+        fn paint(widget: Box<dyn Widget>, theme: &Theme, size: Size) -> Vec<SceneNode> {
+            let mut tree = WidgetTree::new();
+            let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+            let node = tree.add_child(root, widget, None, 0);
+            let owner = tree.widget_id_for_node(node).unwrap();
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut text = FontManagerTextEngine::new();
+            let domains = InteractionDomains::new();
+            harness.frame_with_appearance(
+                &mut tree,
+                root,
+                Constraints::tight(size),
+                theme,
+                &mut text,
+                &crate::core::icons::builtin_registry(),
+                &domains,
+                WindowId::PRIMARY,
+            );
+            assert_eq!(tree.get_absolute_paint_rect(node).unwrap().size(), size);
+            harness.local_fragment(owner).unwrap().to_vec()
+        }
+
+        fn caption(nodes: &[SceneNode]) -> Option<(f32, f32)> {
+            nodes.iter().find_map(|node| match node {
+                SceneNode::Text(text) if text.text == "Actions" => Some((text.position.y, text.font_size)),
+                SceneNode::Clip(clip) => caption(&clip.children),
+                SceneNode::RetainedFragment(fragment) => caption(&fragment.children),
+                _ => None,
+            })
+        }
+
+        fn caret(nodes: &[SceneNode], output: &mut Vec<RectF>) {
+            for node in nodes {
+                match node {
+                    SceneNode::Path(path) => output.push(path.path.bounds()),
+                    SceneNode::Clip(clip) => caret(&clip.children, output),
+                    SceneNode::RetainedFragment(fragment) => caret(&fragment.children, output),
+                    _ => {}
+                }
+            }
+        }
+
+        for sdf in [false, true] {
+            let mut reference_caret = None;
+            for offset in [3.25, 0.0] {
+                for enabled in [true, false] {
+                    let mut theme = Theme::light();
+                    theme.typography.baseline_offset = offset;
+                    let size = Size::new(120.0, 30.0);
+                    let (controller, _) = dropdown_menu_handle();
+                    let mut menu = DropdownMenu::new(controller, "Actions");
+                    if sdf {
+                        menu = menu.with_sdf_trigger();
+                    }
+                    menu.set_disabled(!enabled);
+                    let menu = paint(Box::new(menu), &theme, size);
+                    let button = paint(Box::new(Button::with_text("Actions").with_enabled(enabled)), &theme, size);
+                    assert_eq!(caption(&menu), caption(&button), "same ordinary Button baseline: sdf={sdf}, enabled={enabled}, offset={offset}");
+
+                    let mut geometry = Vec::new();
+                    caret(&menu, &mut geometry);
+                    assert!(!geometry.is_empty());
+                    if let Some(reference) = &reference_caret {
+                        assert_eq!(&geometry, reference);
+                    } else {
+                        reference_caret = Some(geometry);
+                    }
+
+                    let narrow = Size::new(30.0, 30.0);
+                    let (controller, _) = dropdown_menu_handle();
+                    let mut fallback = DropdownMenu::new(controller, "Actions").with_icon_trigger(IconId(u32::MAX), IconId(u32::MAX));
+                    if sdf {
+                        fallback = fallback.with_sdf_trigger();
+                    }
+                    fallback.set_disabled(!enabled);
+                    let fallback = paint(Box::new(fallback), &theme, narrow);
+                    let (actual_y, fitted_size) = caption(&fallback).unwrap();
+                    assert!(fitted_size < theme.typography.font_size, "the actual descriptive fallback must fit this narrow trigger");
+                    let mut text = FontManagerTextEngine::new();
+                    let metrics = text.font_metrics(fitted_size);
+                    let expected_y =
+                        crate::core::text_engine::compute_control_text_baseline_y(narrow.height, metrics.ascent, metrics.descent, offset) - metrics.ascent;
+                    assert!((actual_y - expected_y).abs() < 0.001, "fallback uses its displayed font's metrics");
+                    let mut paths = Vec::new();
+                    caret(&fallback, &mut paths);
+                    assert!(paths.is_empty(), "the missing-icon fallback does not manufacture a vector icon");
+                }
+            }
+        }
     }
 }

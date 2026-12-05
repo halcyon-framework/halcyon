@@ -1,34 +1,31 @@
-// Dialog modal screen.
-//
-// Self-rendering overlay widget: all draw calls emitted at LAYER_OVERLAY+,
-// bypassing standard child widget paint. Identical model to menu_surface.rs.
-// Opened via `cx.nav_open_modal()`, closed via button press or DismissPolicy.
+// Dialog modal screen: shared compact chrome and ordinary tree-owned action Buttons.
+// Opened and dismissed through the existing Screen/modal owner.
 
 use std::{
     cell::{Cell, RefCell},
+    fmt,
     rc::Rc,
 };
 
 use crate::{
     core::{
         app::{Screen, ScreenContext, ScreenFrameContext},
-        event::{Event, EventPhase, FusedInputEvent, KeyCode, PointerButton, PointerEventKind},
+        event::{FusedInputEvent, KeyCode},
+        icon::IconId,
         layout::{Constraints, LayoutResult},
         math::{Point, RectF, Size},
         overlay_root::DismissPolicy,
-        paint::{Color, LAYER_OVERLAY, RoundedCorners, ShadowMode, TextBackgroundSpan},
-        theme::{ControlChromeCategory, ControlChromeState, ControlValidationState},
-        widget::{EventContext, FocusIndicatorGeometry, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
-        widget_tree::{NodeId, OverlayHitRegion},
+        widget::{LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
+        widget_tree::{ControlSubtreePlacement, NodeId},
     },
     model::dialog::DialogHandle,
-    utils::id::{TreeWidgetId, WidgetInternalId},
-    widgets::label::Label,
+    utils::id::WidgetInternalId,
+    widgets::{
+        button::Button,
+        label::Label,
+        modal_frame::{self, CONTENT_GAP, CardMetrics, HeadingLayout},
+    },
 };
-
-// ============================================================================
-// Config types
-// ============================================================================
 
 pub struct DialogConfig {
     pub title:                    String,
@@ -45,6 +42,30 @@ pub struct DialogButton {
     pub is_cancel:  bool,
 }
 
+/// A checked appearance key is distinct from a Dialog command or result.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DialogAppearanceError {
+    UnknownButtonKey { key: String },
+    AmbiguousButtonKey { key: String },
+}
+
+impl fmt::Display for DialogAppearanceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownButtonKey { key } => write!(f, "Dialog has no button with key {key:?}"),
+            Self::AmbiguousButtonKey { key } => write!(f, "Dialog has multiple buttons with key {key:?}"),
+        }
+    }
+}
+
+impl std::error::Error for DialogAppearanceError {}
+
+#[derive(Clone, Default)]
+struct DialogPresentation {
+    icon:        Option<IconId>,
+    destructive: Vec<usize>,
+}
+
 struct DialogBody {
     text:   String,
     update: Option<Box<dyn FnMut(f32) -> Option<String>>>,
@@ -56,96 +77,40 @@ impl DialogBody {
     }
 }
 
-// ============================================================================
-// Layer + geometry constants
-// ============================================================================
-
-const DIALOG_BG_LAYER: u32 = LAYER_OVERLAY + 1;
-const DIALOG_TEXT_LAYER: u32 = LAYER_OVERLAY + 2;
-
-const PANEL_WIDTH: f32 = 360.0;
-const PANEL_PADDING: f32 = 16.0;
-const PANEL_RADIUS: f32 = 2.0;
-const TITLE_BAND_HEIGHT: f32 = 34.0;
-const BUTTON_SPACING: f32 = 16.0;
+// HAL-137 M: chrome occupies Main 0..6, body Main 7, and the complete action group Main 16.
+const DIALOG_BODY_LAYER: u32 = 7;
 const BUTTON_GAP: f32 = 8.0;
-const BUTTON_HEIGHT: f32 = 28.0;
-const BUTTON_PADDING_X: f32 = 12.0;
-
-// ============================================================================
-// DialogWidget: self-rendering overlay widget
-// ============================================================================
 
 struct DialogWidget {
-    id:                   WidgetInternalId,
-    config:               Rc<DialogConfig>,
-    body:                 Rc<RefCell<DialogBody>>,
-    pressed_index:        Rc<Cell<Option<usize>>>,
-    panel_rect_shared:    Rc<Cell<RectF>>,
-    hover_index:          Cell<Option<usize>>,
-    active_press_index:   Cell<Option<usize>>,
-    focused_button_index: Cell<Option<usize>>,
-    // Geometry cached in layout, consumed in paint and handle_event
-    panel_rect:           Cell<RectF>,
-    button_rects:         RefCell<Vec<RectF>>,
-    body_lines:           RefCell<Vec<String>>,
+    id:                WidgetInternalId,
+    config:            Rc<DialogConfig>,
+    presentation:      DialogPresentation,
+    body:              Rc<RefCell<DialogBody>>,
+    panel_rect_shared: Rc<Cell<RectF>>,
+    panel_rect:        Cell<RectF>,
+    body_lines:        RefCell<Vec<String>>,
+    heading:           RefCell<HeadingLayout>,
+    body_offset:       Cell<f32>,
 }
 
 impl DialogWidget {
-    fn new(config: Rc<DialogConfig>, body: Rc<RefCell<DialogBody>>, pressed_index: Rc<Cell<Option<usize>>>, panel_rect_shared: Rc<Cell<RectF>>) -> Self {
+    fn new(config: Rc<DialogConfig>, body: Rc<RefCell<DialogBody>>, panel_rect_shared: Rc<Cell<RectF>>) -> Self {
         Self {
             id: WidgetInternalId::new(),
             config,
+            presentation: DialogPresentation::default(),
             body,
-            pressed_index,
             panel_rect_shared,
-            hover_index: Cell::new(None),
-            active_press_index: Cell::new(None),
-            focused_button_index: Cell::new(None),
             panel_rect: Cell::new(RectF::zero()),
-            button_rects: RefCell::new(Vec::new()),
             body_lines: RefCell::new(Vec::new()),
+            heading: RefCell::new(HeadingLayout::default()),
+            body_offset: Cell::new(0.0),
         }
     }
 
-    fn button_at(&self, local_pos: (f32, f32)) -> Option<usize> {
-        let (px, py) = local_pos;
-        self.button_rects
-            .borrow()
-            .iter()
-            .position(|rect| px >= rect.x && px < rect.x + rect.width && py >= rect.y && py < rect.y + rect.height)
-    }
-
-    fn default_focus_index(&self) -> Option<usize> {
-        self.config
-            .buttons
-            .iter()
-            .position(|button| button.is_default)
-            .or_else(|| self.config.buttons.iter().position(|button| button.is_cancel))
-            .or_else(|| (!self.config.buttons.is_empty()).then_some(0))
-    }
-
-    fn move_focus(&self, reverse: bool) {
-        let count = self.config.buttons.len();
-        if count == 0 {
-            self.focused_button_index.set(None);
-            return;
-        }
-
-        let current = self.focused_button_index.get().unwrap_or_else(|| self.default_focus_index().unwrap_or(0));
-        let next = if reverse { if current == 0 { count - 1 } else { current - 1 } } else { (current + 1) % count };
-        self.focused_button_index.set(Some(next));
-    }
-
-    fn activate_focused_button(&self) -> bool {
-        if self.focused_button_index.get().is_none() {
-            self.focused_button_index.set(self.default_focus_index());
-        }
-        if let Some(index) = self.focused_button_index.get() {
-            self.pressed_index.set(Some(index));
-            return true;
-        }
-        false
+    fn with_presentation(mut self, presentation: DialogPresentation) -> Self {
+        self.presentation = presentation;
+        self
     }
 }
 
@@ -153,6 +118,7 @@ impl WidgetDowncast for DialogWidget {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
@@ -161,10 +127,9 @@ impl WidgetDowncast for DialogWidget {
 impl Widget for DialogWidget {
     fn update(&mut self, dt: f32, cx: &mut UpdateContext) {
         let mut body = self.body.borrow_mut();
-        let Some(update) = body.update.as_mut() else {
-            return;
-        };
+        let Some(update) = body.update.as_mut() else { return };
         let Some(next) = update(dt) else { return };
+
         if next != body.text {
             body.text = next;
             cx.invalidate_layout();
@@ -175,79 +140,81 @@ impl Widget for DialogWidget {
         self.body.borrow().update.is_some()
     }
 
-    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, _children: &[NodeId]) -> LayoutResult {
-        let screen_size = Size::new(constraints.max_width, constraints.max_height);
+    fn layout(&mut self, cx: &mut LayoutContext, constraints: Constraints, children: &[NodeId]) -> LayoutResult {
+        let screen_width = if constraints.max_width.is_finite() {
+            constraints.max_width
+        } else {
+            modal_frame::CARD_WIDTH + 2.0 * modal_frame::VIEWPORT_MARGIN
+        };
         let font_size = cx.theme.typography.font_size;
-        let content_width = PANEL_WIDTH - PANEL_PADDING * 2.0;
+        let body_width = self
+            .body
+            .borrow()
+            .text
+            .split('\n')
+            .map(|line| cx.text_engine.measure(line, font_size).0)
+            .fold(0.0, f32::max);
+        let heading_width = cx.text_engine.measure(&self.config.title, font_size + 3.0).0 + if self.presentation.icon.is_some() { 30.0 } else { 0.0 };
+        let natural_sizes: Vec<_> = children.iter().map(|&child| cx.layout_child(child, Constraints::unbounded())).collect();
+        let footer_width = natural_sizes.iter().map(|size| size.width).sum::<f32>() + BUTTON_GAP * children.len().saturating_sub(1) as f32;
+        let desired_width = (body_width.max(heading_width).max(footer_width) + 2.0 * modal_frame::CARD_PADDING).clamp(280.0, modal_frame::CARD_WIDTH);
+        let metrics = CardMetrics::for_width(desired_width.min((screen_width - 2.0 * modal_frame::VIEWPORT_MARGIN).max(0.0)));
 
-        // Word-wrap body text
-        let mut body_lines = Vec::new();
-        for paragraph in self.body.borrow().text.split('\n') {
-            if paragraph.trim().is_empty() {
-                body_lines.push(String::new());
-                continue;
-            }
-            let words: Vec<&str> = paragraph.split_whitespace().collect();
-            if words.is_empty() {
-                body_lines.push(String::new());
-                continue;
-            }
-            let mut current_line = String::new();
-            for word in &words {
-                if current_line.is_empty() {
-                    current_line = word.to_string();
-                    continue;
-                }
-                let test = format!("{} {}", current_line, word);
-                let (w, _) = cx.text_engine.measure(&test, font_size);
-                if w > content_width {
-                    body_lines.push(std::mem::take(&mut current_line));
-                    current_line = word.to_string();
-                } else {
-                    current_line = test;
-                }
-            }
-            if !current_line.is_empty() {
-                body_lines.push(current_line);
-            }
-        }
-        if body_lines.is_empty() {
-            body_lines.push(String::new());
-        }
-
-        // Body height
+        let heading =
+            modal_frame::measure_heading(cx.text_engine, &self.config.title, font_size + 3.0, metrics.content_width, self.presentation.icon.is_some());
+        let body_lines = modal_frame::wrap_text(cx.text_engine, &self.body.borrow().text, font_size, metrics.content_width);
         let (_, line_height) = cx.text_engine.measure("Ag", font_size);
         let body_height = body_lines.len() as f32 * line_height;
+        let button_sizes: Vec<_> = children
+            .iter()
+            .map(|&child| cx.layout_child(child, Constraints::new(0.0, metrics.content_width, 0.0, f32::INFINITY)))
+            .collect();
 
-        // Button widths
-        let mut button_widths = Vec::new();
-        for btn in &self.config.buttons {
-            let (w, _) = cx.text_engine.measure(&btn.label, font_size);
-            button_widths.push(w + BUTTON_PADDING_X * 2.0);
+        let mut rows = Vec::new();
+        let (mut start, mut row_width, mut row_height) = (0, 0.0, 0.0_f32);
+        for (i, size) in button_sizes.iter().enumerate() {
+            if i > start && row_width + BUTTON_GAP + size.width > metrics.content_width {
+                rows.push((start, i, row_width, row_height));
+                start = i;
+                row_width = 0.0;
+                row_height = 0.0;
+            }
+            row_width += if i > start { BUTTON_GAP + size.width } else { size.width };
+            row_height = row_height.max(size.height);
+        }
+        if start < button_sizes.len() {
+            rows.push((start, button_sizes.len(), row_width, row_height));
         }
 
-        // Panel height
-        let panel_height = PANEL_PADDING + TITLE_BAND_HEIGHT + body_height + BUTTON_SPACING + BUTTON_HEIGHT + PANEL_PADDING;
+        let footer_height = rows.iter().map(|row| row.3).sum::<f32>() + BUTTON_GAP * rows.len().saturating_sub(1) as f32;
+        let body_offset = metrics.padding + heading.height + if body_lines.is_empty() { 0.0 } else { CONTENT_GAP };
+        let footer_gap = if rows.is_empty() { 0.0 } else { modal_frame::FOOTER_GAP };
+        let panel_height = body_offset + body_height + footer_gap + footer_height + metrics.padding;
+        let screen_height = if constraints.max_height.is_finite() {
+            constraints.max_height
+        } else {
+            panel_height + 2.0 * modal_frame::VIEWPORT_MARGIN
+        };
+        let screen_size = constraints.constrain(Size::new(screen_width, screen_height));
+        let panel_rect =
+            RectF::new((screen_size.width - metrics.width) * 0.5, ((screen_size.height - panel_height) * 0.5).max(0.0), metrics.width, panel_height);
 
-        // Center panel
-        let panel_x = (screen_size.width - PANEL_WIDTH) / 2.0;
-        let panel_y = (screen_size.height - panel_height) / 2.0;
-        let panel_rect = RectF::new(panel_x, panel_y, PANEL_WIDTH, panel_height);
+        let mut y = panel_rect.y + body_offset + body_height + footer_gap;
+        for (start, end, width, height) in rows {
+            let mut x = panel_rect.x + metrics.padding + metrics.content_width - width;
+            for i in start..end {
+                let size = button_sizes[i];
+                cx.set_child_rect(children[i], RectF::new(x, y + (height - size.height) * 0.5, size.width, size.height));
+                x += size.width + BUTTON_GAP;
+            }
+            y += height + BUTTON_GAP;
+        }
+
         self.panel_rect.set(panel_rect);
         self.panel_rect_shared.set(panel_rect);
-
-        // Button rects: right-aligned within panel content area
-        let button_row_y = panel_y + panel_height - PANEL_PADDING - BUTTON_HEIGHT;
-        let mut btn_x = panel_x + PANEL_WIDTH - PANEL_PADDING;
-        let mut rects = Vec::new();
-        for i in (0..button_widths.len()).rev() {
-            btn_x -= button_widths[i];
-            rects.push(RectF::new(btn_x, button_row_y, button_widths[i], BUTTON_HEIGHT));
-            btn_x -= BUTTON_GAP;
-        }
-        rects.reverse();
-        *self.button_rects.borrow_mut() = rects;
         *self.body_lines.borrow_mut() = body_lines;
+        *self.heading.borrow_mut() = heading;
+        self.body_offset.set(body_offset);
 
         LayoutResult::fit(screen_size)
     }
@@ -260,280 +227,25 @@ impl Widget for DialogWidget {
         let panel_abs_rect = panel_rect.translate(rect.x, rect.y);
         self.panel_rect_shared.set(panel_abs_rect);
 
+        modal_frame::paint_chrome(cx, rect, panel_abs_rect, &self.heading.borrow(), self.presentation.icon, !self.presentation.destructive.is_empty(), 0);
+
         let font_size = cx.theme.typography.font_size;
-        let title_font_size = font_size + 2.0;
-
-        // 1. Scrim — full screen via TextBackgroundSpan (text pipeline, correct z-ordering).
-        // push_rect at LAYER_OVERLAY renders in the overlay pass AFTER all text, occluding
-        // dialog text. TextBackgroundSpan renders within the text pipeline where z-ordering
-        // correctly layers scrim between base content (z<1000) and dialog content (z>1000).
-        let scrim_run = cx.text_engine.shape(" ", font_size);
-        cx.scene.push_text_with_backgrounds(
-            &scrim_run,
-            rect.x,
-            rect.y,
-            Color::from_srgb(0.0, 0.0, 0.0, 0.0),
-            vec![TextBackgroundSpan {
-                x_offset: 0.0,
-                y_offset: 0.0,
-                width:    rect.width,
-                height:   rect.height,
-                color:    Color::from_srgb(0.0, 0.0, 0.0, 0.65),
-            }],
-            LAYER_OVERLAY,
-            None,
-        );
-
-        // 2. Elevation shadow at LAYER_OVERLAY (shadow pipeline renders in overlay pass)
-        let elev = cx.theme.shadows.elevation[1];
-        cx.scene.push_shadow(
-            panel_abs_rect,
-            PANEL_RADIUS,
-            ShadowMode::Drop,
-            (0.0, elev.near_offset_y),
-            0.0,
-            elev.near_blur,
-            Color::from_srgb(0.0, 0.0, 0.0, elev.near_alpha),
-            LAYER_OVERLAY,
-            None,
-        );
-        cx.scene.push_shadow(
-            panel_abs_rect,
-            PANEL_RADIUS,
-            ShadowMode::Drop,
-            (0.0, elev.far_offset_y),
-            0.0,
-            elev.far_blur,
-            Color::from_srgb(0.0, 0.0, 0.0, elev.far_alpha),
-            LAYER_OVERLAY,
-            None,
-        );
-
-        // 3. Panel background — TextBackgroundSpan (text pipeline, correct z-ordering).
-        // push_rounded_rect routes through the path pipeline which renders before text
-        // in the main pass, causing base screen text to paint over the panel background.
-        // TextBackgroundSpan renders within the text pipeline where z-ordering correctly
-        // occludes base content. Sharp corners match menu_surface/tooltip_surface pattern.
-        let panel_bg = cx.theme.colors.surfaces.content;
-        let bg_run = cx.text_engine.shape(" ", font_size);
-        cx.scene.push_text_with_backgrounds(
-            &bg_run,
-            panel_abs_rect.x,
-            panel_abs_rect.y,
-            panel_bg,
-            vec![TextBackgroundSpan {
-                x_offset: 0.0,
-                y_offset: 0.0,
-                width:    panel_abs_rect.width,
-                height:   panel_abs_rect.height,
-                color:    panel_bg,
-            }],
-            DIALOG_BG_LAYER,
-            None,
-        );
-
-        let title_bg = cx.theme.colors.surfaces.chrome;
-        let title_bg_run = cx.text_engine.shape(" ", font_size);
-        cx.scene.push_text_with_backgrounds(
-            &title_bg_run,
-            panel_abs_rect.x,
-            panel_abs_rect.y,
-            title_bg,
-            vec![TextBackgroundSpan {
-                x_offset: 0.0,
-                y_offset: 0.0,
-                width:    panel_abs_rect.width,
-                height:   TITLE_BAND_HEIGHT,
-                color:    title_bg,
-            }],
-            DIALOG_BG_LAYER,
-            None,
-        );
-
-        // Panel border (push_border_rect is safe at overlay z — outline only, doesn't fill)
-        cx.scene
-            .push_border_rect(panel_abs_rect, cx.theme.colors.borders.strong, 1.0, LAYER_OVERLAY, None);
-        cx.scene.push_rect(
-            RectF::new(panel_abs_rect.x, panel_abs_rect.y + TITLE_BAND_HEIGHT, panel_abs_rect.width, 1.0),
-            cx.theme.colors.borders.strong,
-            LAYER_OVERLAY,
-            None,
-        );
-
-        // 4. Title text
-        let title_run = cx.text_engine.shape(&self.config.title, title_font_size);
-        let title_y = panel_abs_rect.y + (TITLE_BAND_HEIGHT - title_run.height) * 0.5;
-        cx.scene.push_text_with_backgrounds(
-            &title_run,
-            panel_abs_rect.x + PANEL_PADDING,
-            title_y,
-            cx.theme.colors.typography.primary,
-            vec![],
-            DIALOG_TEXT_LAYER,
-            None,
-        );
-
-        // 5. Body text (word-wrapped lines)
-        let body_lines = self.body_lines.borrow();
+        let metrics = CardMetrics::for_width(panel_rect.width);
         let (_, line_height) = cx.text_engine.measure("Ag", font_size);
-        let body_y_start = panel_abs_rect.y + TITLE_BAND_HEIGHT + PANEL_PADDING;
-        for (i, line) in body_lines.iter().enumerate() {
+        let body_y_start = panel_abs_rect.y + self.body_offset.get();
+        for (i, line) in self.body_lines.borrow().iter().enumerate() {
             if line.is_empty() {
                 continue;
             }
             let run = cx.text_engine.shape(line, font_size);
-            cx.scene.push_text_with_backgrounds(
+            cx.text_engine.draw(
                 &run,
-                panel_abs_rect.x + PANEL_PADDING,
+                panel_abs_rect.x + metrics.padding,
                 body_y_start + i as f32 * line_height,
                 cx.theme.colors.typography.primary,
-                vec![],
-                DIALOG_TEXT_LAYER,
-                None,
+                DIALOG_BODY_LAYER,
+                cx.scene,
             );
-        }
-
-        // 6. Button backgrounds and labels
-        // TextBackgroundSpan for button fill, emitted before glyphs at same z.
-        let button_rects = self.button_rects.borrow();
-        for (i, btn) in self.config.buttons.iter().enumerate() {
-            let btn_rect = button_rects[i].translate(rect.x, rect.y);
-
-            let is_hovered = self.hover_index.get() == Some(i);
-            let is_focused = self.focused_button_index.get() == Some(i);
-            let is_pressed = self.active_press_index.get() == Some(i) && is_hovered;
-            let chrome_state = if is_pressed {
-                ControlChromeState::Pressed
-            } else if is_hovered || is_focused {
-                ControlChromeState::Hovered
-            } else {
-                ControlChromeState::Idle
-            };
-            let chrome = cx
-                .theme
-                .control_chrome(ControlChromeCategory::RaisedClickable, chrome_state, ControlValidationState::Neutral);
-            let radius = cx
-                .theme
-                .chrome_radius(ControlChromeCategory::RaisedClickable, cx.theme.geometry.button.radius, false);
-
-            let (bg_color, border_color, text_color) = if btn.is_default {
-                let fill = if is_pressed {
-                    cx.theme.colors.accents.hover
-                } else if is_hovered {
-                    cx.theme.colors.accents.primary.lerp(cx.theme.colors.accents.hover, 0.5)
-                } else {
-                    cx.theme.colors.accents.primary
-                };
-                (fill, chrome.border_color, cx.theme.colors.typography.inverse)
-            } else {
-                (chrome.fill.unwrap_or(cx.theme.colors.controls.background), chrome.border_color, cx.theme.colors.controls.text)
-            };
-
-            let run = cx.text_engine.shape(&btn.label, font_size);
-            let tx = btn_rect.x + (btn_rect.width - run.width) / 2.0;
-            let ty = btn_rect.y + (btn_rect.height - run.height) / 2.0;
-            cx.scene.push_text_with_backgrounds(
-                &run,
-                tx,
-                ty,
-                text_color,
-                vec![TextBackgroundSpan {
-                    x_offset: -(tx - btn_rect.x),
-                    y_offset: -(ty - btn_rect.y),
-                    width:    btn_rect.width,
-                    height:   btn_rect.height,
-                    color:    bg_color,
-                }],
-                DIALOG_TEXT_LAYER,
-                None,
-            );
-
-            cx.scene
-                .push_border_rounded_rect(btn_rect, border_color, chrome.border_width, RoundedCorners::uniform(radius), DIALOG_TEXT_LAYER + 1, None);
-        }
-    }
-
-    fn paint_overlay(&self, cx: &mut PaintContext, rect: RectF, tree_widget_id: TreeWidgetId) {
-        let panel_rect = self.panel_rect.get();
-        let panel_abs_rect = panel_rect.translate(rect.x, rect.y);
-        self.panel_rect_shared.set(panel_abs_rect);
-
-        // Full-screen overlay hit region: captures all pointer events for the dialog
-        cx.register_overlay_hit_region(OverlayHitRegion {
-            abs_rect:       RectF::new(0.0, 0.0, 100_000.0, 100_000.0),
-            owner_abs_rect: rect,
-            widget_id:      tree_widget_id,
-        });
-    }
-
-    fn handle_event(&mut self, cx: &mut EventContext, event: &Event, _phase: EventPhase) -> bool {
-        match event {
-            Event::Pointer(pe) => match pe.kind {
-                PointerEventKind::Move => {
-                    let next_hover = self.button_at(pe.local_pos);
-                    if self.hover_index.get() != next_hover {
-                        self.hover_index.set(next_hover);
-                        cx.invalidate_layout();
-                    }
-                    true
-                }
-                PointerEventKind::Down | PointerEventKind::DoubleClick | PointerEventKind::TripleClick => {
-                    if pe.button == Some(PointerButton::Primary) {
-                        let next_press = self.button_at(pe.local_pos);
-                        self.hover_index.set(next_press);
-                        self.active_press_index.set(next_press);
-                        if next_press.is_some() {
-                            self.focused_button_index.set(next_press);
-                        }
-                        if next_press.is_some() {
-                            cx.capture_pointer(PointerButton::Primary);
-                        }
-                        cx.invalidate_layout();
-                    }
-                    true
-                }
-                PointerEventKind::Up => {
-                    if pe.button == Some(PointerButton::Primary) {
-                        let release_index = self.button_at(pe.local_pos);
-                        let armed_index = self.active_press_index.take();
-                        self.hover_index.set(release_index);
-                        if let (Some(armed), Some(released)) = (armed_index, release_index) {
-                            if armed == released {
-                                self.pressed_index.set(Some(armed));
-                            }
-                        }
-                        cx.invalidate_layout();
-                    }
-                    true
-                }
-                _ => true,
-            },
-            Event::Key(key) if key.is_down => match key.key_code {
-                KeyCode::Tab => {
-                    self.move_focus(key.modifiers.shift);
-                    cx.invalidate_layout();
-                    true
-                }
-                KeyCode::Left | KeyCode::Up => {
-                    self.move_focus(true);
-                    cx.invalidate_layout();
-                    true
-                }
-                KeyCode::Right | KeyCode::Down => {
-                    self.move_focus(false);
-                    cx.invalidate_layout();
-                    true
-                }
-                KeyCode::Enter | KeyCode::Space => {
-                    let handled = self.activate_focused_button();
-                    if handled {
-                        cx.invalidate_layout();
-                    }
-                    handled
-                }
-                _ => false,
-            },
-            _ => false,
         }
     }
 
@@ -541,57 +253,14 @@ impl Widget for DialogWidget {
         self.id
     }
 
-    fn focusable(&self) -> bool {
-        !self.config.buttons.is_empty()
-    }
-
     fn is_focus_scope(&self) -> bool {
         true
     }
-
-    fn on_focus(&mut self, cx: &mut EventContext) {
-        if self.focused_button_index.get().is_none() {
-            self.focused_button_index.set(self.default_focus_index());
-        }
-        cx.invalidate_layout();
-    }
-
-    fn on_blur(&mut self, cx: &mut EventContext) {
-        self.focused_button_index.set(None);
-        cx.invalidate_layout();
-    }
-
-    fn accepts_keyboard_activation(&self) -> bool {
-        true
-    }
-
-    fn on_keyboard_activate(&mut self, cx: &mut EventContext) {
-        if self.activate_focused_button() {
-            cx.invalidate_layout();
-        }
-    }
-
-    fn focus_indicator_geometry(&self, own_rect: RectF) -> FocusIndicatorGeometry {
-        if let Some(index) = self.focused_button_index.get() {
-            if let Some(button_rect) = self.button_rects.borrow().get(index).copied() {
-                return FocusIndicatorGeometry::for_rect(RectF::new(
-                    own_rect.x + button_rect.x,
-                    own_rect.y + button_rect.y,
-                    button_rect.width,
-                    button_rect.height,
-                ));
-            }
-        }
-        FocusIndicatorGeometry::for_rect(own_rect)
-    }
 }
-
-// ============================================================================
-// Dialog Screen
-// ============================================================================
 
 pub struct Dialog {
     config:        Rc<DialogConfig>,
+    presentation:  DialogPresentation,
     body:          Rc<RefCell<DialogBody>>,
     handle:        DialogHandle,
     needs_rebuild: bool,
@@ -605,6 +274,7 @@ impl Dialog {
         let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
         Self {
             config: Rc::new(config),
+            presentation: DialogPresentation::default(),
             body,
             handle,
             needs_rebuild: true,
@@ -612,6 +282,31 @@ impl Dialog {
             pressed_index: Rc::new(Cell::new(None)),
             panel_rect: Rc::new(Cell::new(RectF::zero())),
         }
+    }
+
+    /// Select a registry icon for the shared modal heading (unreleased source API).
+    /// Unknown identities omit the icon.
+    pub fn with_header_icon(mut self, icon: IconId) -> Self {
+        self.presentation.icon = Some(icon);
+        self
+    }
+
+    /// Mark one uniquely keyed action for dialog-level destructive emphasis.
+    /// This does not override its ordinary Button appearance or action semantics.
+    /// Zero/duplicate matches return a typed appearance error; reapplying is idempotent.
+    pub fn with_destructive_button(mut self, key: impl Into<String>) -> Result<Self, DialogAppearanceError> {
+        let key = key.into();
+        let mut matches = self.config.buttons.iter().enumerate().filter(|(_, button)| button.key == key);
+        let Some((index, _)) = matches.next() else {
+            return Err(DialogAppearanceError::UnknownButtonKey { key });
+        };
+        if matches.next().is_some() {
+            return Err(DialogAppearanceError::AmbiguousButtonKey { key });
+        }
+        if !self.presentation.destructive.contains(&index) {
+            self.presentation.destructive.push(index);
+        }
+        Ok(self)
     }
 
     /// Attach a live body producer for this dialog's mounted lifetime.
@@ -639,8 +334,44 @@ impl Drop for Dialog {
 
 impl Screen for Dialog {
     fn build<'a>(&'a mut self, cx: &'a mut ScreenFrameContext<'a>) -> &'a mut dyn Widget {
-        let widget = DialogWidget::new(self.config.clone(), self.body.clone(), self.pressed_index.clone(), self.panel_rect.clone());
-        let _root = cx.mount_child(Box::new(widget));
+        let widget = DialogWidget::new(self.config.clone(), self.body.clone(), self.panel_rect.clone()).with_presentation(self.presentation.clone());
+        let root = cx.mount_child(Box::new(widget));
+        let mut buttons = Vec::new();
+        let mut handles = Vec::new();
+        for (index, action) in self.config.buttons.iter().enumerate() {
+            let pending = self.pressed_index.clone();
+            let button = Button::with_text(action.label.clone()).on_click(move || pending.set(Some(index)));
+            let node = cx.tree.add_child(root, Box::new(button), None, 0);
+            buttons.push(node);
+            handles.push(cx.tree.widget_handle::<Button>(node).expect("fresh Dialog Button mount"));
+        }
+
+        // NOTE: This is the complete freshly mounted action group; its handles belong to this same parent.
+        assert_eq!(cx.tree.children(root), buttons);
+        if handles.len() > 1 {
+            for (index, handle) in handles.iter().enumerate() {
+                let previous = handles[(index + handles.len() - 1) % handles.len()].clone();
+                let next = handles[(index + 1) % handles.len()].clone();
+                cx.tree
+                    .update_widget(handle, |button, _effects| button.set_dialog_neighbors(previous, next))
+                    .expect("fresh Dialog action membership");
+            }
+        }
+        cx.tree
+            .set_control_subtree_order(root, &buttons, ControlSubtreePlacement::Main { z_index: 16 })
+            .expect("fresh complete Dialog action order");
+
+        let initial = self
+            .config
+            .buttons
+            .iter()
+            .position(|button| button.is_default)
+            .or_else(|| self.config.buttons.iter().position(|button| button.is_cancel))
+            .or_else(|| (!buttons.is_empty()).then_some(0));
+        if let Some(index) = initial {
+            cx.tree.defer_focus_sequence([buttons[index]]);
+        }
+
         &mut self.placeholder
     }
 
@@ -650,19 +381,12 @@ impl Screen for Dialog {
 
     fn handle_input(&mut self, event: &FusedInputEvent, _cx: &mut ScreenContext<'_>) -> bool {
         match event {
-            FusedInputEvent::KeyDown { key_code, .. } => match key_code {
-                KeyCode::Escape => {
-                    if !self.config.dismiss_on_escape {
-                        if let Some(idx) = self.config.buttons.iter().position(|b| b.is_cancel) {
-                            self.pressed_index.set(Some(idx));
-                        }
-                        return true;
-                    }
-                    // dismiss_on_escape=true: let engine handle via DismissPolicy
-                    false
+            FusedInputEvent::KeyDown { key_code: KeyCode::Escape, .. } if !self.config.dismiss_on_escape => {
+                if let Some(index) = self.config.buttons.iter().position(|button| button.is_cancel) {
+                    self.pressed_index.set(Some(index));
                 }
-                _ => false,
-            },
+                true
+            }
             _ => false,
         }
     }
@@ -675,20 +399,15 @@ impl Screen for Dialog {
     }
 
     fn covers_point(&self, logical_pos: Point) -> bool {
-        if !self.config.dismiss_on_outside_click {
-            // Full-screen capture: no clicks are "outside"
-            return true;
-        }
-        // Only panel interior is "inside" — clicks outside the panel trigger dismissal
-        self.panel_rect.get().contains(logical_pos)
+        !self.config.dismiss_on_outside_click || self.panel_rect.get().contains(logical_pos)
     }
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
-        if let Some(idx) = self.pressed_index.take() {
-            if let Some(btn) = self.config.buttons.get(idx) {
-                self.handle.set_pressed(btn.key.clone());
-                cx.nav_close_modal();
-            }
+        if let Some(index) = self.pressed_index.take()
+            && let Some(button) = self.config.buttons.get(index)
+        {
+            self.handle.set_pressed(button.key.clone());
+            cx.nav_close_modal();
         }
     }
 
@@ -706,149 +425,239 @@ mod tests {
     use super::*;
     use crate::{
         core::{
-            event::{KeyEvent, KeyboardAuthorityMode, Modifiers},
+            app::{AppContext, AppRoot, RetainedSceneTestHarness},
+            appearance::{AppearanceRole, ButtonMaterialPolicy},
+            event::{
+                InteractionDomains, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode, PointerButton, PointerButtonsState, PointerDevice, PointerId, WindowId,
+            },
+            event_router::EventRouter,
             rect_authority::{enter_paint_authority, exit_paint_authority},
-            scene::SceneBuilder,
+            scene::{SceneBuilder, SceneNode},
+            text_engine::TextEngine,
             theme::Theme,
-            widget_tree::{OverlayHitRegion, WidgetTree},
+            widget_tree::{OverlayHitRegion, WidgetHandle, WidgetTree},
         },
         platform::font_manager_text_engine::FontManagerTextEngine,
+        runtime::binding_registry::BindingRegistry,
+        utils::id::TreeWidgetId,
+        widgets::{button::ButtonState, screen_host::ScreenHost},
     };
-    use std::collections::HashMap;
+    use std::{collections::HashMap, sync::Arc, time::Instant};
 
-    fn test_context<'a>(tree: &'a mut WidgetTree, widget_id: TreeWidgetId) -> EventContext<'a> {
-        EventContext::new(widget_id, tree as *mut WidgetTree, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation)
-    }
-
-    fn key_event(key_code: KeyCode, shift: bool) -> Event {
-        Event::Key(KeyEvent {
-            key_code,
-            physical_key: crate::core::event::PhysicalKeyCode::Unknown,
-            is_down: true,
-            is_repeat: false,
-            modifiers: Modifiers { shift, ..Modifiers::default() },
-            text: None,
-        })
-    }
-
-    #[test]
-    fn dialog_keyboard_focus_cycles_buttons_and_activates_selected() {
-        let pressed = Rc::new(Cell::new(None));
-        let panel_rect = Rc::new(Cell::new(RectF::zero()));
-        let config = Rc::new(DialogConfig {
-            title:                    "Confirm".to_string(),
-            body:                     "Proceed?".to_string(),
+    fn confirmation_config() -> DialogConfig {
+        DialogConfig {
+            title:                    "Delete task?".into(),
+            body:                     "Delete this task from the planner?".into(),
             buttons:                  vec![
                 DialogButton {
-                    label:      "Cancel".to_string(),
-                    key:        "cancel".to_string(),
-                    is_default: false,
+                    label:      "Cancel".into(),
+                    key:        "cancel".into(),
+                    is_default: true,
                     is_cancel:  true,
                 },
                 DialogButton {
-                    label:      "OK".to_string(),
-                    key:        "ok".to_string(),
-                    is_default: true,
+                    label:      "Delete".into(),
+                    key:        "delete".into(),
+                    is_default: false,
                     is_cancel:  false,
                 },
             ],
             dismiss_on_escape:        true,
             dismiss_on_outside_click: true,
-        });
-        let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
-        let mut widget = DialogWidget::new(config, body, Rc::clone(&pressed), panel_rect);
-        assert!(!widget.needs_update());
+        }
+    }
+
+    fn open_dialog(dialog: Dialog, theme: &Theme) -> (AppRoot, WidgetTree, NodeId, NodeId) {
         let mut tree = WidgetTree::new();
-        let widget_id = TreeWidgetId(1);
-
+        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
         {
-            let mut cx = test_context(&mut tree, widget_id);
-            widget.on_focus(&mut cx);
+            let mut cx = ScreenContext::new(&mut app.context, &mut app.screens, &mut app.modals, Some(&mut tree));
+            cx.nav_open_modal(Box::new(dialog));
         }
-        assert_eq!(widget.focused_button_index.get(), Some(1));
+        app.process_nav_queue();
+        app.rebuild_active_view(&mut tree);
+        let modal = app.active_modal_input_root_node().unwrap();
 
-        {
-            let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Tab, false), EventPhase::Target));
-        }
-        assert_eq!(widget.focused_button_index.get(), Some(0));
+        (app, tree, root, modal)
+    }
 
-        {
-            let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Right, false), EventPhase::Target));
-        }
-        assert_eq!(widget.focused_button_index.get(), Some(1));
+    fn mounted(tree: &WidgetTree, node: NodeId) -> &DialogWidget {
+        tree.node(node).unwrap().widget().as_any().downcast_ref::<DialogWidget>().unwrap()
+    }
 
-        {
-            let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Left, false), EventPhase::Target));
-        }
-        assert_eq!(widget.focused_button_index.get(), Some(0));
+    fn button_handles(tree: &WidgetTree, modal: NodeId) -> Vec<WidgetHandle<Button>> {
+        tree.children(modal)
+            .into_iter()
+            .map(|node| tree.widget_handle::<Button>(node).unwrap())
+            .collect()
+    }
 
-        {
-            let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Up, false), EventPhase::Target));
+    fn settle_initial_focus(
+        tree: &mut WidgetTree,
+        modal: NodeId,
+        router: &mut EventRouter,
+        domains: &mut InteractionDomains,
+        text: &mut FontManagerTextEngine,
+    ) {
+        let requests = tree.take_deferred_focus_requests_in_root(modal);
+        let state = domains.resolve_window_mut(WindowId::PRIMARY).unwrap();
+        router.sync_focus_scopes(tree, &[modal], state);
+        for node in requests {
+            let owner = tree.widget_id_for_node(node).unwrap();
+            router.request_focus_with_text_engine(tree, owner, state, Some(text));
         }
-        assert_eq!(widget.focused_button_index.get(), Some(1));
+    }
 
-        {
-            let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Down, false), EventPhase::Target));
-        }
-        assert_eq!(widget.focused_button_index.get(), Some(0));
+    fn route(
+        tree: &mut WidgetTree,
+        modal: NodeId,
+        router: &mut EventRouter,
+        domains: &mut InteractionDomains,
+        text: &mut FontManagerTextEngine,
+        event: FusedInputEvent,
+    ) {
+        router.route_input_event(tree, event, Some(modal), text, None, domains.resolve_window_mut(WindowId::PRIMARY).unwrap(), &mut BindingRegistry::new());
+    }
 
-        {
-            let mut cx = test_context(&mut tree, widget_id);
-            assert!(widget.handle_event(&mut cx, &key_event(KeyCode::Enter, false), EventPhase::Target));
+    fn key(code: KeyCode, down: bool, repeat: bool, shift: bool) -> FusedInputEvent {
+        let modifiers = Modifiers { shift, ..Modifiers::default() };
+        if down {
+            FusedInputEvent::KeyDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers,
+                repeat,
+            }
+        } else {
+            FusedInputEvent::KeyUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: code,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                modifiers,
+            }
         }
-        assert_eq!(pressed.get(), Some(0));
+    }
+
+    fn pointer(pos: Point, down: bool) -> FusedInputEvent {
+        if down {
+            FusedInputEvent::PointerDown {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+                click_count: 1,
+            }
+        } else {
+            FusedInputEvent::PointerUp {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                pos,
+                device: PointerDevice::Mouse,
+                button: PointerButton::Primary,
+            }
+        }
+    }
+
+    fn center(tree: &WidgetTree, handle: &WidgetHandle<Button>) -> Point {
+        let rect = tree.get_absolute_paint_rect(tree.resolve_widget(handle).unwrap()).unwrap();
+        Point::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
+    }
+
+    #[test]
+    fn dialog_keyboard_focus_cycles_buttons_and_activates_selected() {
+        let mut config = confirmation_config();
+        config.title = "Confirm".into();
+        config.body = "Proceed?".into();
+        config.buttons[0].is_default = false;
+        config.buttons[1] = DialogButton {
+            label:      "OK".into(),
+            key:        "ok".into(),
+            is_default: true,
+            is_cancel:  false,
+        };
+        let dialog = Dialog::new(config, DialogHandle::new());
+        let pending = dialog.pressed_index.clone();
+        let theme = Theme::dark();
+        let (_app, mut tree, root, modal) = open_dialog(dialog, &theme);
+        let buttons = button_handles(&tree, modal);
+        assert_eq!(buttons.len(), 2);
+        assert!(!mounted(&tree, modal).focusable());
+        assert!(mounted(&tree, modal).is_focus_scope());
+        assert!(!mounted(&tree, modal).needs_update());
+
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        harness.frame(&mut tree, root, Constraints::tight(Size::new(800.0, 600.0)), &theme, &mut text, &crate::core::icons::builtin_registry());
+        settle_initial_focus(&mut tree, modal, &mut router, &mut domains, &mut text);
+        let owners: Vec<_> = buttons
+            .iter()
+            .map(|handle| tree.widget_id_for_node(tree.resolve_widget(handle).unwrap()).unwrap())
+            .collect();
+        assert_eq!(domains.resolve_window_mut(WindowId::PRIMARY).unwrap().focus_manager.focused(), Some(owners[1]));
+
+        for (code, shift, expected) in [
+            (KeyCode::Tab, false, 0),
+            (KeyCode::Right, false, 1),
+            (KeyCode::Left, false, 0),
+            (KeyCode::Up, false, 1),
+            (KeyCode::Down, false, 0),
+            (KeyCode::Tab, true, 1),
+            (KeyCode::Tab, false, 0),
+        ] {
+            route(&mut tree, modal, &mut router, &mut domains, &mut text, key(code, true, false, shift));
+            route(&mut tree, modal, &mut router, &mut domains, &mut text, key(code, false, false, shift));
+            assert_eq!(domains.resolve_window_mut(WindowId::PRIMARY).unwrap().focus_manager.focused(), Some(owners[expected]));
+            assert_eq!(pending.get(), None);
+        }
+
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, true, false, false));
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, true, true, false));
+        assert_eq!(pending.get(), None, "ordinary Button activation waits for release");
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, false, false, false));
+        assert_eq!(pending.take(), Some(0));
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, false, false, false));
+        assert_eq!(pending.get(), None, "an unmatched release cannot activate again");
     }
 
     #[test]
     fn dialog_paint_exports_absolute_panel_rect_for_offset_modal_root() {
-        let pressed = Rc::new(Cell::new(None));
+        let config = Rc::new(confirmation_config());
         let panel_rect_shared = Rc::new(Cell::new(RectF::zero()));
-        let config = Rc::new(DialogConfig {
-            title:                    "Confirm".to_string(),
-            body:                     "Proceed?".to_string(),
-            buttons:                  vec![DialogButton {
-                label:      "OK".to_string(),
-                key:        "ok".to_string(),
-                is_default: true,
-                is_cancel:  false,
-            }],
-            dismiss_on_escape:        true,
-            dismiss_on_outside_click: true,
-        });
-        let body = Rc::new(RefCell::new(DialogBody::new(config.body.clone())));
-        let widget = DialogWidget::new(config, body, pressed, Rc::clone(&panel_rect_shared));
+        let widget = DialogWidget::new(config.clone(), Rc::new(RefCell::new(DialogBody::new(config.body.clone()))), panel_rect_shared.clone());
         widget.panel_rect.set(RectF::new(220.0, 180.0, 360.0, 120.0));
-        *widget.button_rects.borrow_mut() = vec![RectF::new(492.0, 256.0, 72.0, 28.0)];
-        *widget.body_lines.borrow_mut() = vec!["Proceed?".to_string()];
+        *widget.body_lines.borrow_mut() = vec!["Proceed?".into()];
 
         let tree = WidgetTree::new();
         let theme = Theme::dark();
-        let mut text_engine = FontManagerTextEngine::new();
+        let mut text = FontManagerTextEngine::new();
         let mut scene = SceneBuilder::new();
         let timeline = crate::core::animation::Timeline::new();
-        let interpolated_rects = HashMap::new();
-        let mut overlay_hit_regions: Vec<OverlayHitRegion> = Vec::new();
-        let mut tooltip_triggers = Vec::new();
-        let icon_registry = crate::core::icons::builtin_registry();
+        let interpolated = HashMap::new();
+        let mut hits: Vec<OverlayHitRegion> = Vec::new();
+        let mut tooltips = Vec::new();
+        let icons = crate::core::icons::builtin_registry();
         let owner_rect = RectF::new(0.0, 28.0, 800.0, 572.0);
-
         {
             let mut cx = PaintContext::new(
                 &tree,
                 &mut scene,
                 &theme,
-                &mut text_engine,
-                &icon_registry,
+                &mut text,
+                &icons,
                 0,
                 &timeline,
-                &interpolated_rects,
-                &mut overlay_hit_regions,
-                &mut tooltip_triggers,
+                &interpolated,
+                &mut hits,
+                &mut tooltips,
                 1.0,
                 None,
                 KeyboardAuthorityMode::Navigation,
@@ -860,122 +669,62 @@ mod tests {
         }
 
         assert_eq!(panel_rect_shared.get(), RectF::new(220.0, 208.0, 360.0, 120.0));
-        assert_eq!(overlay_hit_regions.len(), 1);
-        assert_eq!(overlay_hit_regions[0].owner_abs_rect, owner_rect);
+        assert!(hits.is_empty(), "ordinary children use actual hit geometry; no blanket overlay region masks them");
     }
 
     #[test]
     fn dialog_dynamic_body_updates_retained_modal_without_rebuilding_or_retargeting() {
-        use crate::{
-            core::{
-                app::{AppContext, AppRoot, RetainedSceneTestHarness},
-                event::{InteractionDomains, PointerDevice, PointerId, WindowId},
-                event_router::EventRouter,
-                scene::SceneNode,
-            },
-            runtime::binding_registry::BindingRegistry,
-            widgets::screen_host::ScreenHost,
-        };
-        use std::{sync::Arc, time::Instant};
-
-        fn mounted(tree: &WidgetTree, node: NodeId) -> &DialogWidget {
-            tree.node(node).unwrap().widget.as_any().downcast_ref::<DialogWidget>().unwrap()
-        }
-
-        fn button_center(tree: &WidgetTree, node: NodeId) -> Point {
-            let rect = mounted(tree, node).button_rects.borrow()[1];
-            let owner = tree.get_absolute_paint_rect(node).unwrap();
-            Point::new(owner.x + rect.x + rect.width * 0.5, owner.y + rect.y + rect.height * 0.5)
-        }
-
         let pending = Rc::new(RefCell::new(None::<String>));
         let ticks = Rc::new(Cell::new(0));
         let handle = DialogHandle::new();
-        let dialog = Dialog::new(
-            DialogConfig {
-                title:                    "Confirm".into(),
-                body:                     "Remaining: 10".into(),
-                buttons:                  vec![
-                    DialogButton {
-                        label:      "Cancel".into(),
-                        key:        "cancel".into(),
-                        is_default: false,
-                        is_cancel:  true,
-                    },
-                    DialogButton {
-                        label:      "Keep".into(),
-                        key:        "keep".into(),
-                        is_default: true,
-                        is_cancel:  false,
-                    },
-                ],
-                dismiss_on_escape:        true,
-                dismiss_on_outside_click: false,
-            },
-            handle.clone(),
-        )
-        .with_body_update({
+        let mut config = confirmation_config();
+        config.title = "Confirm".into();
+        config.body = "Remaining: 10".into();
+        config.dismiss_on_outside_click = false;
+        config.buttons[0].is_default = false;
+        config.buttons[1] = DialogButton {
+            label:      "Keep".into(),
+            key:        "keep".into(),
+            is_default: true,
+            is_cancel:  false,
+        };
+        let dialog = Dialog::new(config, handle.clone()).with_body_update({
             let pending = pending.clone();
             let ticks = ticks.clone();
             move |dt| {
                 assert!(crate::core::rect_authority::is_update_authority_active());
-                assert_eq!(dt, 0.0); // The retained harness supplies a deterministic zero delta.
+                assert_eq!(dt, 0.0);
                 ticks.set(ticks.get() + 1);
                 pending.borrow_mut().take()
             }
         });
+        let result = dialog.pressed_index.clone();
         let theme = Theme::dark();
-        let mut tree = WidgetTree::new();
-        let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
-        let mut app = AppRoot::new(AppContext::new(theme.clone()), root);
-        {
-            let mut cx = ScreenContext::new(&mut app.context, &mut app.screens, &mut app.modals, Some(&mut tree));
-            cx.nav_open_modal(Box::new(dialog));
-        }
-        app.process_nav_queue();
-        app.rebuild_active_view(&mut tree);
-        let modal = app.active_modal_input_root_node().unwrap();
+        let (mut app, mut tree, root, modal) = open_dialog(dialog, &theme);
         let owner = tree.widget_id_for_node(modal).unwrap();
-        let internal_id = mounted(&tree, modal).id();
+        let root_handle = tree.widget_handle::<DialogWidget>(modal).unwrap();
+        let buttons = button_handles(&tree, modal);
+        let button_nodes: Vec<_> = buttons.iter().map(|handle| tree.resolve_widget(handle).unwrap()).collect();
+        let action_owner = tree.widget_id_for_node(button_nodes[1]).unwrap();
         let overlay = app.overlay_root.top_id();
         let structure = tree.structure_generation();
         let mut harness = RetainedSceneTestHarness::new();
         let constraints = Constraints::tight(Size::new(800.0, 600.0));
         let mut text = FontManagerTextEngine::new();
-        let icons = crate::core::icon::IconRegistry::new(&[]);
+        let icons = crate::core::icons::builtin_registry();
         let mut domains = InteractionDomains::new();
         let mut router = EventRouter::new();
-        let mut bindings = BindingRegistry::new();
 
         assert!(tree.any_widget_needs_update());
         assert!(!tree.any_widget_needs_animation());
         assert!(harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons).scene_built);
         assert_eq!(ticks.get(), 1);
         let initial_panel = mounted(&tree, modal).panel_rect.get();
-        {
-            let state = domains.resolve_window_mut(WindowId::PRIMARY).unwrap();
-            state.focus_manager.rebuild_focus_chain(&tree, modal);
-            router.request_focus_with_text_engine(&mut tree, owner, state, Some(&mut text));
-        }
-        let press = button_center(&tree, modal);
-        router.route_input_event(
-            &mut tree,
-            FusedInputEvent::PointerDown {
-                window_id:   WindowId::PRIMARY,
-                time:        Instant::now(),
-                pos:         press,
-                device:      PointerDevice::Mouse,
-                button:      PointerButton::Primary,
-                click_count: 1,
-            },
-            Some(modal),
-            &mut text,
-            None,
-            domains.resolve_window_mut(WindowId::PRIMARY).unwrap(),
-            &mut bindings,
-        );
+        settle_initial_focus(&mut tree, modal, &mut router, &mut domains, &mut text);
+        let press = center(&tree, &buttons[1]);
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(press, true));
         harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
-        assert_eq!(mounted(&tree, modal).active_press_index.get(), Some(1));
+        assert_eq!(tree.read_widget(&buttons[1], |button| button.state).unwrap(), ButtonState::Pressed);
         let old_fragment = harness.local_fragment(owner).unwrap();
 
         let next = "Remaining: 9\nAdditional details".to_string();
@@ -988,25 +737,24 @@ mod tests {
         let new_fragment = harness.local_fragment(owner).unwrap();
         assert!(!Arc::ptr_eq(&old_fragment, &new_fragment));
         for expected in ["Remaining: 9", "Additional details"] {
-            assert!(
-                new_fragment
-                    .iter()
-                    .any(|node| { matches!(node, SceneNode::Text(text) if text.text == expected) })
-            );
+            assert!(new_fragment.iter().any(|node| matches!(node, SceneNode::Text(text) if text.text == expected)));
         }
+
         app.rebuild_active_view(&mut tree);
         assert_eq!(app.active_modal_input_root_node(), Some(modal));
         assert_eq!(app.overlay_root.top_id(), overlay);
         assert_eq!(tree.structure_generation(), structure);
-        assert_eq!(mounted(&tree, modal).id(), internal_id);
-        assert_eq!(mounted(&tree, modal).active_press_index.get(), Some(1));
-        assert_eq!(mounted(&tree, modal).focused_button_index.get(), Some(1));
-        assert_eq!(mounted(&tree, modal).pressed_index.get(), None);
+        assert_eq!(tree.resolve_widget(&root_handle), Ok(modal));
+        for (handle, &node) in buttons.iter().zip(&button_nodes) {
+            assert_eq!(tree.resolve_widget(handle), Ok(node));
+        }
+        assert_eq!(tree.read_widget(&buttons[1], |button| button.state).unwrap(), ButtonState::Pressed);
+        assert_eq!(result.get(), None);
         let state = domains.resolve_window_mut(WindowId::PRIMARY).unwrap();
-        assert_eq!(state.focus_manager.focused(), Some(owner));
+        assert_eq!(state.focus_manager.focused(), Some(action_owner));
         assert_eq!(state.keyboard_mode, KeyboardAuthorityMode::Navigation);
-        assert_eq!(state.pointer_capture.captured_widget, Some(owner));
-        assert_eq!(state.pointer_capture_manager.current_capture(PointerId::MOUSE), Some(owner));
+        assert_eq!(state.pointer_capture.captured_widget, Some(action_owner));
+        assert_eq!(state.pointer_capture_manager.current_capture(PointerId::MOUSE), Some(action_owner));
         assert!(handle.is_open());
 
         for unchanged in [Some(next), None] {
@@ -1020,30 +768,255 @@ mod tests {
             assert!(Arc::ptr_eq(&new_fragment, &harness.local_fragment(owner).unwrap()));
         }
 
-        let release = button_center(&tree, modal);
-        router.route_input_event(
-            &mut tree,
-            FusedInputEvent::PointerUp {
-                window_id: WindowId::PRIMARY,
-                time:      Instant::now(),
-                pos:       release,
-                device:    PointerDevice::Mouse,
-                button:    PointerButton::Primary,
-            },
-            Some(modal),
-            &mut text,
-            None,
-            domains.resolve_window_mut(WindowId::PRIMARY).unwrap(),
-            &mut bindings,
-        );
-        assert_eq!(mounted(&tree, modal).pressed_index.get(), Some(1));
+        let release = center(&tree, &buttons[1]);
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(release, false));
+        assert_eq!(result.get(), Some(1));
         app.flush_pending_actions_all(&mut tree);
         app.process_nav_queue();
         app.rebuild_active_view(&mut tree);
         assert_eq!(handle.pressed_key().as_deref(), Some("keep"));
         assert!(!handle.is_open());
         assert!(tree.node(modal).is_none());
+        assert!(tree.resolve_widget(&root_handle).is_err());
+        assert!(buttons.iter().all(|handle| tree.resolve_widget(handle).is_err()));
         assert!(app.overlay_root.top_id().is_none());
         assert!(!tree.any_widget_needs_update());
+    }
+
+    #[test]
+    fn dialog_appearance_keys_are_checked_idempotent_and_preserve_default_cancel() {
+        assert_eq!(
+            Dialog::new(confirmation_config(), DialogHandle::new()).with_destructive_button("missing").err(),
+            Some(DialogAppearanceError::UnknownButtonKey { key: "missing".into() })
+        );
+        let mut duplicate = confirmation_config();
+        duplicate.buttons[0].key = "delete".into();
+        assert_eq!(
+            Dialog::new(duplicate, DialogHandle::new()).with_destructive_button("delete").err(),
+            Some(DialogAppearanceError::AmbiguousButtonKey { key: "delete".into() })
+        );
+
+        let handle = DialogHandle::new();
+        let dialog = Dialog::new(confirmation_config(), handle.clone())
+            .with_header_icon(IconId::TRASH)
+            .with_destructive_button("delete")
+            .unwrap()
+            .with_destructive_button("delete")
+            .unwrap();
+        assert_eq!(dialog.presentation.destructive, [1]);
+        assert_eq!(dialog.presentation.icon, Some(IconId::TRASH));
+        let dialog = dialog.with_destructive_button("cancel").unwrap();
+        assert_eq!(dialog.presentation.destructive, [1, 0], "explicit cancel/default metadata changes no command semantics");
+        let theme = Theme::light();
+        let (mut app, mut tree, root, modal) = open_dialog(dialog, &theme);
+        let buttons = button_handles(&tree, modal);
+        let cancel = tree.widget_id_for_node(tree.resolve_widget(&buttons[0]).unwrap()).unwrap();
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        harness.frame(&mut tree, root, Constraints::tight(Size::new(800.0, 600.0)), &theme, &mut text, &crate::core::icons::builtin_registry());
+        settle_initial_focus(&mut tree, modal, &mut router, &mut domains, &mut text);
+        assert_eq!(domains.resolve_window_mut(WindowId::PRIMARY).unwrap().focus_manager.focused(), Some(cancel));
+
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, true, false, false));
+        assert_eq!(handle.pressed_key(), None);
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, key(KeyCode::Enter, false, false, false));
+        app.flush_pending_actions_all(&mut tree);
+        app.process_nav_queue();
+        app.rebuild_active_view(&mut tree);
+        assert_eq!(handle.pressed_key().as_deref(), Some("cancel"));
+        assert!(!handle.is_open());
+    }
+
+    #[test]
+    fn dialog_narrow_layout_wraps_real_text_and_keeps_button_navigation_order() {
+        let mut config = confirmation_config();
+        config.title = "AnUnbrokenInternationalHeading".repeat(2);
+        config.body = "A".repeat(64);
+        config.buttons[1].label = "A longer destructive action".into();
+        config.buttons.push(DialogButton {
+            label:      "An additional long action".into(),
+            key:        "third".into(),
+            is_default: false,
+            is_cancel:  false,
+        });
+        let theme = Theme::light();
+        let (_app, mut tree, root, modal) = open_dialog(Dialog::new(config, DialogHandle::new()).with_header_icon(IconId::TRASH), &theme);
+        let buttons = button_handles(&tree, modal);
+        let mut text = FontManagerTextEngine::new();
+        let mut harness = RetainedSceneTestHarness::new();
+        harness.frame(&mut tree, root, Constraints::tight(Size::new(320.0, 660.0)), &theme, &mut text, &crate::core::icons::builtin_registry());
+
+        let widget = mounted(&tree, modal);
+        let card = widget.panel_rect.get();
+        let metrics = CardMetrics::for_viewport(320.0);
+        assert_eq!(card.width, 288.0);
+        assert!(card.x >= 16.0 && card.right() <= 304.0 && card.y >= 16.0 && card.bottom() <= 644.0);
+        let heading = widget.heading.borrow();
+        assert!(heading.lines.len() > 1);
+        for line in &heading.lines {
+            assert!(text.measure(line, theme.typography.font_size + 3.0).0 <= metrics.content_width - heading.text_offset);
+        }
+        for line in widget.body_lines.borrow().iter() {
+            assert!(text.measure(line, theme.typography.font_size).0 <= metrics.content_width);
+        }
+
+        let rects: Vec<_> = buttons
+            .iter()
+            .map(|button| tree.get_absolute_paint_rect(tree.resolve_widget(button).unwrap()).unwrap())
+            .collect();
+        assert_eq!(rects.len(), 3);
+        assert!(
+            rects
+                .windows(2)
+                .all(|pair| pair[0].y <= pair[1].y && (pair[0].y != pair[1].y || pair[0].x < pair[1].x))
+        );
+        assert!(rects[2].y > rects[0].y, "the footer actually wraps complete ordinary controls");
+        for (button, rect) in buttons.iter().zip(rects) {
+            assert!(rect.x >= card.x + metrics.padding && rect.right() <= card.right() - metrics.padding + 0.001);
+            assert!(rect.height > 0.0 && rect.bottom() <= card.bottom() - metrics.padding + 0.001);
+            assert_eq!(tree.read_widget(button, |button| button.layout_bounds).unwrap(), rect.size());
+        }
+    }
+
+    #[test]
+    fn dialog_chrome_and_real_buttons_use_separate_order_and_one_actual_focus_cue() {
+        for mut theme in [Theme::light(), Theme::dark()] {
+            theme.button_material_policy = ButtonMaterialPolicy::SdfV3;
+            let dialog = Dialog::new(confirmation_config(), DialogHandle::new())
+                .with_header_icon(IconId::TRASH)
+                .with_destructive_button("delete")
+                .unwrap();
+            let (_app, mut tree, root, modal) = open_dialog(dialog, &theme);
+            let owner = tree.widget_id_for_node(modal).unwrap();
+            let buttons = button_handles(&tree, modal);
+            let mut harness = RetainedSceneTestHarness::new();
+            let mut text = FontManagerTextEngine::new();
+            let mut domains = InteractionDomains::new();
+            let mut router = EventRouter::new();
+            let icons = crate::core::icons::builtin_registry();
+            let constraints = Constraints::tight(Size::new(390.0, 660.0));
+            harness.frame(&mut tree, root, constraints, &theme, &mut text, &icons);
+            settle_initial_focus(&mut tree, modal, &mut router, &mut domains, &mut text);
+            harness.frame_with_appearance(&mut tree, root, constraints, &theme, &mut text, &icons, &domains, WindowId::PRIMARY);
+
+            let chrome = harness.local_fragment(owner).unwrap();
+            assert!(
+                chrome
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::GradientRect(rect) if rect.z_index == 2 && rect.radius == 4.0))
+            );
+            assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 3)));
+            assert!(chrome.iter().any(|node| matches!(node, SceneNode::BorderRect(rect) if rect.z_index == 4)));
+            assert!(chrome.iter().any(|node| matches!(node, SceneNode::Path(path) if path.z_index == 5)));
+            assert!(
+                chrome
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::Text(text) if text.z_index == 6 && text.text == "Delete task?"))
+            );
+            assert!(chrome.iter().any(|node| matches!(node, SceneNode::Text(text) if text.z_index == 7)));
+            assert!(
+                !chrome
+                    .iter()
+                    .any(|node| matches!(node, SceneNode::Text(text) if text.text == "Cancel" || text.text == "Delete"))
+            );
+            assert!(harness.overlay_fragment(owner).is_none_or(|fragment| fragment.is_empty()));
+
+            let focus_count = buttons.iter().enumerate().map(|(index, handle)| {
+                let expected = if theme.is_dark() { crate::widgets::button::ButtonSdfRestingProfile::DarkV3 } else { crate::widgets::button::ButtonSdfRestingProfile::LightV3 };
+                assert_eq!(tree.read_widget(handle, |button| button.sdf_request_snapshot().unwrap().profile).unwrap(), expected);
+                let inspection = tree.read_widget(handle, Button::inspect_appearance).unwrap();
+                let appearance = inspection.resolution.unwrap();
+                assert!(appearance.composition().iter().all(|layer| !matches!(&layer.primitive, crate::core::appearance::AppearancePrimitive::Surface(crate::core::appearance::AppearanceSurface::Solid(color)) if *color == theme.colors.semantic.error)));
+                let cues = inspection.layers.iter().filter(|layer| layer.role == AppearanceRole::FocusCue).count();
+                assert_eq!(cues, usize::from(index == 0));
+                cues
+            }).sum::<usize>();
+            assert_eq!(focus_count, 1);
+        }
+    }
+
+    #[test]
+    fn dialog_pointer_first_exit_and_invalid_release_do_not_activate_or_rearm() {
+        let dialog = Dialog::new(confirmation_config(), DialogHandle::new());
+        let pending = dialog.pressed_index.clone();
+        let theme = Theme::light();
+        let (_app, mut tree, root, modal) = open_dialog(dialog, &theme);
+        let buttons = button_handles(&tree, modal);
+        let mut harness = RetainedSceneTestHarness::new();
+        let mut text = FontManagerTextEngine::new();
+        let mut router = EventRouter::new();
+        let mut domains = InteractionDomains::new();
+        harness.frame(&mut tree, root, Constraints::tight(Size::new(800.0, 600.0)), &theme, &mut text, &crate::core::icons::builtin_registry());
+        settle_initial_focus(&mut tree, modal, &mut router, &mut domains, &mut text);
+        let target = center(&tree, &buttons[1]);
+        let outside = Point::new(2.0, 2.0);
+
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(target, false));
+        assert_eq!(pending.get(), None);
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(target, true));
+        for pos in [outside, target] {
+            route(
+                &mut tree,
+                modal,
+                &mut router,
+                &mut domains,
+                &mut text,
+                FusedInputEvent::PointerMove {
+                    window_id: WindowId::PRIMARY,
+                    time: Instant::now(),
+                    pos,
+                    delta: (0.0, 0.0),
+                    device: PointerDevice::Mouse,
+                    buttons: PointerButtonsState {
+                        primary: true,
+                        ..PointerButtonsState::default()
+                    },
+                },
+            );
+        }
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(target, false));
+        assert_eq!(pending.get(), None);
+        assert!(
+            domains
+                .resolve_window_mut(WindowId::PRIMARY)
+                .unwrap()
+                .pointer_capture_manager
+                .current_capture(PointerId::MOUSE)
+                .is_none()
+        );
+
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(target, true));
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(target, false));
+        assert_eq!(pending.take(), Some(1));
+        route(&mut tree, modal, &mut router, &mut domains, &mut text, pointer(target, false));
+        assert_eq!(pending.get(), None);
+    }
+
+    #[test]
+    fn dialog_content_fit_width_distinguishes_short_long_and_actual_narrow_allocation() {
+        let theme = Theme::light();
+        let mut text = FontManagerTextEngine::new();
+        for (body, viewport, expected) in [
+            ("Proceed?".into(), 1080.0, 280.0),
+            ("Long body ".repeat(12), 1080.0, 360.0),
+            ("Long body ".repeat(12), 390.0, 358.0),
+            ("Long body ".repeat(12), 320.0, 288.0),
+        ] {
+            let mut config = confirmation_config();
+            config.title = "Confirm".into();
+            config.body = body;
+            let (_app, mut tree, root, modal) = open_dialog(Dialog::new(config, DialogHandle::new()), &theme);
+            let mut harness = RetainedSceneTestHarness::new();
+            harness.frame(&mut tree, root, Constraints::tight(Size::new(viewport, 660.0)), &theme, &mut text, &crate::core::icons::builtin_registry());
+            let panel = mounted(&tree, modal).panel_rect.get();
+            assert_eq!(panel.width, expected);
+            assert!(panel.x >= 16.0 && panel.right() <= viewport - 16.0);
+            for handle in button_handles(&tree, modal) {
+                let rect = tree.get_absolute_paint_rect(tree.resolve_widget(&handle).unwrap()).unwrap();
+                assert!(rect.right() <= panel.right() - 16.0);
+            }
+        }
     }
 }

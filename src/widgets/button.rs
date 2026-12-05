@@ -24,7 +24,7 @@ use crate::{
         text_engine::{compute_control_line_height, compute_control_text_baseline_y, draw_text_debug_overlay},
         theme::Theme,
         widget::{EventContext, LayoutContext, PaintContext, UpdateContext, Widget, WidgetDowncast},
-        widget_tree::NodeId,
+        widget_tree::{NodeId, WidgetHandle},
     },
     model::form_binder::{BindingKey, ChangeWriter},
     renderer::{
@@ -339,6 +339,7 @@ pub struct Button {
     enabled:                     bool,
     pointer_cursor:              bool,
     keyboard_activation_retired: bool,
+    dialog_neighbors:            Option<[WidgetHandle<Button>; 2]>,
     /// Child Label node (canonical pattern). `None` when constructed
     /// standalone via `Button::with_text` for SPEC-HAL-319 composition.
     pub child:                   Option<NodeId>,
@@ -485,6 +486,7 @@ impl Button {
             enabled:                     true,
             pointer_cursor:              false,
             keyboard_activation_retired: false,
+            dialog_neighbors:            None,
             child:                       Some(child),
             text:                        None,
             typography:                  None,
@@ -530,6 +532,7 @@ impl Button {
             enabled:                     true,
             pointer_cursor:              false,
             keyboard_activation_retired: false,
+            dialog_neighbors:            None,
             child:                       None,
             text:                        Some(text.into()),
             typography:                  None,
@@ -564,6 +567,11 @@ impl Button {
             pointer_action:              None,
             keyboard_action:             None,
         }
+    }
+
+    // NOTE: Dialog installs these concrete neighbors once for its fresh, complete action group.
+    pub(crate) fn set_dialog_neighbors(&mut self, previous: WidgetHandle<Button>, next: WidgetHandle<Button>) {
+        self.dialog_neighbors = Some([previous, next]);
     }
 
     /// Select initial policy. Mounted changes use WidgetTree's deferred requests.
@@ -1338,6 +1346,21 @@ impl Widget for Button {
             return false;
         }
 
+        if let Event::Key(key) = event
+            && key.is_down
+            && let Some(neighbors) = &self.dialog_neighbors
+        {
+            let neighbor = match key.key_code {
+                KeyCode::Left | KeyCode::Up => Some(&neighbors[0]),
+                KeyCode::Right | KeyCode::Down => Some(&neighbors[1]),
+                _ => None,
+            };
+            if let Some(neighbor) = neighbor {
+                cx.redirect_focus_to(neighbor);
+                return true;
+            }
+        }
+
         if self.pointer_cursor
             && let Event::Pointer(pointer) = event
             && pointer.pointer_type == PointerType::Mouse
@@ -1940,5 +1963,86 @@ mod sdf_request_tests {
         assert!(!button.needs_update());
         // No framework facts were fabricated: this is local Update request proof,
         // not an admitted resource, App-frame, rendered-Button or Focus proof.
+    }
+}
+
+#[cfg(test)]
+mod dialog_navigation_tests {
+    use super::*;
+    use crate::{
+        core::{
+            event::{KeyEvent, KeyboardAuthorityMode, Modifiers, PhysicalKeyCode},
+            widget_tree::WidgetTree,
+        },
+        utils::id::TreeWidgetId,
+        widgets::label::Label,
+    };
+
+    fn arrow(tree: &mut WidgetTree, source: NodeId, key: KeyCode) -> (bool, Option<TreeWidgetId>) {
+        let owner = tree.widget_id_for_node(source).unwrap();
+        let tree_ptr = tree as *mut WidgetTree;
+        let mut cx = EventContext::new(owner, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
+        let event = Event::Key(KeyEvent {
+            key_code:     key,
+            physical_key: PhysicalKeyCode::Unknown,
+            is_down:      true,
+            is_repeat:    false,
+            modifiers:    Modifiers::default(),
+            text:         None,
+        });
+        let handled = tree.node_mut(source).unwrap().widget.handle_event(&mut cx, &event, EventPhase::Target);
+        let redirect = cx.focus_redirect();
+
+        (handled, redirect)
+    }
+
+    #[test]
+    fn ordinary_buttons_do_not_acquire_dialog_arrow_navigation() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("Root")), None, 0);
+        let source = tree.add_child(root, Box::new(Button::with_text("Ordinary")), None, 0);
+        for key in [KeyCode::Left, KeyCode::Up, KeyCode::Right, KeyCode::Down] {
+            assert_eq!(arrow(&mut tree, source, key), (false, None));
+        }
+        assert!(Button::new(root).dialog_neighbors.is_none());
+        assert!(Button::with_text("Ordinary").dialog_neighbors.is_none());
+    }
+
+    #[test]
+    fn dialog_neighbors_resolve_current_mounts_and_refuse_retired_wrong_tree_or_leased_targets() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Label::new("Root")), None, 0);
+        let source = tree.add_child(root, Box::new(Button::with_text("Current")), None, 0);
+        let previous = tree.add_child(root, Box::new(Button::with_text("Previous")), None, 0);
+        let next = tree.add_child(root, Box::new(Button::with_text("Next")), None, 0);
+        let source_handle = tree.widget_handle::<Button>(source).unwrap();
+        let previous_handle = tree.widget_handle::<Button>(previous).unwrap();
+        let next_handle = tree.widget_handle::<Button>(next).unwrap();
+        tree.update_widget(&source_handle, |button, _| button.set_dialog_neighbors(previous_handle.clone(), next_handle.clone()))
+            .unwrap();
+        for key in [KeyCode::Left, KeyCode::Up] {
+            assert_eq!(arrow(&mut tree, source, key), (true, tree.widget_id_for_node(previous)));
+        }
+        for key in [KeyCode::Right, KeyCode::Down] {
+            assert_eq!(arrow(&mut tree, source, key), (true, tree.widget_id_for_node(next)));
+        }
+
+        let (leased, _, rect) = tree.take_widget(next).unwrap();
+        assert_eq!(arrow(&mut tree, source, KeyCode::Right), (true, None));
+        {
+            let _layout = crate::core::rect_authority::LayoutAuthorityGuard::enter();
+            tree.restore_widget(next, leased, rect);
+        }
+        tree.replace_widget_only(next, Box::new(Button::with_text("Replacement")));
+        assert!(tree.resolve_widget(&next_handle).is_err());
+        assert_eq!(arrow(&mut tree, source, KeyCode::Right), (true, None), "a replacement cannot inherit the retired membership");
+
+        let mut other = WidgetTree::new();
+        let foreign = other.create_root(Box::new(Button::with_text("Other tree")), None, 0);
+        let foreign_handle = other.widget_handle::<Button>(foreign).unwrap();
+        tree.update_widget(&source_handle, |button, _| button.set_dialog_neighbors(foreign_handle.clone(), foreign_handle))
+            .unwrap();
+        assert_eq!(arrow(&mut tree, source, KeyCode::Left), (true, None));
+        assert_eq!(arrow(&mut tree, source, KeyCode::Right), (true, None));
     }
 }

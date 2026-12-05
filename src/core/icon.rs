@@ -37,6 +37,7 @@ impl IconId {
     pub const CHEVRON_LEFT: IconId = IconId(21);
     pub const SUN: IconId = IconId(22);
     pub const MOON: IconId = IconId(23);
+    pub const TRASH: IconId = IconId(24);
 }
 
 /// Semantic color role for a single layer within a multi-layer icon.

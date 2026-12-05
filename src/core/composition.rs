@@ -1,4 +1,4 @@
-//! Consumed construction recipes for retained Widget/Flex/ListView subtrees.
+//! Consumed construction recipes for retained Widget/Flex/ListView subtrees and modal frames.
 //!
 //! This unreleased source API uses the existing tree installation and layout
 //! owners. Recipes own configuration until [`mount`] consumes it. Only an
@@ -28,14 +28,16 @@
 
 use crate::{
     core::{
+        icon::IconId,
         layout::FlexParams,
         scroll_container::HorizontalScrollLink,
         widget::Widget,
-        widget_tree::{NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
+        widget_tree::{ControlSubtreePlacement, NodeId, WidgetAccessError, WidgetHandle, WidgetTree},
     },
     widgets::{
         flex::Flex,
         list_view::{ListView, ListViewBody},
+        modal_frame::ModalFrame,
         scroll_area::ScrollArea,
         tabular_view::data_adapter::DataSource,
     },
@@ -257,6 +259,74 @@ pub fn flex<C: Children>(layout: Flex, children: C) -> FlexRecipe<C> {
         children,
         params: None,
         z_order: 0,
+    }
+}
+
+/// A consumed ordinary modal card with one real body subtree (HAL-408 §14).
+/// It supplies appearance and layout; the existing Screen/modal owner still
+/// opens, dismisses and restores focus. This is an unreleased source API.
+pub struct ModalFrameRecipe<R: Mount> {
+    title:  String,
+    body:   R,
+    icon:   Option<IconId>,
+    params: Option<FlexParams>,
+}
+
+/// Prepare a shared modal card, returning only the body's exact owned output.
+///
+/// ```
+/// use halcyon::core::{composition::{modal_frame, mount, widget}, icon::IconId, widget_tree::WidgetTree};
+/// use halcyon::widgets::{flex::Flex, text_field::TextField};
+/// let mut tree = WidgetTree::new();
+/// let parent = tree.create_root(Box::new(Flex::column()), None, 0);
+/// let name = mount(&mut tree, parent,
+///     modal_frame("New item", widget(TextField::new()).capture()).with_header_icon(IconId::PLUS))?;
+/// tree.read_widget(&name, |_| ())?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn modal_frame<R: Mount>(title: impl Into<String>, body: R) -> ModalFrameRecipe<R> {
+    ModalFrameRecipe {
+        title: title.into(),
+        body,
+        icon: None,
+        params: None,
+    }
+}
+
+impl<R: Mount> ModalFrameRecipe<R> {
+    pub fn with_header_icon(mut self, icon: IconId) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+    pub fn with_flex(mut self, params: FlexParams) -> Self {
+        self.params = Some(params);
+        self
+    }
+}
+
+impl<R: Mount> Mount for ModalFrameRecipe<R> {
+    type Output = R::Output;
+}
+
+impl<R: Mount> private::Sealed for ModalFrameRecipe<R> {
+    fn install(self, mut cx: private::Install<'_>) -> Result<private::Installed<<Self as Mount>::Output>, MountError> {
+        let host = private::insert(&mut cx, ModalFrame::new(self.title, self.icon), self.params, 0);
+        match self.body.install(private::Install { tree: cx.tree, parent: host }) {
+            Ok(body) => {
+                // NOTE: Fresh construction owns the host and its complete one-member child group.
+                cx.tree
+                    .set_control_subtree_order(host, &[body.node], ControlSubtreePlacement::Main { z_index: 16 })
+                    .expect("HAL-408: fresh modal-frame body order");
+                Ok(private::Installed {
+                    node:   host,
+                    output: body.output,
+                })
+            }
+            Err(error) => {
+                cx.tree.remove_node(host);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -600,3 +670,117 @@ tuple_children!(A, B, C, D, E);
 tuple_children!(A, B, C, D, E, F);
 tuple_children!(A, B, C, D, E, F, G);
 tuple_children!(A, B, C, D, E, F, G, H);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        core::{
+            layout::{Constraints, LayoutResult},
+            math::Size,
+            rect_authority::LayoutAuthorityGuard,
+            widget::{LayoutContext, PaintContext, WidgetDowncast},
+        },
+        utils::id::WidgetInternalId,
+        widgets::{button::Button, label::Label},
+    };
+    use std::{any::Any, collections::HashSet};
+
+    #[test]
+    fn modal_frame_returns_body_outputs_in_the_same_tree_and_retires_them_together() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let (body, (name, action)) = mount(
+            &mut tree,
+            root,
+            modal_frame("New item", flex(Flex::column(), (widget(Label::new("Name")).capture(), widget(Button::with_text("Create")).capture())).capture())
+                .with_header_icon(IconId::PLUS)
+                .with_flex(FlexParams::flexible(1.0)),
+        )
+        .unwrap();
+        let host = tree.children(root)[0];
+        let body_node = tree.resolve_widget(&body).unwrap();
+
+        assert!(tree.node(host).unwrap().widget().as_any().is::<ModalFrame>());
+        assert_eq!(tree.children(host), [body_node]);
+        assert_eq!(tree.children(body_node), [tree.resolve_widget(&name).unwrap(), tree.resolve_widget(&action).unwrap()]);
+        assert_eq!(tree.node(host).unwrap().flex, FlexParams::flexible(1.0));
+        assert_eq!(tree.node(body_node).unwrap().z_order, 0);
+        assert!(!tree.node(host).unwrap().widget().focusable());
+
+        tree.remove_node(host);
+        assert_eq!(tree.resolve_widget(&body), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&name), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.resolve_widget(&action), Err(WidgetAccessError::RetiredMount));
+        assert!(tree.children(root).is_empty());
+    }
+
+    struct Inconsistent(Label);
+    impl WidgetDowncast for Inconsistent {
+        fn as_any(&self) -> &dyn Any {
+            &self.0
+        }
+        fn as_any_mut(&mut self) -> &mut dyn Any {
+            &mut self.0
+        }
+    }
+    impl Widget for Inconsistent {
+        fn id(&self) -> WidgetInternalId {
+            self.0.id()
+        }
+        fn layout(&mut self, _: &mut LayoutContext, _: Constraints, _: &[NodeId]) -> LayoutResult {
+            LayoutResult::fit(Size::new(0.0, 0.0))
+        }
+        fn paint(&self, _: &mut PaintContext, _: crate::core::math::RectF, _: &[NodeId]) {}
+    }
+
+    #[test]
+    fn modal_frame_propagates_capture_failure_and_cleans_only_its_candidate_once() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let sibling = mount(&mut tree, root, widget(Label::new("existing")).capture()).unwrap();
+        let mut earlier = None;
+        let result = mount(
+            &mut tree,
+            root,
+            modal_frame(
+                "Candidate",
+                flex(
+                    Flex::column(),
+                    build(|scope| {
+                        earlier = Some(scope.mount(widget(Label::new("earlier")).capture())?);
+                        scope.mount(widget(Inconsistent(Label::new("refused"))).capture())?;
+                        Ok(())
+                    }),
+                ),
+            ),
+        );
+
+        assert!(matches!(result, Err(MountError::Access(WidgetAccessError::TypeMismatch { .. }))));
+        assert_eq!(tree.resolve_widget(&earlier.unwrap()), Err(WidgetAccessError::RetiredMount));
+        assert_eq!(tree.children(root), [tree.resolve_widget(&sibling).unwrap()]);
+        let removed = tree.drain_pending_removals();
+        assert_eq!(removed.len(), 4, "frame, body Flex, prior leaf and failed leaf");
+        assert_eq!(removed.iter().collect::<HashSet<_>>().len(), 4);
+        let mut live = 0;
+        tree.for_each_node_in_stable_order(|_| live += 1);
+        assert_eq!(live, 2, "only the original root and sibling remain");
+    }
+
+    #[test]
+    fn modal_frame_uses_the_existing_phase_and_parent_admission_before_installation() {
+        let mut tree = WidgetTree::new();
+        let root = tree.create_root(Box::new(Flex::column()), None, 0);
+        let missing = NodeId(usize::MAX);
+        let before = tree.structure_generation();
+        {
+            let _phase = LayoutAuthorityGuard::enter();
+            assert!(matches!(mount(&mut tree, missing, modal_frame("Denied", widget(Label::new("body")))), Err(MountError::WrongPhase)));
+        }
+        assert!(
+            matches!(mount(&mut tree, missing, modal_frame("Missing", widget(Label::new("body")))), Err(MountError::ParentMissing { parent }) if parent == missing)
+        );
+        assert_eq!(tree.structure_generation(), before);
+        assert!(tree.children(root).is_empty());
+    }
+}

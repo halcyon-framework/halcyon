@@ -20,7 +20,7 @@ use crate::{
         scroll_container::ScrollContainer,
         text_engine::TextEngine,
         theme::Theme,
-        widget_tree::{ComboPopupInputGeometry, OverlayHitEntry, OverlayHitRegion, WidgetTree},
+        widget_tree::{ComboPopupInputGeometry, OverlayHitEntry, OverlayHitRegion, WidgetHandle, WidgetTree},
     },
     engines::cell_mechanics::CompositeChoiceOwner,
     model::{
@@ -2302,6 +2302,16 @@ impl<'a> EventContext<'a> {
     /// entered and on_capture_enter is called.
     pub fn redirect_focus(&mut self, target: TreeWidgetId) {
         self.focus_redirect = Some(target);
+    }
+
+    pub(crate) fn redirect_focus_to<W: Widget>(&mut self, target: &WidgetHandle<W>) -> bool {
+        // NOTE: Event access is ephemeral; resolving the concrete mount never adopts a replacement at its old node.
+        let Some(tree) = (unsafe { self.tree.as_ref() }) else { return false };
+        let Ok(node) = tree.resolve_widget(target) else { return false };
+        let Some(owner) = tree.widget_id_for_node(node) else { return false };
+
+        self.redirect_focus(owner);
+        true
     }
 
     pub fn focus_redirect(&self) -> Option<TreeWidgetId> {

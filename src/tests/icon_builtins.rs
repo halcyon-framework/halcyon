@@ -5,7 +5,7 @@ use crate::core::{
 use std::collections::HashSet;
 
 // Expected public inventory, in registry order.
-const BUILTIN_IDS: [IconId; 23] = [
+const BUILTIN_IDS: [IconId; 24] = [
     IconId::CLOSE,
     IconId::CHEVRON_RIGHT,
     IconId::CHEVRON_DOWN,
@@ -29,6 +29,7 @@ const BUILTIN_IDS: [IconId; 23] = [
     IconId::CHEVRON_LEFT,
     IconId::SUN,
     IconId::MOON,
+    IconId::TRASH,
 ];
 
 #[test]

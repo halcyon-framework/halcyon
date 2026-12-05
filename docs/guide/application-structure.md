@@ -217,6 +217,27 @@ handles. Both retain their existing providers, finite-viewport realization,
 resident editors and scroll coordination. This additive adapter is also absent
 from the published `0.274.0-beta` crate; direct construction remains available.
 
+### Shared modal presentation in current source
+
+The unreleased [`modal_frame`](../../src/core/composition.rs) recipe supplies a
+compact neutral surface and heading around one ordinary body, returning that body's typed
+output. It does not open a modal: the existing Screen/modal owner still controls
+lifetime, dismissal, initial focus and restoration. TODO's
+[`NewTask`](../../examples/todo/screens/overlays.rs) uses it with real inputs,
+typed form values, validation and Cancel/Create Buttons.
+
+Dialog and NewTask use actual ordinary Button widgets for their actions, including
+the enclosing Theme's material, typography, states and focus. The frame supplies
+the compact surface and layout; it does not select another button skin.
+
+[`Dialog`](../../src/widgets/dialog.rs) shares that presentation and accepts an
+explicit registry header icon. `with_destructive_button(key)` requires one exact
+configured key; it returns `DialogAppearanceError::UnknownButtonKey` or
+`AmbiguousButtonKey` for zero or duplicate matches. A destructive role changes
+dialog-level emphasis such as the leading icon tint. TODO explicitly marks Delete and keeps Cancel as the default
+Enter result. These additions are current-source APIs, absent from published
+`0.274.0-beta`.
+
 Use the existing tree's structural boundary for installation/removal, and
 typed scoped access for later projection. Recipes are consumed once; dropping
 their outputs does not unmount anything. A returned installation error removes

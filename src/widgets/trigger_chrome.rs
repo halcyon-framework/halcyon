@@ -13,6 +13,7 @@ use crate::core::{
     icon::{IconId, IconSize},
     math::RectF,
     paint::LAYER_CONTENT,
+    text_engine::compute_control_text_baseline_y,
     widget::PaintContext,
 };
 
@@ -54,12 +55,14 @@ pub fn paint_trigger_chrome(cx: &mut PaintContext, rect: RectF, label: &str, fla
     // Label text
     let label_run = cx.text_engine.shape(label, font_size);
     let label_x = rect.x + padding_x;
-    let label_y = rect.y + (rect.height - label_run.height) / 2.0;
+    // NOTE: Control captions share Button's glyph baseline; a shaped run's height may include line gap.
+    let metrics = cx.text_engine.font_metrics(font_size);
+    let baseline_y = rect.y + compute_control_text_baseline_y(rect.height, metrics.ascent, metrics.descent, cx.theme.typography.baseline_offset);
+    let label_y = baseline_y - metrics.ascent;
     let caret_width = if adornments.caret { IconSize::S.logical_px() + padding_x * 2.0 } else { 0.0 };
     cx.scene
         .begin_clip(RectF::new(rect.x, rect.y, (rect.width - caret_width).max(0.0), rect.height), None);
-    cx.scene
-        .push_text_with_backgrounds(&label_run, label_x, label_y, content_color, vec![], LAYER_CONTENT + 2, None);
+    cx.text_engine.draw(&label_run, label_x, label_y, content_color, LAYER_CONTENT + 2, cx.scene);
     cx.scene.end_clip();
 
     // Caret adornment

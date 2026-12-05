@@ -2,10 +2,10 @@ use super::super::model::{Planner, ProjectId, SortField, Task, TaskId};
 use halcyon::{
     core::{
         app::{Screen, ScreenContext, ScreenFrameContext},
-        composition::{build, flex, mount, widget},
+        composition::{build, flex, modal_frame, widget},
         event::FusedInputEvent,
         icon::IconId,
-        layout::{Alignment, EdgeInsets, FlexParams},
+        layout::{Alignment, FlexParams},
         math::Point,
         widget_tree::WidgetHandle,
     },
@@ -25,7 +25,6 @@ use halcyon::{
         dialog::{Dialog, DialogButton, DialogConfig},
         dropdown_menu::DropdownMenu,
         fixed_spacer::FixedSpacer,
-        panel::Panel,
         tabular_view::intents::SortDirection,
     },
 };
@@ -464,7 +463,7 @@ impl PlannerMenu {
 pub(super) fn confirm_delete(cx: &mut ScreenContext<'_>, label: String, multiple: bool) -> DialogHandle {
     let handle = DialogHandle::new();
 
-    cx.nav_open_modal(Box::new(Dialog::new(
+    let dialog = Dialog::new(
         DialogConfig {
             title:                    if multiple { "Delete tasks?" } else { "Delete task?" }.into(),
             body:                     format!("Delete {label} from this planner?"),
@@ -486,7 +485,12 @@ pub(super) fn confirm_delete(cx: &mut ScreenContext<'_>, label: String, multiple
             dismiss_on_outside_click: true,
         },
         handle.clone(),
-    )));
+    )
+    .with_header_icon(IconId::TRASH)
+    // NOTE: This adjacent configuration declares exactly one immutable "delete" key.
+    .with_destructive_button("delete")
+    .expect("TODO delete confirmation appearance");
+    cx.nav_open_modal(Box::new(dialog));
 
     handle
 }
@@ -563,97 +567,62 @@ impl Screen for NewTask {
             }
         });
 
-        let panel = cx
-            .mount(flex(
-                Flex::column().with_padding(EdgeInsets::all(12.0)),
-                build(|root| {
-                    root.mount(widget(FixedSpacer::vertical(0.0)).with_flex(FlexParams::flexible(1.0)))?;
-
-                    let ((), panel, ()) = root.mount(flex(
-                        Flex::row(),
-                        (
-                            widget(FixedSpacer::horizontal(0.0)).with_flex(FlexParams::flexible(1.0)),
-                            widget(Flex::column()).with_flex(FlexParams::new(0.0, 1.0, 360.0)).capture(),
-                            widget(FixedSpacer::horizontal(0.0)).with_flex(FlexParams::flexible(1.0)),
-                        ),
-                    ))?;
-
-                    root.mount(widget(FixedSpacer::vertical(0.0)).with_flex(FlexParams::flexible(1.0)))?;
-
-                    Ok(panel)
-                }),
-            ))
-            .expect("TODO new-task modal layout");
-        let tree = &mut *cx.tree;
-        let panel = tree.resolve_widget(&panel).expect("new modal panel construction root");
         let error_color = cx.app.theme.colors.semantic.error;
         let action = Rc::clone(&self.action);
 
-        let (form, fields) = mount(
-            tree,
-            panel,
-            flex(
-                Flex::column().with_align_items(Alignment::Stretch).with_spacing(12.0),
-                build(|form| {
-                    form.mount(widget(Label::new("New task").with_size(18.0)))?;
+        let fields = cx
+            .mount(
+                modal_frame(
+                    "New task",
+                    flex(
+                        Flex::column().with_align_items(Alignment::Stretch).with_spacing(16.0),
+                        build(|form| {
+                            let fields = form.mount(flex(
+                                Flex::column().with_align_items(Alignment::Stretch).with_spacing(8.0),
+                                build(|fields| {
+                                    let ((), name) = fields.mount(flex(
+                                        Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
+                                        (widget(Label::new("Task name")), widget(name).capture()),
+                                    ))?;
 
-                    let fields = form.mount(flex(
-                        Flex::column().with_align_items(Alignment::Stretch).with_spacing(8.0),
-                        build(|fields| {
-                            let ((), name) = fields.mount(flex(
-                                Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
-                                (widget(Label::new("Task name")), widget(name).capture()),
+                                    fields.mount(flex(
+                                        Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
+                                        (widget(Label::new("Project")), widget(project)),
+                                    ))?;
+
+                                    let error = fields.mount(
+                                        widget(Label::new("").with_size(12.0).with_color(error_color))
+                                            .with_flex(FlexParams::fixed(18.0))
+                                            .capture(),
+                                    )?;
+
+                                    Ok(NewTaskFields { name, error })
+                                }),
                             ))?;
 
-                            fields.mount(flex(
-                                Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
-                                (widget(Label::new("Project")), widget(project)),
+                            form.mount(flex(
+                                Flex::row().with_align_items(Alignment::Center).with_spacing(8.0),
+                                build(|buttons| {
+                                    buttons.mount(widget(FixedSpacer::horizontal(0.0)).with_flex(FlexParams::flexible(1.0)))?;
+
+                                    for (title, next) in [("Cancel", FormAction::Cancel), ("Create", FormAction::Create)] {
+                                        let action = Rc::clone(&action);
+                                        buttons.mount(widget(Button::with_text(title).on_click(move || action.set(Some(next)))))?;
+                                    }
+
+                                    Ok(())
+                                }),
                             ))?;
 
-                            let error = fields.mount(
-                                widget(Label::new("").with_size(12.0).with_color(error_color))
-                                    .with_flex(FlexParams::fixed(18.0))
-                                    .capture(),
-                            )?;
-
-                            Ok(NewTaskFields { name, error })
+                            Ok(fields)
                         }),
-                    ))?;
-
-                    form.mount(flex(
-                        Flex::row().with_align_items(Alignment::Center).with_spacing(8.0),
-                        build(|buttons| {
-                            buttons.mount(widget(FixedSpacer::horizontal(0.0)).with_flex(FlexParams::flexible(1.0)))?;
-
-                            for (title, next) in [("Cancel", FormAction::Cancel), ("Create", FormAction::Create)] {
-                                let action = Rc::clone(&action);
-                                buttons.mount(widget(Button::with_text(title).on_click(move || action.set(Some(next)))))?;
-                            }
-
-                            Ok(())
-                        }),
-                    ))?;
-
-                    Ok(fields)
-                }),
+                    ),
+                )
+                .with_header_icon(IconId::PLUS),
             )
-            .capture(),
-        )
-        .expect("TODO new-task form");
+            .expect("TODO new-task form");
 
-        // Panel receives its real installed content before layout. The temporary
-        // construction handle above is retired and never reused as a successor.
-        let content = tree.resolve_widget(&form).expect("new modal form content");
-        tree.replace_widget_only(
-            panel,
-            Box::new(
-                Panel::new(content)
-                    .with_padding(16.0)
-                    .with_background(cx.app.theme.colors.surfaces.level3)
-                    .with_border(cx.app.theme.colors.borders.strong, cx.app.theme.borders.b1),
-            ),
-        );
-
+        let tree = &mut *cx.tree;
         if self.form.is_none() {
             let name = tree.resolve_widget(&fields.name).expect("new task initial focus");
             tree.defer_focus_sequence([name]);
@@ -1228,5 +1197,225 @@ mod tests {
                 assert!(ids.contains(&(240 + (field_index * 2 + direction_index) as MenuItemId)));
             }
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn new_task_ordinary_buttons_follow_theme_without_replacing_form_or_losing_draft_focus() {
+        use halcyon::{
+            core::{
+                app::{UiThreadConfig, spawn_ui_thread},
+                appearance::{AppearanceConfigurationOwner, ResolvedButtonAppearance},
+                event::{KeyCode, KeyState, Modifiers, PhysicalKeyCode, RawInputEvent, WindowId},
+                layout::Constraints,
+                math::Size,
+                scene::SceneSwapchain,
+                widget_tree::{NodeId, WidgetTree},
+            },
+            platform::font_manager_text_engine::FontManagerTextEngine,
+            widgets::screen_host::ScreenHost,
+        };
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+
+        #[derive(Debug)]
+        struct Observation {
+            name_handle: WidgetHandle<TextField>,
+            buttons:     [WidgetHandle<Button>; 2],
+            appearance:  [ResolvedButtonAppearance; 2],
+            name:        String,
+            settled:     String,
+            topology:    Vec<(NodeId, Option<NodeId>)>,
+        }
+
+        struct ObservedModal {
+            modal:    NewTask,
+            buttons:  Option<[WidgetHandle<Button>; 2]>,
+            outgoing: mpsc::Sender<Observation>,
+        }
+
+        impl Screen for ObservedModal {
+            fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+                self.modal.mount(cx);
+
+                // NOTE: Test-only discovery captures the actual ordinary controls; it supplies no appearance or lifecycle behavior.
+                let buttons: Vec<_> = cx
+                    .tree
+                    .iter_nodes()
+                    .filter_map(|(node, _)| cx.tree.widget_handle::<Button>(node).ok())
+                    .collect();
+                self.buttons = Some(["Cancel", "Create"].map(|caption| {
+                    buttons
+                        .iter()
+                        .find(|handle| cx.tree.read_widget(handle, |button| button.text.as_deref() == Some(caption)).unwrap())
+                        .unwrap()
+                        .clone()
+                }));
+            }
+
+            fn mark_rebuild(&mut self) {
+                self.modal.mark_rebuild();
+            }
+
+            fn take_rebuild_flag(&mut self) -> bool {
+                self.modal.take_rebuild_flag()
+            }
+
+            fn handle_input(&mut self, event: &FusedInputEvent, cx: &mut ScreenContext<'_>) -> bool {
+                if matches!(event, FusedInputEvent::KeyDown { key_code: KeyCode::F9, .. }) {
+                    // This owner witness changes the real AppContext; native/OS theme delivery is not simulated or claimed.
+                    cx.app.set_theme(super::super::super::todo_theme(true));
+                    return true;
+                }
+                self.modal.handle_input(event, cx)
+            }
+
+            fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
+                self.modal.flush_pending_actions(cx);
+            }
+
+            fn update(&mut self, tree: &mut WidgetTree) {
+                self.modal.update(tree);
+                let (Some(form), Some(buttons)) = (&self.modal.form, &self.buttons) else {
+                    return;
+                };
+                let appearance = buttons
+                    .each_ref()
+                    .map(|handle| tree.read_widget(handle, |button| button.resolved_appearance().ok().cloned()).unwrap());
+                let [Some(cancel), Some(create)] = appearance else { return };
+
+                self.outgoing
+                    .send(Observation {
+                        name_handle: form.fields.name.clone(),
+                        buttons:     buttons.clone(),
+                        appearance:  [cancel, create],
+                        name:        tree.read_widget(&form.fields.name, |field| field.text().to_owned()).unwrap(),
+                        settled:     self.modal.name.clone(),
+                        topology:    tree.iter_nodes().map(|(node, widget)| (node, widget.parent())).collect(),
+                    })
+                    .unwrap();
+            }
+        }
+
+        struct Root(Option<mpsc::Sender<Observation>>);
+        impl Screen for Root {
+            fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+                cx.mount(widget(Label::new("Underlying screen"))).unwrap();
+            }
+
+            fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
+                let model = Rc::new(RefCell::new(Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap())));
+                cx.nav_open_modal(Box::new(ObservedModal {
+                    modal:    NewTask::new(model, |_| {}),
+                    buttons:  None,
+                    outgoing: self.0.take().unwrap(),
+                }));
+            }
+
+            fn take_rebuild_flag(&mut self) -> bool {
+                false
+            }
+        }
+
+        struct Worker {
+            input:  Option<mpsc::Sender<RawInputEvent>>,
+            thread: Option<std::thread::JoinHandle<()>>,
+        }
+        impl Drop for Worker {
+            fn drop(&mut self) {
+                drop(self.input.take());
+                if let Some(thread) = self.thread.take() {
+                    if let Err(error) = thread.join() {
+                        eprintln!("modal owner worker failed: {error:?}");
+                    }
+                }
+            }
+        }
+
+        let scenes = SceneSwapchain::new();
+        let (input, events) = mpsc::channel();
+        let (outgoing, observed) = mpsc::channel();
+        let mut config = UiThreadConfig::new(
+            super::super::super::todo_theme(false),
+            Box::new(FontManagerTextEngine::new_with_system_ui()),
+            Constraints::tight(Size::new(390.0, 660.0)),
+        );
+        config.initial_screen = Some(Box::new(move || Box::new(Root(Some(outgoing)))));
+        let thread = spawn_ui_thread(
+            config,
+            || {
+                let mut tree = WidgetTree::new();
+                let root = tree.create_root(Box::new(ScreenHost::new()), None, 0);
+                (tree, root)
+            },
+            events,
+            scenes,
+        );
+        let mut worker = Worker {
+            input:  Some(input),
+            thread: Some(thread),
+        };
+        let wait = |predicate: &dyn Fn(&Observation) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let state = observed
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .expect("ordinary modal owner publication");
+                if predicate(&state) {
+                    return state;
+                }
+            }
+        };
+        let first = wait(&|_| true);
+        let send = |event| worker.input.as_ref().unwrap().send(event).unwrap();
+
+        send(RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            text:      "Retained draft".into(),
+            modifiers: Modifiers::default(),
+        });
+        let draft = wait(&|s| s.name == "Retained draft" && s.settled == "Retained draft");
+        assert_eq!(draft.name_handle, first.name_handle);
+        assert_eq!(draft.buttons, first.buttons);
+
+        for state in [KeyState::Down, KeyState::Up] {
+            send(RawInputEvent::Key {
+                window_id: WindowId::PRIMARY,
+                time: Instant::now(),
+                key_code: KeyCode::F9,
+                physical_key: PhysicalKeyCode::Unknown,
+                reservation: None,
+                state,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            });
+        }
+        let expected = super::super::super::todo_theme(true).colors.typography.primary;
+        let dark = wait(&|s| s.appearance.iter().all(|appearance| appearance.content_color() == expected));
+        assert_eq!(dark.name_handle, first.name_handle);
+        assert_eq!(dark.buttons, first.buttons);
+        assert_eq!(dark.topology, first.topology);
+        assert_eq!((dark.name.as_str(), dark.settled.as_str()), ("Retained draft", "Retained draft"));
+        for appearance in &dark.appearance {
+            assert_eq!(appearance.request().configuration.owner, AppearanceConfigurationOwner::Framework);
+            assert_eq!(appearance.request().configuration.generation, 0, "the form owns no prepared appearance generation");
+        }
+        assert_ne!(dark.appearance[0].content_color(), first.appearance[0].content_color());
+
+        send(RawInputEvent::TextInput {
+            window_id: WindowId::PRIMARY,
+            time:      Instant::now(),
+            text:      " kept focus".into(),
+            modifiers: Modifiers::default(),
+        });
+        let retained = wait(&|s| s.name == "Retained draft kept focus" && s.settled == "Retained draft kept focus");
+        assert_eq!(retained.name_handle, first.name_handle);
+        assert_eq!(retained.buttons, first.buttons);
+        assert_eq!(retained.topology, first.topology);
+        drop(worker.input.take());
+        worker.thread.take().unwrap().join().unwrap();
     }
 }

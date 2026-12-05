@@ -358,6 +358,18 @@ fn def_moon() -> IconDefinition {
         .build(IconId::MOON, "moon", IconRole::Action, IconRenderMode::Fill)
 }
 
+fn def_trash() -> IconDefinition {
+    IconBuilder::new(24.0)
+        .polyline(&[(6.0, 8.0), (7.5, 20.0), (16.5, 20.0), (18.0, 8.0)], 1.5)
+        .layer(LayerRole::Base)
+        .line(4.0, 6.0, 20.0, 6.0, 1.5)
+        .polyline(&[(9.0, 6.0), (9.0, 3.5), (15.0, 3.5), (15.0, 6.0)], 1.5)
+        .layer(LayerRole::Base)
+        .line(10.0, 10.0, 10.0, 17.0, 1.5)
+        .line(14.0, 10.0, 14.0, 17.0, 1.5)
+        .build(IconId::TRASH, "trash", IconRole::Action, IconRenderMode::Stroke)
+}
+
 /// Construct the registry of built-in icons.
 /// Called once at startup; the backing slice is leaked for `&'static` lifetime.
 pub fn builtin_registry() -> IconRegistry {
@@ -385,6 +397,7 @@ pub fn builtin_registry() -> IconRegistry {
         def_chevron_left(),
         def_sun(),
         def_moon(),
+        def_trash(),
     ]));
     IconRegistry::new(defs)
 }
@@ -393,6 +406,19 @@ pub fn builtin_registry() -> IconRegistry {
 mod tests {
     use super::*;
     use crate::renderer::path::PathCommand;
+
+    #[test]
+    fn modal_trash_has_stable_action_identity_and_valid_geometry() {
+        let registry = builtin_registry();
+        let icon = registry.get(IconId::TRASH).unwrap();
+        assert_eq!(IconId::TRASH, IconId(24));
+        assert_eq!(icon.name, "trash");
+        assert_eq!(icon.role, IconRole::Action);
+        assert_eq!(icon.default_mode, IconRenderMode::Stroke);
+        assert_eq!((icon.viewbox_width, icon.viewbox_height), (24.0, 24.0));
+        validate_icon(icon).unwrap();
+        assert!(icon.layers.iter().all(|layer| !layer.path.commands.is_empty()));
+    }
 
     #[test]
     fn menu_chevron_left_has_stable_identity_and_valid_mirrored_geometry() {

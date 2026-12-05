@@ -296,7 +296,7 @@ shall use the same refined monochrome outline family. Keep the 24 x 24
 viewbox, stable SUN/MOON identities, Base layer color, the existing
 14-logical-pixel trigger size and actual-theme color resolution. Use
 2.0 viewbox units of stroke width (7/6 logical px at the trigger size).
-Do not enlarge or alter the trigger allocation.
+Icon artwork does not alter the trigger allocation. The separately governed trigger height follows "Trigger height alignment with ordinary Button (2026-12-05)" below.
 
 Use the existing IconBuilder::arc_stroke primitive, which emits cubic
 Bezier segments, not a sampled polygon. Use separate simple filled arc
@@ -335,3 +335,44 @@ Check the real TODO trigger in both themes. Replace obsolete
 polygon-specific test expectations with the new geometry, not weaker
 ink-only tests. This is the selected optical reference; do not
 substitute other proportions or broaden the icon inventory.
+
+## Trigger caption baseline alignment (2026-12-05)
+
+**Status: Binding, scoped visual correction.** Ordinary and opted SdfV3 DropdownMenu text triggers, including the descriptive text fallback of an unavailable icon, use the same control-caption baseline as ordinary Button.
+
+For the actual displayed font size, obtain the current TextEngine ascent/descent and compute:
+
+```text
+baseline_y = rect.y + compute_control_text_baseline_y(
+    rect.height, ascent, descent, theme.typography.baseline_offset
+)
+caption_origin_y = baseline_y - ascent
+```
+
+Use the ordinary TextEngine drawing path with this origin. If icon fallback has reduced the font size to fit, use metrics for that actual reduced size. Centering a caption by ShapedText::height/run.height/line-height or an application-specific pixel offset is not an admitted substitute.
+
+Apart from the separately governed trigger height alignment below, preserve the allocated control/hit rectangle, natural trigger height, horizontal label/caret compartments, seam and centered vector icon, clips, explicit Z, material publication, focus/capture, enabledness and action/menu behavior. This caption correction changes text placement only. The existing pure TriggerChrome helper follows this same scoped caption rule when consumed by DropdownMenu; no global adoption of Draft HAL-104/225 or renderer/font/rasterizer redesign is implied.
+
+Qualification compares real ordinary Button and DropdownMenu caption baselines at equal control geometry under the same typography, with a nonzero Theme baseline offset, ordinary and SDF paths, enabled/disabled projection and fitted descriptive fallback. Actual current native and headed Web TODO output must show Actions/Sort aligned within their triggers and consistently with New task; do not simulate alignment by moving the toolbar or caret.
+
+## Trigger height alignment with ordinary Button (2026-12-05)
+
+**Status: Binding, scoped layout correction.** Under the same current Theme, TextEngine and vertical constraints, ordinary and SdfV3 DropdownMenu triggers use the natural height of a standard text Button with no instance padding or typography override. This replaces the fixed 30-logical-unit trigger height and the earlier clauses preserving that allocation; it does not change ordinary Button sizing.
+
+During DropdownMenu layout, obtain font metrics at the current theme.typography.font_size and compute:
+
+```text
+content_height = compute_control_line_height(
+    theme.typography.line_height, metrics, theme.typography.baseline_offset
+)
+natural_height = content_height + 2 * theme.geometry.button.padding_y
+height = natural_height.min(constraints.max_height).max(constraints.min_height)
+```
+
+Reuse the existing pure control-line-height helper and Theme metric values directly. Do not resolve DropdownMenu through BUTTON_BODY or ButtonAppearanceContract, construct a Button, invent Button facts, add a second metric schema, or infer height from paint. Do not substitute theme.geometry.button.height, a replacement fixed constant, or an application-specific height override for actual text metrics.
+
+Preserve existing text-trigger width negotiation. For the icon-only trigger, the preferred width is the resolved height above, bounded by the existing horizontal constraints; it remains square wherever those constraints permit. Preserve the existing vector icon size and clipping, descriptive fallback, horizontal label/caret partition, seam, local Z and caption baseline rule. Layout remains the sole geometry owner. Paint, hit testing, material requests and popup anchoring consume the resulting actual trigger rectangle without independent offsets or enlarged hit regions.
+
+Enabledness, hover, open state, focus, capture and material availability do not select a different height. Retain all action emission, menu navigation, dismissal, ownership and retained-lifetime behavior. Theme metrics and parent constraints remain authoritative; this clause adopts no general density policy or Draft/Proposed HAL-091/094/096B/104/225 contract.
+
+Qualification must compare actual ordinary Button and DropdownMenu layout results and aligned bounds in the same centered toolbar, including text and icon triggers, ordinary/SdfV3 selection, current Light/Dark themes, existing density variants, changed actual font metrics/nonzero baseline offset and constrained heights. Tests must exercise real layout rather than assign identical paint rectangles. Current native and headed-Web TODO output must visibly align New task, Actions, Sort and the theme trigger in the normal toolbar while their existing menu and Button behavior remains usable. Preserve and identify earlier caption-only evidence as evidence of its original inputs.
