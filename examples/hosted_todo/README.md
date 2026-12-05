@@ -44,7 +44,9 @@ TODO module; it contains no separate model or UI.
 The complete parent is [hosted_todo.rs](../hosted_todo.rs). Its unit-returning
 `mount` installs one enclosing root, header and allocated frame, then reborrows
 the existing App/tree into a `ScreenFrameContext` for `TodoScreen::mount`.
-TODO's existing legacy build bridge constructs its own root inside that frame.
+The parent uses ordinary construction recipes and resolves its captured content
+frame only for that immediate child mount. TODO implements `mount` directly and
+constructs its own root inside the frame, without a legacy build placeholder.
 Only the parent is registered with AppRoot.
 
 | Forwarded hooks | Purpose |

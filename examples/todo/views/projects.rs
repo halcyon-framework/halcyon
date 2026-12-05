@@ -1,11 +1,17 @@
 use super::super::model::{ProjectGroup, ProjectId, ProjectScope};
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::engines::hierarchical::NodeMeta;
-use halcyon::widgets::scroll_area::ScrollArea;
-use halcyon::widgets::tabular_view::column::{Column, ColumnId, ColumnModel};
-use halcyon::widgets::tree_view::TreeView;
-
-use super::mount_scroll;
+use halcyon::{
+    core::{
+        composition::{mount, widget},
+        layout::FlexParams,
+        widget_tree::{NodeId, WidgetHandle, WidgetTree},
+    },
+    engines::hierarchical::NodeMeta,
+    widgets::{
+        scroll_area::ScrollArea,
+        tabular_view::column::{Column, ColumnId, ColumnModel},
+        tree_view::TreeView,
+    },
+};
 
 const NAME: ColumnId = ColumnId::from_raw(1);
 const NODES: [(u64, Option<usize>, ProjectScope); 10] = [
@@ -22,13 +28,10 @@ const NODES: [(u64, Option<usize>, ProjectScope); 10] = [
 ];
 
 pub(crate) fn scope_for_node(id: u64) -> Option<ProjectScope> {
-    NODES
-        .iter()
-        .find(|(node, _, _)| *node == id)
-        .map(|(_, _, scope)| *scope)
+    NODES.iter().find(|(node, _, _)| *node == id).map(|(_, _, scope)| *scope)
 }
 
-pub(crate) fn mount_projects(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
+pub(crate) fn mount_projects(tree: &mut WidgetTree, parent: NodeId) -> WidgetHandle<TreeView> {
     let mut projects = TreeView::new();
     let nodes = NODES
         .into_iter()
@@ -49,11 +52,7 @@ pub(crate) fn mount_projects(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
         .collect();
     projects.set_tree_data(nodes);
     let mut columns = ColumnModel::new();
-    columns.push(
-        Column::with_id(NAME, 142.0)
-            .with_min_width(142.0)
-            .with_flex(1.0),
-    );
+    columns.push(Column::with_id(NAME, 142.0).with_min_width(142.0).with_flex(1.0));
     projects.set_columns(columns);
     projects.set_tree_column(NAME);
     projects.set_column_title(NAME, "Project");
@@ -69,8 +68,15 @@ pub(crate) fn mount_projects(tree: &mut WidgetTree, parent: NodeId) -> NodeId {
         .with_content_owned_vertical_translation();
     let body = projects.create_body_widget();
     let footer = projects.create_footer_widget();
-    let root = tree.add_child(parent, Box::new(projects), None, 0);
-    mount_scroll(tree, root, scroll, Box::new(body));
-    tree.add_child(root, Box::new(footer), None, 0);
+    let root = mount(tree, parent, widget(projects).with_flex(FlexParams::flexible(1.0)).capture()).expect("TODO project tree");
+    let parent = tree.resolve_widget(&root).expect("new project tree");
+    let scroll = mount(tree, parent, widget(scroll).capture()).expect("TODO project viewport");
+    let viewport = tree.resolve_widget(&scroll).expect("new project viewport");
+    let body = mount(tree, viewport, widget(body).capture()).expect("TODO project body");
+    let content = tree.resolve_widget(&body).expect("new project body");
+    // Complete the existing single-assignment ScrollArea role before first layout.
+    tree.update_widget(&scroll, |scroll, _| scroll.wire_content(content))
+        .expect("project viewport wiring");
+    mount(tree, parent, widget(footer)).expect("TODO project footer");
     root
 }

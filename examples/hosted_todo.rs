@@ -5,15 +5,18 @@
 #[path = "todo/main.rs"]
 mod todo;
 
-use halcyon::core::app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext};
-use halcyon::core::event::FusedInputEvent;
-use halcyon::core::layout::{Alignment, EdgeInsets, FlexParams};
-use halcyon::core::widget_tree::WidgetTree;
-use halcyon::prelude::{Flex, Label};
-use halcyon::runtime::actions::{
-    ActionClaim, ActionDefinition, ActionId, ActionOutcome, ActionRequest, ActionSubject,
+use halcyon::{
+    core::{
+        app::{App, AppConfig, Screen, ScreenContext, ScreenFrameContext},
+        composition::{flex, widget},
+        event::FusedInputEvent,
+        layout::{Alignment, EdgeInsets, FlexParams},
+        widget_tree::WidgetTree,
+    },
+    prelude::{Flex, Label},
+    runtime::actions::{ActionClaim, ActionDefinition, ActionId, ActionOutcome, ActionRequest, ActionSubject},
+    widgets::screen_host::ScreenHost,
 };
-use halcyon::widgets::screen_host::ScreenHost;
 
 fn main() {
     run();
@@ -33,40 +36,29 @@ pub struct HostedTodo {
 
 impl HostedTodo {
     pub fn new() -> Self {
-        Self {
-            todo: todo::TodoScreen::new(),
-        }
+        Self { todo: todo::TodoScreen::new() }
     }
 }
 
 impl Screen for HostedTodo {
     // The parent owns placement; the child owns everything within its frame.
     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
-        let root = cx.mount_child(Box::new(
-            Flex::column().with_align_items(Alignment::Stretch),
-        ));
-        let header = cx.tree.add_child(
-            root,
-            Box::new(Flex::row().with_padding(EdgeInsets::all(10.0))),
-            None,
-            0,
-        );
-        cx.tree.set_flex(header, FlexParams::fixed(44.0));
-        cx.tree.add_child(
-            header,
-            Box::new(Label::new("Workspace").with_size(20.0)),
-            None,
-            0,
-        );
+        let (_, content) = cx
+            .mount(flex(
+                Flex::column().with_align_items(Alignment::Stretch),
+                (
+                    flex(Flex::row().with_padding(EdgeInsets::all(10.0)), (widget(Label::new("Workspace").with_size(20.0)),))
+                        .with_flex(FlexParams::fixed(44.0)),
+                    widget(ScreenHost::new()).with_flex(FlexParams::flexible(1.0)).capture(),
+                ),
+            ))
+            .expect("hosted TODO header and content frame");
         // This ordinary allocation widget passes the final tight frame to TODO;
         // it adds no App registration and does not inspect the child's root.
-        let content = cx
-            .tree
-            .add_child(root, Box::new(ScreenHost::new()), None, 0);
-        cx.tree.set_flex(content, FlexParams::flexible(1.0));
+        let content = cx.tree.resolve_widget(&content).expect("new hosted TODO content frame");
         self.todo.mount(&mut ScreenFrameContext {
-            app: &mut *cx.app,
-            tree: &mut *cx.tree,
+            app:         &mut *cx.app,
+            tree:        &mut *cx.tree,
             parent_node: content,
         });
     }
@@ -109,37 +101,19 @@ impl Screen for HostedTodo {
         self.todo.default_action_request(id)
     }
 
-    fn evaluate_action(
-        &self,
-        request: &ActionRequest,
-        subject: Option<&ActionSubject>,
-    ) -> ActionClaim {
+    fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
         self.todo.evaluate_action(request, subject)
     }
 
-    fn execute_action(
-        &mut self,
-        cx: &mut ScreenContext<'_>,
-        request: &ActionRequest,
-        subject: &ActionSubject,
-    ) -> ActionOutcome {
+    fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
         self.todo.execute_action(cx, request, subject)
     }
 
-    fn evaluate_action_confirmation(
-        &self,
-        request: &ActionRequest,
-        subject: &ActionSubject,
-    ) -> ActionClaim {
+    fn evaluate_action_confirmation(&self, request: &ActionRequest, subject: &ActionSubject) -> ActionClaim {
         self.todo.evaluate_action_confirmation(request, subject)
     }
 
-    fn complete_action(
-        &mut self,
-        cx: &mut ScreenContext<'_>,
-        request: &ActionRequest,
-        subject: &ActionSubject,
-    ) -> ActionOutcome {
+    fn complete_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
         self.todo.complete_action(cx, request, subject)
     }
 }

@@ -1,0 +1,8 @@
+edition = "2024"
+max_width = 160
+attr_fn_like_width = 160
+fn_call_width = 160
+match_arm_blocks = false
+imports_granularity = "Crate"
+single_line_if_else_max_width = 160
+struct_field_align_threshold = 160

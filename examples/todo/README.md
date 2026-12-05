@@ -31,12 +31,16 @@ todo/
 │   └── overlays.rs
 └── views/
     ├── mod.rs
+    ├── toolbar.rs
+    ├── footer.rs
     ├── projects.rs
     ├── tasks.rs
     └── inspector.rs
 ```
 
-`app.rs` creates the standalone App and theme. `TodoScreen` mounts and updates the retained UI. The model owns stable TaskId/ProjectId identities, civil dates, filters, drafts and commands. The task adapter is the sole confirmed row-order authority. The custom cell painter consumes prepared presentation facts; real Checkbox, Choice and DateTimePicker controls own cell input. Completed table dates show a read-only Completed caption. The form retains the actual date and disables its date picker while the displayed task or draft is completed; reopening restores date editing. The ordinary task form edits a per-task draft; Apply publishes valid changes, Cancel restores committed values. Data is discarded on exit.
+`app.rs` creates the standalone App and theme. `TodoScreen::mount` composes the retained UI; the Screen has no dummy Widget or legacy `build` override. The [toolbar](views/toolbar.rs) owns Search and its binder, and the [footer](views/footer.rs) owns its eight typed output handles and local projection. Projects, the task table and the inspector remain separate view owners. Ordinary Widget/Flex subtrees use consumed recipes; the existing specialized owners still wire TreeView, ScrollArea, GroupBox, Panel and SplitPane roles explicitly before layout.
+
+The model owns stable TaskId/ProjectId identities, civil dates, filters, drafts and commands. The task adapter is the sole confirmed row-order authority. The custom cell painter consumes prepared presentation facts; real Checkbox, Choice and DateTimePicker controls own cell input. Completed table dates show a read-only Completed caption. The form retains the actual date and disables its date picker while the displayed task or draft is completed; reopening restores date editing. The ordinary task form edits a per-task draft; Apply publishes valid changes, Cancel restores committed values. Data is discarded on exit.
 
 Double-click a task or press Enter on the focused row to open its inspector. The form stays on that task while selection and focus move. Actions follows the focused task, and a row context menu uses its captured selection. Ordinary row Escape closes the inspector after editor and popup handling. Filtering out its task also closes it. Both paths preserve unapplied drafts, which return when that task is explicitly opened again.
 
@@ -54,7 +58,17 @@ while recreating only the inner fields with B's fresh binder and immutable TaskI
 Old A writers cannot affect B. The same-task form retains unaffected field mounts
 across ordinary edits and completion toggles. Structural reconciliation occurs in
 post-route settlement; retained `Screen::update` neither polls fields nor changes
-the tree structure. See the [inspector source](views/inspector.rs),
+the tree structure. Views retain `WidgetHandle<W>` values and use checked scoped
+reads/updates with explicit paint or layout effects. A genuine Notes/Tags or
+layout-owner replacement captures its new concrete mount; an old handle does not
+bind to its successor. Node IDs are resolved only for immediate structural,
+focus, availability, action or qualified composite-editor interoperation.
+
+New task also owns a fresh binder for its Name/Project inputs. It drains both
+before Create or Cancel, validates through Planner, then releases the model
+borrow before emitting a result or changing the UI. A deliberate modal rebuild
+still clears Name without recapturing focus; ordinary edits retain the form.
+See the [inspector source](views/inspector.rs),
 [settlement owner](screens/home.rs) and
 [owned-value guide](../../docs/guide/data-and-update-patterns.md#current-source-receive-owned-form-values).
 These additions are unreleased source APIs, separate from published `0.274.0-beta`.
@@ -66,8 +80,8 @@ Import `main.rs` as a Rust module, following the same source-sharing convention 
 A complete runnable [Hosted TODO](../hosted_todo/README.md) demonstrates a parent
 with its own Workspace header and allocated child frame. The parent reborrows
 the same App/tree into `ScreenFrameContext`, then calls the child's unit-returning
-`Screen::mount` once. In current source this bridges to TODO's legacy `build`;
-it is not an API of published `0.274.0-beta`.
+`Screen::mount` once. TODO and its NewTask modal both implement this mount-only
+path directly; it is not an API of published `0.274.0-beta`.
 
 Forward `on_enter`, `on_leave`, the consuming result of `handle_input`,
 `flush_pending_actions`, `update`, `mark_rebuild` and `take_rebuild_flag` once.

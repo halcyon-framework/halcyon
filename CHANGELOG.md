@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **TODO consumer API** — Use mount-only Screens, consumed construction recipes, checked typed view handles and component-owned toolbar/footer projection throughout the reference application. NewTask settles typed form values before commands; standalone and Hosted entries share the same implementation.
 - **Application font startup errors** — Return original typed GPU/font admission causes through `App::run_with_startup_error_handler`; default and GPU-only entries report rejected fonts without a startup panic or Screen activation, retiring partial native/Web resources.
 - **Grayscale text** — Apply one center-sampled coverage to foreground color and alpha in native and Web text rendering, preventing colored edges from grayscale glyph masks. Preserve layout and intrinsic selection/caret backgrounds.
 - **Retained native window views** — Open independent Screen views through one App, tree and common frame; qualify input, actions, popups, layout and retirement by their actual window/domain. The runnable Experiment Editors share committed data while preserving local drafts, conflicts, close confirmation and fresh reopen.

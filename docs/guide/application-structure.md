@@ -45,6 +45,8 @@ examples/
 │   │   └── overlays.rs
 │   └── views/
 │       ├── mod.rs
+│       ├── toolbar.rs
+│       ├── footer.rs
 │       ├── projects.rs
 │       ├── tasks.rs
 │       └── inspector.rs
@@ -67,8 +69,8 @@ App/WidgetTree in either standalone entry.
 | `todo/app.rs` | Standalone App and Light-default Regular-density theme, initially 1080 × 660 logical pixels. |
 | `web_todo.rs` and `web_todo/index.html` | WebGPU startup, export loading and startup-error reporting for the same application. |
 | `todo/model/` | Pure tasks, stable identities, civil dates, project membership, filters, drafts and task commands. |
-| `todo/views/` | TreeView/ListView adapters and ordinary task-form composition. |
-| `todo/screens/` | Retained node ownership and lawful settlement of routed intents, menus and modals. |
+| `todo/views/` | Toolbar/Search, footer projection, TreeView/ListView adapters and typed task-form composition. |
+| `todo/screens/` | Mount-only Screen lifecycle and lawful settlement of values, routed intents, menus and modals. |
 
 These are recommended module boundaries with authority `none`, not a required
 consumer architecture. Ordinary Rust modules suffice for this application.
@@ -82,6 +84,9 @@ complete native/Web recipe. Its [parent Screen](../../examples/hosted_todo.rs)
 owns a Workspace header and flexible content frame, then mounts the canonical
 `todo::TodoScreen` with a reborrow of the same App/tree and that explicit parent.
 Importing either module has no startup side effect. Only the parent is registered.
+Both parent and child implement `Screen::mount` directly. The parent constructs
+its header/frame with recipes and resolves the captured frame only for the
+immediate child mount; no dummy Widget or private child-topology access is needed.
 
 The parent forwards `on_enter`, `on_leave`, `handle_input` (including its actual
 consuming result), `flush_pending_actions`, `update`, `mark_rebuild` and
@@ -152,7 +157,7 @@ restoration of an old root after failed construction.
 `halcyon::core::composition` is not in the published `0.274.0-beta` crate.
 The historical metadata and published-package starter above retain their
 original scope. The complete [Hello World](../../examples/hello_world.rs)
-and [TODO footer](../../examples/todo/screens/home.rs) use this API now.
+and [TODO footer](../../examples/todo/views/footer.rs) use this API now.
 
 At `Screen::mount` or the legacy `Screen::build` boundary, `cx.mount(recipe)` transfers the
 supplied widgets into the same ordinary tree. `flex(Flex::row(), children)`
@@ -164,7 +169,7 @@ no component base class or registry is required.
 The footer demonstrates the complete nested composition: a divider, wrapping
 row, completion group, progress, three captions, flexible space and four
 severity-qualified readouts. Only the eight mutable leaves call `capture()`.
-Their owned handles stay in the Screen's private mounted state. Static nodes
+Their owned handles stay in the footer view held by the Screen. Static nodes
 return `()`, nested Flex outputs follow their children's tuple shape, and a
 captured Flex returns `(WidgetHandle<Flex>, children_output)`. Tuples support
 zero through eight children, with further nesting as needed.
@@ -173,8 +178,8 @@ For a named result or a loop, pass `build(|scope| { ... })` as a Flex's
 children. It runs once after that actual Flex is installed; `scope.mount`
 uses the same checked construction operation. It can borrow local inputs
 and return an application-defined owned struct without exposing the layout's
-tuple shape. The temporary scope cannot escape. TODO's private `FooterMounts`
-now names its eight outputs while preserving the existing footer hierarchy.
+tuple shape. The temporary scope cannot escape. TODO's `FooterView` names its
+eight outputs and owns their projection while preserving the existing hierarchy.
 
 The actual [System Gauges section](../../examples/showcase/tab_display.rs)
 uses the same surface: a scoped loop constructs its first row and ordinary
@@ -225,8 +230,10 @@ required-role wiring remain available and unchanged. See
 ## Model, provider and draft flow
 
 The 72 fixtures have stable TaskId and ProjectId values, and civil due dates
-relative to the local date at launch. NodeId identifies mounted widgets,
-separately from domain identity. TreeView focus testimony selects project scope;
+relative to the local date at launch. `WidgetHandle<W>` identifies one concrete
+UI installation, separately from domain identity. Views resolve NodeId only at
+an immediate structural, focus, availability, action or composite-editor boundary.
+TreeView focus testimony selects project scope;
 ListView focus drives Actions. Double-click or Enter activation opens the
 inspector for that TaskId. The initial screen has no fabricated row selection
 or reserved empty form.
@@ -270,9 +277,14 @@ their immutable invocation set. Cell editors act independently of row selection;
 the application does not maintain a second selection set.
 
 Mounted ComboBox values synchronize through the public post-route
-`ScreenContext::with_composite_editors` operation. Widget callbacks enqueue
-application intents; they do not mutate sibling widgets. Screen settlement
-projects values through ordinary setters and narrow invalidation: paint for
+`ScreenContext::with_composite_editors` operation. Search, inspector sessions and
+New task use their own FormBinders; field callbacks retain typed writers rather
+than Planner or widget references. Settlement drains owned values before commands,
+releases the model borrow, then projects through checked `read_widget`/`update_widget`.
+Inspector retargeting retains its outer form/scroll/GroupBox root and creates fresh
+inner fields with an immutable subject and binder. Genuine Notes/Tags or layout
+replacement recaptures the new concrete mount; old handles remain retired.
+Widget callbacks do not mutate sibling widgets. Projection uses narrow effects: paint for
 visual facts, layout for measured content/order, structure only for necessary
 mount changes. There are no event-driven forced frames or a second UI loop.
 [Runtime and frame lifecycle](runtime-and-frame-lifecycle.md)

@@ -1,30 +1,33 @@
 use super::super::model::{Planner, Priority, SortField, TaskId};
 use chrono::{Datelike, NaiveDate};
-use halcyon::core::icon::{IconId, IconSize};
-use halcyon::core::math::{Point, RectF};
-use halcyon::core::composition::{ListViewMount, list_view, mount};
-use halcyon::core::layout::FlexParams;
-use halcyon::core::text_engine::GlyphRun;
-use halcyon::core::widget::PaintContext;
-use halcyon::core::widget_tree::{NodeId, WidgetTree};
-use halcyon::engines::cell_source::{DateTimeCellPresentation, Severity};
-use halcyon::model::date_time::DateTimeSelection;
-use halcyon::model::date_value::DateValue;
-use halcyon::widgets::list_view::{CellPainter, DefaultCellPainter, ListView};
-use halcyon::widgets::tabular_view::column::{Column, ColumnId};
-use halcyon::widgets::tabular_view::data_adapter::{
-    AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, ColumnInvalidationScope,
-    DataInvalidationEvent, DataSource, Extent, ListViewRowPresentation, OrderAccess, OrderRevision,
-    OrderWindow, OrderWindowRequest, PolicyInvalidationScope, SortCapability, SortExactness,
-    SortKey, SortOperation, SortRequest, SortRequestOutcome, SortSpec, SortTerm, UniverseMode,
-    ValueState,
+use halcyon::{
+    core::{
+        composition::{ListViewMount, list_view, mount},
+        icon::{IconId, IconSize},
+        layout::FlexParams,
+        math::{Point, RectF},
+        text_engine::GlyphRun,
+        widget::PaintContext,
+        widget_tree::{NodeId, WidgetTree},
+    },
+    engines::cell_source::{DateTimeCellPresentation, Severity},
+    model::{date_time::DateTimeSelection, date_value::DateValue},
+    widgets::{
+        list_view::{CellPainter, DefaultCellPainter, ListView},
+        tabular_view::{
+            column::{Column, ColumnId},
+            data_adapter::{
+                AppliedSortSnapshot, BaselineOrderId, CellCapabilities, CellValue, ColumnInvalidationScope, DataInvalidationEvent, DataSource, Extent,
+                ListViewRowPresentation, OrderAccess, OrderRevision, OrderWindow, OrderWindowRequest, PolicyInvalidationScope, SortCapability, SortExactness,
+                SortKey, SortOperation, SortRequest, SortRequestOutcome, SortSpec, SortTerm, UniverseMode, ValueState,
+            },
+            intent_policy::TabularIntentPolicy,
+            intents::SortDirection,
+            row::RowId,
+        },
+    },
 };
-use halcyon::widgets::tabular_view::intent_policy::TabularIntentPolicy;
-use halcyon::widgets::tabular_view::intents::SortDirection;
-use halcyon::widgets::tabular_view::row::RowId;
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 const BASELINE: &str = "due-date";
 const DONE: ColumnId = ColumnId::from_raw(1);
@@ -43,10 +46,10 @@ enum DueUrgency {
 
 #[derive(Clone, Debug, PartialEq)]
 struct TaskPresentation {
-    completed: bool,
-    due: DueUrgency,
+    completed:   bool,
+    due:         DueUrgency,
     due_caption: String,
-    row: Option<ListViewRowPresentation>,
+    row:         Option<ListViewRowPresentation>,
 }
 
 impl TaskPresentation {
@@ -65,7 +68,7 @@ impl TaskPresentation {
 struct TaskPresentationSnapshot {
     input_revision: u64,
     order_revision: OrderRevision,
-    rows: BTreeMap<TaskId, TaskPresentation>,
+    rows:           BTreeMap<TaskId, TaskPresentation>,
 }
 
 impl Default for TaskPresentationSnapshot {
@@ -73,7 +76,7 @@ impl Default for TaskPresentationSnapshot {
         Self {
             input_revision: 0,
             order_revision: OrderRevision(0),
-            rows: BTreeMap::new(),
+            rows:           BTreeMap::new(),
         }
     }
 }
@@ -109,31 +112,13 @@ impl CellPainter for TaskCellPainter {
             ValueState::Ready(CellValue::String(text)) => text,
             ValueState::Ready(CellValue::DateTime(_)) if column == DUE => facts.due_caption.clone(),
             other => {
-                DefaultCellPainter.paint_cell(
-                    cx,
-                    rect,
-                    row,
-                    column,
-                    other,
-                    shaped,
-                    selected,
-                    font_size,
-                    text_padding,
-                );
+                DefaultCellPainter.paint_cell(cx, rect, row, column, other, shaped, selected, font_size, text_padding);
                 return;
             }
         };
         let secondary = cx.theme.colors.typography.secondary;
-        let normal = if selected {
-            cx.theme.colors.list.text_selected
-        } else {
-            cx.theme.colors.list.text
-        };
-        let text_color = if !selected && facts.completed {
-            secondary
-        } else {
-            normal
-        };
+        let normal = if selected { cx.theme.colors.list.text_selected } else { cx.theme.colors.list.text };
+        let text_color = if !selected && facts.completed { secondary } else { normal };
         let icon_color = if facts.completed {
             text_color
         } else if column == DUE && facts.due == DueUrgency::Today {
@@ -143,30 +128,17 @@ impl CellPainter for TaskCellPainter {
         } else {
             text_color
         };
-        let mut text_x = rect.x + if OPEN_TASK_EDITORS.contains(&column) {
-            cx.theme.geometry.text_field.padding_x
-        } else { text_padding };
+        let mut text_x = rect.x + if OPEN_TASK_EDITORS.contains(&column) { cx.theme.geometry.text_field.padding_x } else { text_padding };
         if let Some(icon) = facts.icon(column) {
             if let Some(definition) = cx.icon_registry.get(icon) {
                 let size = IconSize::L.logical_px();
-                cx.scene.push_icon(
-                    definition,
-                    text_x,
-                    rect.y + (rect.height - size) / 2.0,
-                    size,
-                    icon_color,
-                    3,
-                );
+                cx.scene.push_icon(definition, text_x, rect.y + (rect.height - size) / 2.0, size, icon_color, 3);
                 text_x += size + 5.0;
             }
         }
         // Display text was resolved by the provider. Use the ordinary text
         // lowering once when this public custom-painter path supplies no run.
-        let font_size = if OPEN_TASK_EDITORS.contains(&column) {
-            cx.theme.typography.font_size
-        } else {
-            font_size
-        };
+        let font_size = if OPEN_TASK_EDITORS.contains(&column) { cx.theme.typography.font_size } else { font_size };
         let fallback;
         let run = if let Some(run) = shaped {
             run
@@ -180,11 +152,9 @@ impl CellPainter for TaskCellPainter {
         } else {
             (run.ascent, run.descent)
         };
-        let text_y = rect.y + halcyon::core::text_engine::compute_control_text_baseline_y(
-            rect.height, ascent, descent, cx.theme.typography.baseline_offset,
-        ) - ascent;
-        cx.scene
-            .push_text_with_backgrounds(run, text_x, text_y, text_color, Vec::new(), 3, None);
+        let text_y =
+            rect.y + halcyon::core::text_engine::compute_control_text_baseline_y(rect.height, ascent, descent, cx.theme.typography.baseline_offset) - ascent;
+        cx.scene.push_text_with_backgrounds(run, text_x, text_y, text_color, Vec::new(), 3, None);
     }
 }
 
@@ -208,15 +178,15 @@ pub(crate) fn sort_field(key: &SortKey) -> Option<SortField> {
 }
 
 pub(crate) struct TaskSource {
-    model: Rc<RefCell<Planner>>,
-    projected_input: u64,
-    applied: AppliedSortSnapshot,
-    order: Vec<RowId>,
-    cells: BTreeMap<TaskId, [CellValue; 4]>,
+    model:              Rc<RefCell<Planner>>,
+    projected_input:    u64,
+    applied:            AppliedSortSnapshot,
+    order:              Vec<RowId>,
+    cells:              BTreeMap<TaskId, [CellValue; 4]>,
     completion_by_task: BTreeMap<TaskId, bool>,
-    presentation: Rc<RefCell<Rc<TaskPresentationSnapshot>>>,
-    invalidations: Vec<DataInvalidationEvent>,
-    on_completion: Box<dyn Fn(TaskId, bool)>,
+    presentation:       Rc<RefCell<Rc<TaskPresentationSnapshot>>>,
+    invalidations:      Vec<DataInvalidationEvent>,
+    on_completion:      Box<dyn Fn(TaskId, bool)>,
 }
 
 impl TaskSource {
@@ -225,8 +195,8 @@ impl TaskSource {
             model,
             projected_input: 0,
             applied: AppliedSortSnapshot {
-                spec: SortSpec::baseline(BaselineOrderId::new(BASELINE)),
-                exactness: SortExactness::Exact,
+                spec:           SortSpec::baseline(BaselineOrderId::new(BASELINE)),
+                exactness:      SortExactness::Exact,
                 order_revision: OrderRevision(0),
             },
             order: Vec::new(),
@@ -250,10 +220,7 @@ impl TaskSource {
         }
         let previous_presentation = Rc::clone(&self.presentation.borrow());
         debug_assert_eq!(previous_presentation.input_revision, self.projected_input);
-        debug_assert_eq!(
-            previous_presentation.order_revision,
-            self.applied.order_revision
-        );
+        debug_assert_eq!(previous_presentation.order_revision, self.applied.order_revision);
         let terms: Vec<_> = spec
             .terms
             .iter()
@@ -338,12 +305,7 @@ impl TaskSource {
                     CellValue::String(task.title.clone()),
                     CellValue::String(task.priority.name().into()),
                     CellValue::DateTime(DateTimeSelection::Date(
-                        DateValue::new(
-                            task.due.year(),
-                            task.due.month() as u8,
-                            task.due.day() as u8,
-                        )
-                        .expect("valid civil due date"),
+                        DateValue::new(task.due.year(), task.due.month() as u8, task.due.day() as u8).expect("valid civil due date"),
                     )),
                 ],
             );
@@ -351,24 +313,16 @@ impl TaskSource {
         drop(model);
 
         if !removed_rows.is_empty() {
-            self.invalidations
-                .push(DataInvalidationEvent::RowsRemoved { rows: removed_rows });
+            self.invalidations.push(DataInvalidationEvent::RowsRemoved { rows: removed_rows });
         }
 
         if order != self.order || spec != self.applied.spec || self.applied.order_revision.0 == 0 {
             self.applied = AppliedSortSnapshot {
                 spec,
                 exactness: SortExactness::Exact,
-                order_revision: OrderRevision(
-                    self.applied
-                        .order_revision
-                        .0
-                        .checked_add(1)
-                        .expect("task order revision exhausted"),
-                ),
+                order_revision: OrderRevision(self.applied.order_revision.0.checked_add(1).expect("task order revision exhausted")),
             };
-            self.invalidations
-                .push(DataInvalidationEvent::BaseOrderReplaced);
+            self.invalidations.push(DataInvalidationEvent::BaseOrderReplaced);
         }
         for (row, values) in &next {
             if let Some(previous) = self.cells.get(row) {
@@ -376,8 +330,7 @@ impl TaskSource {
                 let facts = &presentation_rows[row];
                 let completion_changed = old.is_none_or(|old| old.completed != facts.completed);
                 let row_presentation_changed = old.is_none_or(|old| old.row != facts.row);
-                let urgency_changed = old
-                    .is_none_or(|old| old.due != facts.due || old.due_caption != facts.due_caption);
+                let urgency_changed = old.is_none_or(|old| old.due != facts.due || old.due_caption != facts.due_caption);
                 let columns: Vec<_> = COLUMNS
                     .into_iter()
                     .zip(previous.iter().zip(values))
@@ -392,11 +345,10 @@ impl TaskSource {
                     })
                     .collect();
                 if !columns.is_empty() {
-                    self.invalidations
-                        .push(DataInvalidationEvent::CellsInvalidated {
-                            rows: vec![RowId::from_raw(row.0)],
-                            columns: ColumnInvalidationScope::Specific(columns),
-                        });
+                    self.invalidations.push(DataInvalidationEvent::CellsInvalidated {
+                        rows:    vec![RowId::from_raw(row.0)],
+                        columns: ColumnInvalidationScope::Specific(columns),
+                    });
                 }
             }
         }
@@ -410,28 +362,26 @@ impl TaskSource {
                 })
                 .collect();
             if !outside_visible_window.is_empty() {
-                self.invalidations
-                    .push(DataInvalidationEvent::CellsInvalidated {
-                        rows: outside_visible_window,
-                        columns: ColumnInvalidationScope::Specific(OPEN_TASK_EDITORS.to_vec()),
-                    });
-            }
-            self.invalidations
-                .push(DataInvalidationEvent::PolicyInvalidated {
-                    scope: PolicyInvalidationScope::Cells(
-                        completion_changes
-                            .into_iter()
-                            .flat_map(|row| OPEN_TASK_EDITORS.map(|column| (row, column)))
-                            .collect(),
-                    ),
+                self.invalidations.push(DataInvalidationEvent::CellsInvalidated {
+                    rows:    outside_visible_window,
+                    columns: ColumnInvalidationScope::Specific(OPEN_TASK_EDITORS.to_vec()),
                 });
+            }
+            self.invalidations.push(DataInvalidationEvent::PolicyInvalidated {
+                scope: PolicyInvalidationScope::Cells(
+                    completion_changes
+                        .into_iter()
+                        .flat_map(|row| OPEN_TASK_EDITORS.map(|column| (row, column)))
+                        .collect(),
+                ),
+            });
         }
         self.order = order;
         self.cells = next;
         *self.presentation.borrow_mut() = Rc::new(TaskPresentationSnapshot {
             input_revision: version,
             order_revision: self.applied.order_revision,
-            rows: presentation_rows,
+            rows:           presentation_rows,
         });
         self.projected_input = version;
     }
@@ -440,23 +390,15 @@ impl TaskSource {
         let mut spec = self.applied.spec.clone();
         match operation {
             SortOperation::CycleReplace(key) => {
-                let prior = spec
-                    .terms
-                    .iter()
-                    .find(|term| term.key == key)
-                    .map(|term| term.direction);
+                let prior = spec.terms.iter().find(|term| term.key == key).map(|term| term.direction);
                 spec.terms.clear();
                 match prior {
-                    None => spec
-                        .terms
-                        .push(SortTerm::new(key, SortDirection::Ascending)),
-                    Some(SortDirection::Ascending) => spec
-                        .terms
-                        .push(SortTerm::new(key, SortDirection::Descending)),
+                    None => spec.terms.push(SortTerm::new(key, SortDirection::Ascending)),
+                    Some(SortDirection::Ascending) => spec.terms.push(SortTerm::new(key, SortDirection::Descending)),
                     Some(SortDirection::Descending) => {}
                 }
             }
-            SortOperation::CycleAdditive(key) => {
+            SortOperation::CycleAdditive(key) =>
                 if let Some(index) = spec.terms.iter().position(|term| term.key == key) {
                     if spec.terms[index].direction == SortDirection::Ascending {
                         spec.terms[index].direction = SortDirection::Descending;
@@ -464,15 +406,9 @@ impl TaskSource {
                         spec.terms.remove(index);
                     }
                 } else {
-                    spec.terms
-                        .push(SortTerm::new(key, SortDirection::Ascending));
-                }
-            }
-            SortOperation::SetDirection {
-                key,
-                direction,
-                additive,
-            } => {
+                    spec.terms.push(SortTerm::new(key, SortDirection::Ascending));
+                },
+            SortOperation::SetDirection { key, direction, additive } => {
                 if !additive {
                     spec.terms.clear();
                 }
@@ -491,12 +427,7 @@ impl TaskSource {
             return Err("Unknown task baseline.");
         }
         for (index, term) in spec.terms.iter().enumerate() {
-            if sort_field(&term.key).is_none()
-                || !term.parameters.is_null()
-                || spec.terms[..index]
-                    .iter()
-                    .any(|prior| prior.key == term.key)
-            {
+            if sort_field(&term.key).is_none() || !term.parameters.is_null() || spec.terms[..index].iter().any(|prior| prior.key == term.key) {
                 return Err("Unsupported or duplicate task sort field.");
             }
         }
@@ -543,11 +474,7 @@ impl DataSource for TaskSource {
     }
 
     fn sort_capability(&self, key: &SortKey) -> SortCapability {
-        if sort_field(key).is_some() {
-            SortCapability::exact()
-        } else {
-            SortCapability::Unsupported
-        }
+        if sort_field(key).is_some() { SortCapability::exact() } else { SortCapability::Unsupported }
     }
 
     fn applied_sort(&self) -> Option<AppliedSortSnapshot> {
@@ -560,12 +487,12 @@ impl DataSource for TaskSource {
                 self.project(Some(spec));
                 SortRequestOutcome::Applied {
                     request_id: request.request_id,
-                    snapshot: self.applied.clone(),
+                    snapshot:   self.applied.clone(),
                 }
             }
             Err(reason) => SortRequestOutcome::Rejected {
-                request_id: request.request_id,
-                reason: reason.into(),
+                request_id:       request.request_id,
+                reason:           reason.into(),
                 current_snapshot: self.applied_sort(),
             },
         }
@@ -583,11 +510,7 @@ impl DataSource for TaskSource {
         COLUMNS
             .iter()
             .position(|id| *id == column)
-            .and_then(|index| {
-                self.cells
-                    .get(&TaskId(row.raw()))
-                    .map(|cells| cells[index].clone())
-            })
+            .and_then(|index| self.cells.get(&TaskId(row.raw())).map(|cells| cells[index].clone()))
             .map_or(ValueState::Missing, ValueState::Ready)
     }
 
@@ -595,13 +518,7 @@ impl DataSource for TaskSource {
         let live = self.cells.contains_key(&TaskId(row.raw()));
         let editable = live
             && (column == DONE
-                || (OPEN_TASK_EDITORS.contains(&column)
-                    && self
-                        .presentation
-                        .borrow()
-                        .rows
-                        .get(&TaskId(row.raw()))
-                        .is_some_and(|facts| !facts.completed)));
+                || (OPEN_TASK_EDITORS.contains(&column) && self.presentation.borrow().rows.get(&TaskId(row.raw())).is_some_and(|facts| !facts.completed)));
         CellCapabilities {
             editable,
             committable: editable,
@@ -609,33 +526,25 @@ impl DataSource for TaskSource {
         }
     }
 
-    fn date_time_cell_presentation(
-        &self,
-        row: RowId,
-        column: ColumnId,
-    ) -> Option<DateTimeCellPresentation> {
+    fn date_time_cell_presentation(&self, row: RowId, column: ColumnId) -> Option<DateTimeCellPresentation> {
         if column != DUE {
             return None;
         }
         let snapshot = self.presentation.borrow();
         let facts = snapshot.rows.get(&TaskId(row.raw()))?;
         Some(DateTimeCellPresentation {
-            caption: facts.due_caption.clone(),
+            caption:  facts.due_caption.clone(),
             severity: match facts.due {
                 DueUrgency::Overdue => Severity::Error,
                 DueUrgency::Today => Severity::Warning,
                 DueUrgency::Other => Severity::Neutral,
             },
-            subdued: facts.completed,
+            subdued:  facts.completed,
         })
     }
 
     fn row_presentation(&self, row: RowId) -> Option<ListViewRowPresentation> {
-        self.presentation
-            .borrow()
-            .rows
-            .get(&TaskId(row.raw()))
-            .and_then(|facts| facts.row)
+        self.presentation.borrow().rows.get(&TaskId(row.raw())).and_then(|facts| facts.row)
     }
 
     fn commit_cell(&mut self, row: RowId, column: ColumnId, value: CellValue) -> bool {
@@ -663,17 +572,10 @@ impl DataSource for TaskSource {
                 true
             }
             (DUE, CellValue::DateTime(DateTimeSelection::Date(date))) => {
-                if self
-                    .model
-                    .borrow()
-                    .task(id)
-                    .is_none_or(|task| task.completed)
-                {
+                if self.model.borrow().task(id).is_none_or(|task| task.completed) {
                     return false;
                 }
-                let Some(date) =
-                    NaiveDate::from_ymd_opt(date.year, date.month.into(), date.day.into())
-                else {
+                let Some(date) = NaiveDate::from_ymd_opt(date.year, date.month.into(), date.day.into()) else {
                     return false;
                 };
                 if !self.model.borrow_mut().set_due(id, date) {
@@ -723,70 +625,41 @@ pub(crate) fn mount_task_list(
             .with_reorderable(false)
             .with_sortable(false),
     );
-    list.add_column_raw(
-        "Task",
-        Column::with_id(TITLE, 210.0)
-            .with_min_width(128.0)
-            .with_flex(1.0),
-    );
+    list.add_column_raw("Task", Column::with_id(TITLE, 210.0).with_min_width(128.0).with_flex(1.0));
     list.add_column_raw("Priority", Column::with_id(PRIORITY, 96.0));
-    list.set_column_combo_options(
-        PRIORITY,
-        Priority::ALL
-            .into_iter()
-            .map(|p| (p.name().into(), p.name().into()))
-            .collect(),
-    );
+    list.set_column_combo_options(PRIORITY, Priority::ALL.into_iter().map(|p| (p.name().into(), p.name().into())).collect());
     list.add_column_raw("Due date", Column::with_id(DUE, 120.0));
     list.finalize_config();
 
-    mount(tree, parent, list_view(list).with_horizontal_scrollbar(true)
-        .with_flex(FlexParams::flexible(1.0)).capture())
-        .expect("TODO task ListView assembly")
+    mount(tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture()).expect("TODO task ListView assembly")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::model::Edit;
-    use super::*;
+    use super::{super::super::model::Edit, *};
     use chrono::NaiveDate;
     use halcyon::widgets::tabular_view::data_adapter::SortRequestId;
 
     #[test]
     fn confirmed_deletion_of_known_hidden_task_emits_death_without_filter_death() {
-        let model = Rc::new(RefCell::new(Planner::new(
-            NaiveDate::from_ymd_opt(2026, 12, 4).unwrap(),
-        )));
+        let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 12, 4).unwrap())));
         let mut source = TaskSource::new(model.clone(), |_, _| {});
         let row = RowId::from_raw(1);
-        model
-            .borrow_mut()
-            .filter(|filters| filters.query = "No such task".into());
+        model.borrow_mut().filter(|filters| filters.query = "No such task".into());
         let hidden = source.drain_invalidation_events();
         assert!(source.row_ids().is_empty());
-        assert!(
-            hidden
-                .iter()
-                .any(|e| matches!(e, DataInvalidationEvent::BaseOrderReplaced))
-        );
-        assert!(
-            !hidden
-                .iter()
-                .any(|e| matches!(e, DataInvalidationEvent::RowsRemoved { .. }))
-        );
+        assert!(hidden.iter().any(|e| matches!(e, DataInvalidationEvent::BaseOrderReplaced)));
+        assert!(!hidden.iter().any(|e| matches!(e, DataInvalidationEvent::RowsRemoved { .. })));
         assert!(source.completion_by_task.contains_key(&TaskId(1)));
         assert!(model.borrow_mut().delete(TaskId(1)));
         let deleted = source.drain_invalidation_events();
         assert!(
-            deleted.iter().any(
-                |e| matches!(e, DataInvalidationEvent::RowsRemoved { rows } if rows == &[row])
-            )
+            deleted
+                .iter()
+                .any(|e| matches!(e, DataInvalidationEvent::RowsRemoved { rows } if rows == &[row]))
         );
         assert!(!source.completion_by_task.contains_key(&TaskId(1)));
-        assert!(
-            source.drain_invalidation_events().is_empty(),
-            "death is delivered once"
-        );
+        assert!(source.drain_invalidation_events().is_empty(), "death is delivered once");
     }
 
     #[test]
@@ -798,25 +671,22 @@ mod tests {
             source.row_presentation(RowId::from_raw(1)),
             Some(ListViewRowPresentation::Tint {
                 severity: Severity::Error,
-                strength: 0.05
+                strength: 0.05,
             })
         );
-        assert_eq!(
-            source.row_presentation(RowId::from_raw(2)),
-            Some(ListViewRowPresentation::Subdued { strength: 0.08 })
-        );
+        assert_eq!(source.row_presentation(RowId::from_raw(2)), Some(ListViewRowPresentation::Subdued { strength: 0.08 }));
         assert_eq!(
             source.row_presentation(RowId::from_raw(11)),
             Some(ListViewRowPresentation::Tint {
                 severity: Severity::Warning,
-                strength: 0.035
+                strength: 0.035,
             })
         );
         assert_eq!(
             source.row_presentation(RowId::from_raw(17)),
             Some(ListViewRowPresentation::Tint {
                 severity: Severity::Warning,
-                strength: 0.02
+                strength: 0.02,
             })
         );
         assert_eq!(source.row_presentation(RowId::from_raw(4)), None);
@@ -828,23 +698,20 @@ mod tests {
             source.row_presentation(RowId::from_raw(17)),
             Some(ListViewRowPresentation::Tint {
                 severity: Severity::Warning,
-                strength: 0.035
+                strength: 0.035,
             })
         );
         assert!(changes.iter().any(|change| matches!(change,
             DataInvalidationEvent::CellsInvalidated { rows, columns: ColumnInvalidationScope::Specific(columns) }
             if rows == &[RowId::from_raw(17)] && columns == &COLUMNS)));
         assert!(source.commit_cell(RowId::from_raw(17), DONE, CellValue::Bool(true)));
-        assert_eq!(
-            source.row_presentation(RowId::from_raw(17)),
-            Some(ListViewRowPresentation::Subdued { strength: 0.08 })
-        );
+        assert_eq!(source.row_presentation(RowId::from_raw(17)), Some(ListViewRowPresentation::Subdued { strength: 0.08 }));
         assert!(source.commit_cell(RowId::from_raw(17), DONE, CellValue::Bool(false)));
         assert_eq!(
             source.row_presentation(RowId::from_raw(17)),
             Some(ListViewRowPresentation::Tint {
                 severity: Severity::Warning,
-                strength: 0.035
+                strength: 0.035,
             })
         );
     }
@@ -853,9 +720,7 @@ mod tests {
     fn presentation_icons_use_registered_existing_definitions() {
         let registry = halcyon::core::icons::builtin_registry();
         for icon in [IconId::WARNING, IconId::CALENDAR] {
-            let definition = registry
-                .get(icon)
-                .expect("task presentation uses a registered icon");
+            let definition = registry.get(icon).expect("task presentation uses a registered icon");
             assert!(!definition.layers.is_empty());
         }
     }
@@ -871,10 +736,7 @@ mod tests {
         let order_revision = source.order_revision();
         let due_text = source.read_cell(row, DUE);
         assert_eq!(initial.rows[&id].due, DueUrgency::Today);
-        assert_eq!(
-            source.read_cell(row, PRIORITY),
-            ValueState::Ready(CellValue::String("High".into()))
-        );
+        assert_eq!(source.read_cell(row, PRIORITY), ValueState::Ready(CellValue::String("High".into())));
         assert_eq!(initial.rows[&id].icon(DUE), Some(IconId::CALENDAR));
 
         assert!(source.commit_cell(row, DONE, CellValue::Bool(true)));
@@ -884,7 +746,7 @@ mod tests {
             source.drain_invalidation_events(),
             [
                 DataInvalidationEvent::CellsInvalidated {
-                    rows: vec![row],
+                    rows:    vec![row],
                     columns: ColumnInvalidationScope::Specific(vec![DONE, TITLE, PRIORITY, DUE]),
                 },
                 DataInvalidationEvent::PolicyInvalidated {
@@ -897,10 +759,7 @@ mod tests {
         assert_eq!(completed.rows[&id].due, DueUrgency::Other);
         assert_eq!(completed.rows[&id].icon(DUE), None);
         assert_eq!(completed.order_revision, source.order_revision());
-        assert_eq!(
-            completed.input_revision,
-            model.borrow().order_input_revision()
-        );
+        assert_eq!(completed.input_revision, model.borrow().order_input_revision());
         assert!(!initial.rows[&id].completed); // A published snapshot remains immutable.
 
         assert!(source.commit_cell(row, DONE, CellValue::Bool(false)));
@@ -910,17 +769,12 @@ mod tests {
         assert_eq!(
             source.drain_invalidation_events(),
             [DataInvalidationEvent::CellsInvalidated {
-                rows: vec![row],
+                rows:    vec![row],
                 columns: ColumnInvalidationScope::Specific(vec![PRIORITY]),
             }]
         );
-        assert_eq!(
-            source.read_cell(row, PRIORITY),
-            ValueState::Ready(CellValue::String("Low".into()))
-        );
-        model
-            .borrow_mut()
-            .set_today(today + chrono::Duration::days(1));
+        assert_eq!(source.read_cell(row, PRIORITY), ValueState::Ready(CellValue::String("Low".into())));
+        model.borrow_mut().set_today(today + chrono::Duration::days(1));
         let changes = source.drain_invalidation_events();
         assert!(changes.iter().any(|event| matches!(
             event,
@@ -937,67 +791,44 @@ mod tests {
 
     #[test]
     fn prepared_snapshot_follows_confirmed_identity_order_and_empty_results() {
-        let model = Rc::new(RefCell::new(Planner::new(
-            NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(),
-        )));
+        let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
         let initial_count = model.borrow().counts().total;
         let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
         let initial = Rc::clone(&source.presentation.borrow());
         source.project(None);
         assert!(Rc::ptr_eq(&initial, &source.presentation.borrow()));
-        model
-            .borrow_mut()
-            .filter(|filters| filters.query = "asdasd".into());
-        assert_eq!(
-            source.drain_invalidation_events(),
-            [DataInvalidationEvent::BaseOrderReplaced]
-        );
+        model.borrow_mut().filter(|filters| filters.query = "asdasd".into());
+        assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
         assert!(source.presentation.borrow().rows.is_empty());
         assert!(source.cells.is_empty());
         assert_eq!(initial.rows.len(), initial_count);
 
-        model
-            .borrow_mut()
-            .filter(|filters| filters.query = "Rust".into());
+        model.borrow_mut().filter(|filters| filters.query = "Rust".into());
         source.drain_invalidation_events();
         let outcome = source.request_sort(SortRequest {
             request_id: SortRequestId(1),
-            operation: SortOperation::SetDirection {
-                key: sort_key(SortField::Title),
+            operation:  SortOperation::SetDirection {
+                key:       sort_key(SortField::Title),
                 direction: SortDirection::Descending,
-                additive: false,
+                additive:  false,
             },
         });
         assert!(matches!(outcome, SortRequestOutcome::Applied { .. }));
         let snapshot = Rc::clone(&source.presentation.borrow());
         assert_eq!(snapshot.order_revision, source.order_revision());
-        assert_eq!(
-            snapshot.input_revision,
-            model.borrow().order_input_revision()
-        );
-        assert_eq!(
-            snapshot.rows.keys().copied().collect::<Vec<_>>(),
-            [TaskId(19), TaskId(21)]
-        );
+        assert_eq!(snapshot.input_revision, model.borrow().order_input_revision());
+        assert_eq!(snapshot.rows.keys().copied().collect::<Vec<_>>(), [TaskId(19), TaskId(21)]);
         for row in &source.order {
             let facts = &snapshot.rows[&TaskId(row.raw())];
-            assert_eq!(
-                source.read_cell(*row, DONE),
-                ValueState::Ready(CellValue::Bool(facts.completed))
-            );
-            assert_eq!(
-                source.read_cell(*row, PRIORITY),
-                ValueState::Ready(CellValue::String("Normal".into()))
-            );
+            assert_eq!(source.read_cell(*row, DONE), ValueState::Ready(CellValue::Bool(facts.completed)));
+            assert_eq!(source.read_cell(*row, PRIORITY), ValueState::Ready(CellValue::String("Normal".into())));
         }
         assert!(!snapshot.rows.contains_key(&TaskId(11)));
     }
 
     #[test]
     fn empty_and_restored_orders_publish_the_current_editable_rows() {
-        let model = Rc::new(RefCell::new(Planner::new(
-            NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(),
-        )));
+        let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
         let initial_counts = model.borrow().counts();
         let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
         let first = RowId::from_raw(9);
@@ -1006,75 +837,56 @@ mod tests {
         assert!(source.capabilities(first, DONE).editable);
 
         model.borrow_mut().filter(|f| f.query = "asdasd".into());
-        assert_eq!(
-            source.drain_invalidation_events(),
-            [DataInvalidationEvent::BaseOrderReplaced]
-        );
+        assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
         let empty_revision = source.order_revision();
         assert_ne!(empty_revision, initial_revision);
         assert!(matches!(source.extent(), Extent::Exact(0)));
-        assert_eq!(
-            source.locate_row(empty_revision, first),
-            ValueState::Ready(None)
-        );
+        assert_eq!(source.locate_row(empty_revision, first), ValueState::Ready(None));
         assert_eq!(source.read_cell(first, DONE), ValueState::Missing);
         assert!(!source.capabilities(first, DONE).editable);
         assert!(!source.commit_cell(first, DONE, CellValue::Bool(false)));
         assert_eq!(model.borrow().counts().completed, initial_counts.completed);
 
         model.borrow_mut().filter(|f| f.query.clear());
-        assert_eq!(
-            source.drain_invalidation_events(),
-            [DataInvalidationEvent::BaseOrderReplaced]
-        );
+        assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
         assert!(matches!(source.extent(), Extent::Exact(count) if count == initial_counts.total));
         assert_ne!(source.order_revision(), empty_revision);
         assert!(source.capabilities(first, DONE).editable);
         assert!(model.borrow().current().is_none());
 
         model.borrow_mut().filter(|f| f.query = "Rust".into());
-        assert_eq!(
-            source.drain_invalidation_events(),
-            [DataInvalidationEvent::BaseOrderReplaced]
-        );
+        assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
         let subset = source
             .order_window(OrderWindowRequest {
                 revision: source.order_revision(),
-                start: 0,
-                length: 2,
+                start:    0,
+                length:   2,
             })
             .unwrap();
         assert_eq!(subset.row_ids, [RowId::from_raw(19), RowId::from_raw(21)]);
         assert!(!source.capabilities(first, DONE).editable);
-        assert!(
-            subset
-                .row_ids
-                .iter()
-                .all(|&row| source.capabilities(row, DONE).editable)
-        );
+        assert!(subset.row_ids.iter().all(|&row| source.capabilities(row, DONE).editable));
     }
 
     #[test]
     fn confirmed_windows_and_cell_edits_share_one_provider() {
-        let model = Rc::new(RefCell::new(Planner::new(
-            NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(),
-        )));
+        let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
         let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
         let baseline = source.order_revision();
         let first = source
             .order_window(OrderWindowRequest {
                 revision: baseline,
-                start: 0,
-                length: 2,
+                start:    0,
+                length:   2,
             })
             .unwrap();
         assert_eq!(first.row_ids, [RowId::from_raw(9), RowId::from_raw(1)]);
         let outcome = source.request_sort(SortRequest {
             request_id: SortRequestId(1),
-            operation: SortOperation::SetDirection {
-                key: sort_key(SortField::Priority),
+            operation:  SortOperation::SetDirection {
+                key:       sort_key(SortField::Priority),
                 direction: SortDirection::Descending,
-                additive: false,
+                additive:  false,
             },
         });
         let SortRequestOutcome::Applied { snapshot, .. } = outcome else {
@@ -1084,30 +896,22 @@ mod tests {
         assert!(matches!(
             source.order_window(OrderWindowRequest {
                 revision: baseline,
-                start: 0,
-                length: 2
+                start:    0,
+                length:   2,
             }),
             ValueState::Error { .. }
         ));
-        assert_eq!(
-            source.locate_row(snapshot.order_revision, RowId::from_raw(1)),
-            ValueState::Ready(Some(0))
-        );
-        assert_eq!(
-            source.drain_invalidation_events(),
-            [DataInvalidationEvent::BaseOrderReplaced]
-        );
+        assert_eq!(source.locate_row(snapshot.order_revision, RowId::from_raw(1)), ValueState::Ready(Some(0)));
+        assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
         let row = RowId::from_raw(11);
-        model
-            .borrow_mut()
-            .edit(TaskId(11), Edit::Notes("Keep this draft".into()));
+        model.borrow_mut().edit(TaskId(11), Edit::Notes("Keep this draft".into()));
         assert!(source.commit_cell(row, DONE, CellValue::Bool(true)));
         assert_eq!(source.order_revision(), snapshot.order_revision);
         assert_eq!(
             source.drain_invalidation_events(),
             [
                 DataInvalidationEvent::CellsInvalidated {
-                    rows: vec![row],
+                    rows:    vec![row],
                     columns: ColumnInvalidationScope::Specific(vec![DONE, TITLE, PRIORITY, DUE]),
                 },
                 DataInvalidationEvent::PolicyInvalidated {
@@ -1115,44 +919,27 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(
-            model.borrow().draft(TaskId(11)).unwrap().notes,
-            "Keep this draft"
-        );
+        assert_eq!(model.borrow().draft(TaskId(11)).unwrap().notes, "Keep this draft");
     }
 
     #[test]
     fn priority_choice_commits_validate_identity_and_preserve_other_draft_fields() {
-        let model = Rc::new(RefCell::new(Planner::new(
-            NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(),
-        )));
+        let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
         let mut source = TaskSource::new(model.clone(), |_, _| {});
         let id = TaskId(11);
         let row = RowId::from_raw(id.0);
-        model
-            .borrow_mut()
-            .edit(id, Edit::Notes("Keep pending notes".into()));
+        model.borrow_mut().edit(id, Edit::Notes("Keep pending notes".into()));
         model.borrow_mut().edit(id, Edit::Priority(Priority::Low));
         assert!(source.capabilities(row, PRIORITY).editable);
         assert!(!source.commit_cell(row, PRIORITY, CellValue::String("invalid".into())));
         assert!(!source.commit_cell(row, PRIORITY, CellValue::Bool(true)));
-        assert!(!source.commit_cell(
-            RowId::from_raw(999),
-            PRIORITY,
-            CellValue::String("High".into())
-        ));
+        assert!(!source.commit_cell(RowId::from_raw(999), PRIORITY, CellValue::String("High".into())));
         assert!(source.commit_cell(row, PRIORITY, CellValue::String("Normal".into())));
         assert_eq!(model.borrow().task(id).unwrap().priority, Priority::Normal);
         assert_eq!(model.borrow().draft(id).unwrap().priority, Priority::Normal);
-        assert_eq!(
-            model.borrow().draft(id).unwrap().notes,
-            "Keep pending notes"
-        );
+        assert_eq!(model.borrow().draft(id).unwrap().notes, "Keep pending notes");
         assert!(model.borrow().has_draft(id));
-        assert_eq!(
-            source.read_cell(row, PRIORITY),
-            ValueState::Ready(CellValue::String("Normal".into()))
-        );
+        assert_eq!(source.read_cell(row, PRIORITY), ValueState::Ready(CellValue::String("Normal".into())));
         model.borrow_mut().filter(|f| f.query = "asdasd".into());
         source.drain_invalidation_events();
         assert!(!source.capabilities(row, PRIORITY).editable);
@@ -1179,29 +966,14 @@ mod tests {
         let display = source.date_time_cell_presentation(row, DUE).unwrap();
         assert_eq!(display.caption, "Completed");
         assert!(display.subdued);
-        assert!(!source.commit_cell(
-            row,
-            DUE,
-            CellValue::DateTime(DateTimeSelection::Date(
-                DateValue::new(2026, 11, 30).unwrap(),
-            ))
-        ));
+        assert!(!source.commit_cell(row, DUE, CellValue::DateTime(DateTimeSelection::Date(DateValue::new(2026, 11, 30).unwrap(),))));
         assert_eq!(source.read_cell(row, DUE).unwrap(), original);
         assert!(source.commit_cell(row, DONE, CellValue::Bool(false)));
         assert!(source.capabilities(row, DUE).editable);
         assert!(source.capabilities(row, DUE).committable);
-        assert_eq!(
-            source
-                .date_time_cell_presentation(row, DUE)
-                .unwrap()
-                .caption,
-            "Today"
-        );
+        assert_eq!(source.date_time_cell_presentation(row, DUE).unwrap().caption, "Today");
         assert_eq!(source.read_cell(row, DUE).unwrap(), original);
-        assert_eq!(
-            model.borrow().draft(id).unwrap().notes,
-            "Keep pending notes"
-        );
+        assert_eq!(model.borrow().draft(id).unwrap().notes, "Keep pending notes");
         assert_eq!(model.borrow().draft(id).unwrap().due, today);
         let events = source.drain_invalidation_events();
         assert!(events.contains(&DataInvalidationEvent::PolicyInvalidated {
@@ -1217,7 +989,7 @@ mod tests {
         let id = TaskId(11);
         let row = RowId::from_raw(id.0);
         let cells = || DataInvalidationEvent::CellsInvalidated {
-            rows: vec![row],
+            rows:    vec![row],
             columns: ColumnInvalidationScope::Specific(vec![PRIORITY, DUE]),
         };
         let policy = || DataInvalidationEvent::PolicyInvalidated {
@@ -1261,48 +1033,35 @@ mod tests {
         let id = TaskId(11);
         let row = RowId::from_raw(11);
         let before = source.order_revision();
-        model
-            .borrow_mut()
-            .edit(id, Edit::Notes("Retain notes".into()));
+        model.borrow_mut().edit(id, Edit::Notes("Retain notes".into()));
         let typed = DateTimeSelection::Date(DateValue::new(2026, 11, 25).unwrap());
         assert!(!source.commit_cell(row, DUE, CellValue::String("Nov 25".into())));
         assert!(!source.commit_cell(
             row,
             DUE,
             CellValue::DateTime(DateTimeSelection::Date(DateValue {
-                year: 2026,
+                year:  2026,
                 month: 2,
-                day: 30
+                day:   30,
             },))
         ));
         assert!(source.commit_cell(row, DUE, CellValue::DateTime(typed)));
         assert_ne!(source.order_revision(), before);
         assert_eq!(source.order[0], row);
-        assert_eq!(
-            source.read_cell(row, DUE),
-            ValueState::Ready(CellValue::DateTime(typed))
-        );
+        assert_eq!(source.read_cell(row, DUE), ValueState::Ready(CellValue::DateTime(typed)));
         let display = source.date_time_cell_presentation(row, DUE).unwrap();
         assert_eq!(display.caption, "Overdue");
         assert_eq!(display.severity, Severity::Error);
         assert!(!display.subdued);
         assert_eq!(model.borrow().draft(id).unwrap().notes, "Retain notes");
-        assert_eq!(
-            model.borrow().draft(id).unwrap().due,
-            NaiveDate::from_ymd_opt(2026, 11, 25).unwrap()
-        );
+        assert_eq!(model.borrow().draft(id).unwrap().due, NaiveDate::from_ymd_opt(2026, 11, 25).unwrap());
         assert_eq!(model.borrow().counts().overdue, 3);
-        model
-            .borrow_mut()
-            .filter(|filter| filter.query = "asdasd".into());
+        model.borrow_mut().filter(|filter| filter.query = "asdasd".into());
         source.drain_invalidation_events();
         assert!(!source.commit_cell(row, DUE, CellValue::DateTime(typed)));
         assert!(source.date_time_cell_presentation(row, DUE).is_none());
         model.borrow_mut().filter(|filter| filter.query.clear());
         source.drain_invalidation_events();
-        assert_eq!(
-            source.read_cell(row, DUE),
-            ValueState::Ready(CellValue::DateTime(typed))
-        );
+        assert_eq!(source.read_cell(row, DUE), ValueState::Ready(CellValue::DateTime(typed)));
     }
 }

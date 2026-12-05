@@ -17,14 +17,7 @@ pub(super) fn tasks(today: NaiveDate) -> impl Iterator<Item = Task> {
         (Shopping, "Pick up package", -3, Normal, true, 20),
         (Shopping, "Prepare shopping list", 3, Low, true, 15),
         (Portfolio, "Update portfolio", 0, High, false, 120),
-        (
-            Portfolio,
-            "Review project screenshots",
-            2,
-            Normal,
-            false,
-            45,
-        ),
+        (Portfolio, "Review project screenshots", 2, Normal, false, 45),
         (Portfolio, "Select best projects", -1, Normal, true, 60),
         (Portfolio, "Write project summary", 5, High, false, 90),
         (Portfolio, "Check contact details", 6, Low, true, 15),
@@ -53,23 +46,9 @@ pub(super) fn tasks(today: NaiveDate) -> impl Iterator<Item = Task> {
         (Shopping, "Choose a birthday card", 22, Normal, false, 20),
         (Shopping, "Replace worn dish towels", 25, Low, true, 20),
         (Shopping, "Check winter shoe sizes", 28, Normal, false, 30),
-        (
-            Portfolio,
-            "Collect launch screenshots",
-            11,
-            Normal,
-            true,
-            45,
-        ),
+        (Portfolio, "Collect launch screenshots", 11, Normal, true, 45),
         (Portfolio, "Draft a project intro", 14, High, false, 60),
-        (
-            Portfolio,
-            "Polish case study captions",
-            16,
-            Normal,
-            false,
-            45,
-        ),
+        (Portfolio, "Polish case study captions", 16, Normal, false, 45),
         (Portfolio, "Check portfolio links", 18, Normal, true, 20),
         (Portfolio, "Crop cover thumbnails", 20, Low, true, 30),
         (Portfolio, "Choose a cover layout", 23, Normal, false, 60),
@@ -82,40 +61,19 @@ pub(super) fn tasks(today: NaiveDate) -> impl Iterator<Item = Task> {
         (Website, "Clean up old redirects", 19, Low, true, 30),
         (Website, "Review page titles", 22, Low, false, 30),
         (Website, "Check the mobile footer", 26, High, false, 45),
-        (
-            Website,
-            "Write the next release update",
-            30,
-            Normal,
-            false,
-            60,
-        ),
+        (Website, "Write the next release update", 30, Normal, false, 60),
         (Rust, "Review ownership notes", 12, Normal, true, 30),
         (Rust, "Practice iterator adapters", 14, Normal, true, 45),
         (Rust, "Compare enum layouts", 16, Low, false, 30),
         (Rust, "Implement a small parser", 18, High, false, 90),
         (Rust, "Write tests for edge cases", 21, High, true, 60),
-        (
-            Rust,
-            "Read the error handling chapter",
-            23,
-            Normal,
-            false,
-            45,
-        ),
+        (Rust, "Read the error handling chapter", 23, Normal, false, 45),
         (Rust, "Explore lifetime bounds", 25, Normal, false, 60),
         (Rust, "Review the example API", 29, Low, false, 30),
         (Graphics, "Sketch camera angles", 12, Normal, true, 45),
         (Graphics, "Review material samples", 15, Low, true, 30),
         (Graphics, "Set up a light rig", 17, High, false, 60),
-        (
-            Graphics,
-            "Compare tone mapping curves",
-            19,
-            Normal,
-            false,
-            60,
-        ),
+        (Graphics, "Compare tone mapping curves", 19, Normal, false, 60),
         (Graphics, "Render a turntable", 21, Normal, false, 90),
         (Graphics, "Make a shadow study", 23, Normal, true, 45),
         (Graphics, "Save the final color presets", 27, Low, false, 30),
@@ -123,34 +81,20 @@ pub(super) fn tasks(today: NaiveDate) -> impl Iterator<Item = Task> {
     ]
     .into_iter()
     .enumerate()
-    .map(
-        move |(index, (project, title, offset, priority, completed, estimate))| {
-            let id = TaskId(index as u64 + 1);
-            let portfolio = id == TaskId(11);
-            Task {
-                id,
-                title: title.to_owned(),
-                project,
-                priority,
-                completed,
-                due: today + Duration::days(offset),
-                estimate,
-                color: if portfolio {
-                    [196, 161, 106]
-                } else {
-                    project.color()
-                },
-                tags: if portfolio {
-                    vec![TagId::Design, TagId::Work]
-                } else {
-                    vec![project.group().tag()]
-                },
-                notes: if portfolio {
-                    "Add recent projects and update screenshots.".into()
-                } else {
-                    String::new()
-                },
-            }
-        },
-    )
+    .map(move |(index, (project, title, offset, priority, completed, estimate))| {
+        let id = TaskId(index as u64 + 1);
+        let portfolio = id == TaskId(11);
+        Task {
+            id,
+            title: title.to_owned(),
+            project,
+            priority,
+            completed,
+            due: today + Duration::days(offset),
+            estimate,
+            color: if portfolio { [196, 161, 106] } else { project.color() },
+            tags: if portfolio { vec![TagId::Design, TagId::Work] } else { vec![project.group().tag()] },
+            notes: if portfolio { "Add recent projects and update screenshots.".into() } else { String::new() },
+        }
+    })
 }

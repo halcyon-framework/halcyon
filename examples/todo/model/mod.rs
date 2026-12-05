@@ -1,6 +1,5 @@
 use chrono::NaiveDate;
-use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 mod fixtures;
 
@@ -43,14 +42,7 @@ pub(crate) enum ProjectId {
 }
 
 impl ProjectId {
-    pub(crate) const ALL: [Self; 6] = [
-        Self::Home,
-        Self::Shopping,
-        Self::Portfolio,
-        Self::Website,
-        Self::Rust,
-        Self::Graphics,
-    ];
+    pub(crate) const ALL: [Self; 6] = [Self::Home, Self::Shopping, Self::Portfolio, Self::Website, Self::Rust, Self::Graphics];
 
     pub(crate) const fn name(self) -> &'static str {
         match self {
@@ -98,10 +90,7 @@ impl ProjectScope {
     }
 
     pub(crate) fn default_project(self) -> ProjectId {
-        ProjectId::ALL
-            .into_iter()
-            .find(|project| self.contains(*project))
-            .unwrap_or(ProjectId::Home)
+        ProjectId::ALL.into_iter().find(|project| self.contains(*project)).unwrap_or(ProjectId::Home)
     }
 }
 
@@ -135,14 +124,7 @@ pub(crate) enum TagId {
 }
 
 impl TagId {
-    pub(crate) const ALL: [Self; 6] = [
-        Self::Personal,
-        Self::Work,
-        Self::Learning,
-        Self::Design,
-        Self::Errand,
-        Self::Finance,
-    ];
+    pub(crate) const ALL: [Self; 6] = [Self::Personal, Self::Work, Self::Learning, Self::Design, Self::Errand, Self::Finance];
 
     pub(crate) const fn name(self) -> &'static str {
         match self {
@@ -158,16 +140,16 @@ impl TagId {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Task {
-    pub(crate) id: TaskId,
-    pub(crate) title: String,
-    pub(crate) project: ProjectId,
-    pub(crate) priority: Priority,
+    pub(crate) id:        TaskId,
+    pub(crate) title:     String,
+    pub(crate) project:   ProjectId,
+    pub(crate) priority:  Priority,
     pub(crate) completed: bool,
-    pub(crate) due: NaiveDate,
-    pub(crate) estimate: u16,
-    pub(crate) color: [u8; 3],
-    pub(crate) tags: Vec<TagId>,
-    pub(crate) notes: String,
+    pub(crate) due:       NaiveDate,
+    pub(crate) estimate:  u16,
+    pub(crate) color:     [u8; 3],
+    pub(crate) tags:      Vec<TagId>,
+    pub(crate) notes:     String,
 }
 
 #[derive(Debug)]
@@ -211,9 +193,9 @@ impl DateFilter {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Filters {
     pub(crate) project: ProjectScope,
-    pub(crate) status: StatusFilter,
-    pub(crate) date: DateFilter,
-    pub(crate) query: String,
+    pub(crate) status:  StatusFilter,
+    pub(crate) date:    DateFilter,
+    pub(crate) query:   String,
 }
 
 impl Filters {
@@ -227,16 +209,10 @@ impl Filters {
             && match self.date {
                 DateFilter::Any => true,
                 DateFilter::Today => task.due == today,
-                DateFilter::Upcoming => {
-                    (1..=7).contains(&task.due.signed_duration_since(today).num_days())
-                }
+                DateFilter::Upcoming => (1..=7).contains(&task.due.signed_duration_since(today).num_days()),
                 DateFilter::Overdue => task.due < today && !task.completed,
             }
-            && (self.query.is_empty()
-                || task
-                    .title
-                    .to_lowercase()
-                    .contains(&self.query.to_lowercase()))
+            && (self.query.is_empty() || task.title.to_lowercase().contains(&self.query.to_lowercase()))
     }
 }
 
@@ -272,42 +248,33 @@ impl SortField {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
-    pub(crate) total: usize,
-    pub(crate) today: usize,
-    pub(crate) overdue: usize,
+    pub(crate) total:     usize,
+    pub(crate) today:     usize,
+    pub(crate) overdue:   usize,
     pub(crate) completed: usize,
 }
 
 impl Counts {
     pub(crate) fn progress(self) -> f32 {
-        if self.total == 0 {
-            0.0
-        } else {
-            self.completed as f32 / self.total as f32
-        }
+        if self.total == 0 { 0.0 } else { self.completed as f32 / self.total as f32 }
     }
 }
 
 pub(crate) struct Planner {
-    tasks: BTreeMap<TaskId, Task>,
-    drafts: BTreeMap<TaskId, Task>,
-    next_id: u64,
-    filters: Filters,
-    today: NaiveDate,
-    current: Option<TaskId>,
+    tasks:                BTreeMap<TaskId, Task>,
+    drafts:               BTreeMap<TaskId, Task>,
+    next_id:              u64,
+    filters:              Filters,
+    today:                NaiveDate,
+    current:              Option<TaskId>,
     order_input_revision: u64,
-    editor_revision: u64,
+    editor_revision:      u64,
 }
 
 impl Planner {
     pub(crate) fn new(today: NaiveDate) -> Self {
         let tasks: BTreeMap<_, _> = fixtures::tasks(today).map(|task| (task.id, task)).collect();
-        let next_id = tasks
-            .keys()
-            .next_back()
-            .map_or(0, |id| id.0)
-            .checked_add(1)
-            .expect("task identity exhausted");
+        let next_id = tasks.keys().next_back().map_or(0, |id| id.0).checked_add(1).expect("task identity exhausted");
         Self {
             tasks,
             drafts: BTreeMap::new(),
@@ -376,8 +343,7 @@ impl Planner {
     }
 
     pub(crate) fn contains_visible(&self, id: TaskId) -> bool {
-        self.task(id)
-            .is_some_and(|task| self.filters.matches(task, self.today))
+        self.task(id).is_some_and(|task| self.filters.matches(task, self.today))
     }
 
     pub(crate) fn select(&mut self, id: TaskId) {
@@ -388,30 +354,21 @@ impl Planner {
     }
 
     pub(crate) fn counts(&self) -> Counts {
-        self.tasks
-            .values()
-            .fold(Counts::default(), |mut counts, task| {
-                counts.total += 1;
-                counts.today += usize::from(task.due == self.today);
-                counts.overdue += usize::from(task.due < self.today && !task.completed);
-                counts.completed += usize::from(task.completed);
-                counts
-            })
+        self.tasks.values().fold(Counts::default(), |mut counts, task| {
+            counts.total += 1;
+            counts.today += usize::from(task.due == self.today);
+            counts.overdue += usize::from(task.due < self.today && !task.completed);
+            counts.completed += usize::from(task.completed);
+            counts
+        })
     }
 
     pub(crate) fn matching_count(&self) -> usize {
-        self.tasks
-            .values()
-            .filter(|task| self.filters.matches(task, self.today))
-            .count()
+        self.tasks.values().filter(|task| self.filters.matches(task, self.today)).count()
     }
 
     pub(crate) fn ordered_ids(&self, terms: &[(SortField, bool)]) -> Vec<TaskId> {
-        let mut tasks: Vec<_> = self
-            .tasks
-            .values()
-            .filter(|task| self.filters.matches(task, self.today))
-            .collect();
+        let mut tasks: Vec<_> = self.tasks.values().filter(|task| self.filters.matches(task, self.today)).collect();
         tasks.sort_by(|a, b| {
             for (field, descending) in terms {
                 let cmp = field.compare(a, b);
@@ -548,11 +505,7 @@ impl Planner {
         true
     }
 
-    pub(crate) fn create(
-        &mut self,
-        title: String,
-        project: ProjectId,
-    ) -> Result<TaskId, &'static str> {
+    pub(crate) fn create(&mut self, title: String, project: ProjectId) -> Result<TaskId, &'static str> {
         Self::validate_title(&title)?;
         let id = self.allocate();
         self.tasks.insert(
@@ -598,26 +551,16 @@ impl Planner {
 
     fn allocate(&mut self) -> TaskId {
         let id = TaskId(self.next_id);
-        self.next_id = self
-            .next_id
-            .checked_add(1)
-            .expect("task identity exhausted");
+        self.next_id = self.next_id.checked_add(1).expect("task identity exhausted");
         id
     }
 
     fn validate_title(title: &str) -> Result<(), &'static str> {
-        if title.trim().is_empty() {
-            Err("Enter a task name.")
-        } else {
-            Ok(())
-        }
+        if title.trim().is_empty() { Err("Enter a task name.") } else { Ok(()) }
     }
 
     fn reproject(&mut self) {
-        self.order_input_revision = self
-            .order_input_revision
-            .checked_add(1)
-            .expect("data revision exhausted");
+        self.order_input_revision = self.order_input_revision.checked_add(1).expect("data revision exhausted");
         if self.current.is_some_and(|id| !self.contains_visible(id)) {
             self.current = None;
             self.bump_editor();
@@ -625,10 +568,7 @@ impl Planner {
     }
 
     fn bump_editor(&mut self) {
-        self.editor_revision = self
-            .editor_revision
-            .checked_add(1)
-            .expect("editor revision exhausted");
+        self.editor_revision = self.editor_revision.checked_add(1).expect("editor revision exhausted");
     }
 }
 
@@ -647,16 +587,18 @@ mod tests {
         let id = TaskId(19);
         let original = model.task(id).unwrap().clone();
         let due = original.due + Duration::days(2);
-        let edits = || [
-            Edit::Title("Pending task".into()),
-            Edit::Project(ProjectId::ALL[0]),
-            Edit::Priority(Priority::High),
-            Edit::Color([15, 80, 180]),
-            Edit::Due(due),
-            Edit::Estimate(120),
-            Edit::Tags(vec![TagId::Work]),
-            Edit::Notes("Pending notes".into()),
-        ];
+        let edits = || {
+            [
+                Edit::Title("Pending task".into()),
+                Edit::Project(ProjectId::ALL[0]),
+                Edit::Priority(Priority::High),
+                Edit::Color([15, 80, 180]),
+                Edit::Due(due),
+                Edit::Estimate(120),
+                Edit::Tags(vec![TagId::Work]),
+                Edit::Notes("Pending notes".into()),
+            ]
+        };
         assert!(original.completed);
         let revision = model.editor_revision();
         for edit in edits() {
@@ -787,10 +729,10 @@ mod tests {
         assert_eq!(
             planner.counts(),
             Counts {
-                total: 72,
-                today: 6,
-                overdue: 2,
-                completed: 28
+                total:     72,
+                today:     6,
+                overdue:   2,
+                completed: 28,
             }
         );
         assert_eq!(planner.ordered_ids(&[]).len(), 72);
@@ -815,9 +757,7 @@ mod tests {
     fn upcoming_includes_days_one_through_seven_and_search_is_case_insensitive() {
         let mut planner = planner();
         let due = planner.today() + Duration::days(8);
-        let id = planner
-            .create("Eighth day".to_owned(), ProjectId::Home)
-            .unwrap();
+        let id = planner.create("Eighth day".to_owned(), ProjectId::Home).unwrap();
         planner.edit(id, Edit::Due(due));
         planner.apply(id).unwrap();
         planner.filter(|f| f.date = DateFilter::Upcoming);
@@ -834,10 +774,7 @@ mod tests {
     fn order_uses_typed_fields_and_keeps_current_identity() {
         let mut planner = planner();
         planner.select(TaskId(11));
-        assert_eq!(
-            &planner.ordered_ids(&[])[..3],
-            [TaskId(9), TaskId(1), TaskId(22)]
-        );
+        assert_eq!(&planner.ordered_ids(&[])[..3], [TaskId(9), TaskId(1), TaskId(22)]);
         let title = planner.ordered_ids(&[(SortField::Title, false)]);
         assert_eq!(title[0], TaskId(7));
         let high_first = planner.ordered_ids(&[(SortField::Priority, true)]);
@@ -893,21 +830,11 @@ mod tests {
     fn creation_duplication_deletion_and_progress() {
         let mut planner = planner();
         assert!(planner.create(" ".into(), ProjectId::Home).is_err());
-        let first = planner
-            .create("New reading".into(), ProjectId::Rust)
-            .unwrap();
+        let first = planner.create("New reading".into(), ProjectId::Rust).unwrap();
         assert_eq!(first, TaskId(73));
         assert_eq!(planner.current(), Some(first));
         let task = planner.task(first).unwrap();
-        assert_eq!(
-            (task.due, task.priority, task.estimate, task.color),
-            (
-                planner.today(),
-                Priority::Normal,
-                60,
-                ProjectId::Rust.color()
-            )
-        );
+        assert_eq!((task.due, task.priority, task.estimate, task.color), (planner.today(), Priority::Normal, 60, ProjectId::Rust.color()));
         assert!(!task.completed && task.tags.is_empty() && task.notes.is_empty());
         planner.complete(first, true);
         let copy = planner.duplicate(first).unwrap();
