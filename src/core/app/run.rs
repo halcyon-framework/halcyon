@@ -1,6 +1,101 @@
 use super::*;
 use crate::renderer::wgpu_renderer::RendererInitError;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod startup_error_tests {
+    use super::*;
+    use std::{cell::Cell, error::Error, io::Write, rc::Rc, sync::{Arc, Mutex}};
+
+    fn surface_refusal() -> RendererInitError {
+        use winit::raw_window_handle::{
+            DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+        };
+        struct UnavailableWindow;
+        impl HasWindowHandle for UnavailableWindow {
+            fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+                Err(HandleError::Unavailable)
+            }
+        }
+        impl HasDisplayHandle for UnavailableWindow {
+            fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+                Err(HandleError::Unavailable)
+            }
+        }
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        instance.create_surface(UnavailableWindow).unwrap_err().into()
+    }
+
+    struct Output(Arc<Mutex<Vec<u8>>>);
+    impl Write for Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+
+    fn diagnostic(run: impl FnOnce()) -> String {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let writer = Arc::clone(&bytes);
+        let subscriber = tracing_subscriber::fmt()
+            .without_time().with_ansi(false).with_max_level(tracing::Level::ERROR)
+            .with_writer(move || Output(Arc::clone(&writer))).finish();
+        tracing::subscriber::with_default(subscriber, run);
+        String::from_utf8(bytes.lock().unwrap().clone()).unwrap()
+    }
+
+    #[test]
+    fn legacy_gpu_callback_preserves_actual_surface_cause_once() {
+        let error = AppStartupError::GpuInitialization(surface_refusal());
+        assert!(error.source().unwrap().is::<RendererInitError>());
+        assert!(error.source().unwrap().source().unwrap().is::<wgpu::CreateSurfaceError>());
+        let calls = Rc::new(Cell::new(0));
+        let observed = Rc::clone(&calls);
+        let output = diagnostic(move || dispatch_legacy_startup_error(error, move |original| {
+            observed.set(observed.get() + 1);
+            assert!(matches!(original, RendererInitError::SurfaceCreation(_)));
+            assert!(original.source().unwrap().is::<wgpu::CreateSurfaceError>());
+        }));
+        assert_eq!(calls.get(), 1);
+        assert!(output.is_empty(), "custom GPU handling must not also report by default");
+    }
+
+    #[test]
+    fn default_gpu_diagnostic_preserves_actual_surface_cause() {
+        let output = diagnostic(|| report_startup_error(
+            AppStartupError::GpuInitialization(surface_refusal()),
+        ));
+        assert_eq!(output.matches("GPU initialization failed").count(), 1);
+        assert!(output.contains("Unable to create the GPU surface."));
+        assert!(output.contains("SurfaceCreation"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn default_and_legacy_font_refusal_preserve_actual_admission_cause() {
+        use crate::core::text_engine::TextInputError;
+        use crate::platform::font_manager::{FontAsset, FontWeight};
+        let mut renderer = pollster::block_on(WgpuRenderer::new_headless()).expect("actual Metal renderer");
+        let asset = FontAsset { family_name: "Rejected application font".into(),
+            weight: FontWeight::Regular, italic: false, data: Arc::new(Vec::new()) };
+        let original = renderer.admit_font_assets(&[asset]).unwrap_err();
+        assert_eq!(original, TextInputError::FontUnavailable);
+        let error = AppStartupError::FontAdmission(original);
+        assert_eq!(error.source().unwrap().downcast_ref::<TextInputError>(), Some(&original));
+        assert!(error.to_string().contains(&original.to_string()));
+        let default = diagnostic(|| report_startup_error(error));
+        assert_eq!(default.matches("Application font admission failed").count(), 1);
+        assert_eq!(default.matches("FontUnavailable").count(), 1);
+        let gpu_calls = Rc::new(Cell::new(0));
+        let observed = Rc::clone(&gpu_calls);
+        let legacy = diagnostic(|| dispatch_legacy_startup_error(
+            AppStartupError::FontAdmission(original), move |_| observed.set(observed.get() + 1),
+        ));
+        assert_eq!(gpu_calls.get(), 0);
+        assert_eq!(legacy, default);
+    }
+}
+
 fn report_gpu_init_error(error: RendererInitError) {
     if tracing::enabled!(target: "halcyon::core::app", tracing::Level::ERROR) {
         tracing::error!(target: "halcyon::core::app", %error, cause = ?error, "GPU initialization failed");
@@ -10,6 +105,33 @@ fn report_gpu_init_error(error: RendererInitError) {
         web_sys::console::error_1(&message.into());
         #[cfg(not(target_arch = "wasm32"))]
         eprintln!("{message}");
+    }
+}
+
+fn report_startup_error(error: AppStartupError) {
+    match error {
+        AppStartupError::GpuInitialization(error) => report_gpu_init_error(error),
+        AppStartupError::FontAdmission(error) => {
+            if tracing::enabled!(target: "halcyon::core::app", tracing::Level::ERROR) {
+                tracing::error!(target: "halcyon::core::app", %error, "Application font admission failed");
+            } else {
+                let message = format!("Halcyon application font admission failed: {error}");
+                #[cfg(target_arch = "wasm32")]
+                web_sys::console::error_1(&message.into());
+                #[cfg(not(target_arch = "wasm32"))]
+                eprintln!("{message}");
+            }
+        }
+    }
+}
+
+fn dispatch_legacy_startup_error(
+    error: AppStartupError,
+    on_gpu_init_error: impl FnOnce(RendererInitError),
+) {
+    match error {
+        AppStartupError::GpuInitialization(error) => on_gpu_init_error(error),
+        error @ AppStartupError::FontAdmission(_) => report_startup_error(error),
     }
 }
 
@@ -23,9 +145,11 @@ impl App {
     ///
     /// Native platforms block until the window is closed. The browser schedules
     /// asynchronous GPU initialization and transfers the same loop to its host.
-    /// The screen's `build()` method will be called to construct the widget tree.
+    /// Successful startup calls the Screen's `mount` hook (including its legacy
+    /// `build` bridge). GPU or application-font refusal is reported once through
+    /// the default diagnostic, without activating the Screen.
     pub fn run<S: Screen + 'static>(self, screen: S) {
-        self.run_with_gpu_init_error_handler(screen, report_gpu_init_error);
+        self.run_with_startup_error_handler(screen, report_startup_error);
     }
 
     /// Run the application with a callback for GPU initialization refusal.
@@ -33,21 +157,87 @@ impl App {
     /// The callback receives the original [RendererInitError] once on refusal.
     /// Native platforms block as in [Self::run]. On Web, the callback runs
     /// from the asynchronous startup path.
+    /// Application-font admission failure uses the default diagnostic and never
+    /// invokes this GPU-only callback. Success invokes no error callback.
     pub fn run_with_gpu_init_error_handler<S: Screen + 'static>(
         self,
         screen: S,
         on_gpu_init_error: impl FnOnce(RendererInitError) + 'static,
     ) {
+        self.run_with_startup_error_handler(screen, move |error| {
+            dispatch_legacy_startup_error(error, on_gpu_init_error);
+        });
+    }
+
+    /// Run with an owned, once-only callback for a returned startup refusal.
+    ///
+    /// GPU creation, application-font admission and initial surface creation run
+    /// in that order. The first refusal delivers its original cause; successful
+    /// startup invokes no error callback. Other runtime/invariant failures are
+    /// outside this boundary.
+    ///
+    /// Native execution blocks until refusal or ordinary application exit. Web
+    /// schedules the same startup asynchronously and returns immediately.
+    /// On Web, the callback runs from that continuation after owned canvas/overlay
+    /// cleanup and initiation of bootstrap termination; it does not wait for
+    /// `LoopExiting`. The callback needs no `Send` bound. App owns both it and the
+    /// already-constructed Screen.
+    /// On refusal, the Screen is dropped once without framework lifecycle,
+    /// construction or input calls; partial native/Web resources are retired by
+    /// their existing owners. No catalog retry or font substitution is performed.
+    ///
+    /// This complete current-source example deliberately supplies an invalid
+    /// asset and retains the typed cause in caller-owned, non-`Send` state:
+    ///
+    /// ```no_run
+    /// use halcyon::core::app::{App, AppConfig, AppStartupError, Screen, ScreenFrameContext};
+    /// use halcyon::core::composition::widget;
+    /// use halcyon::platform::font_manager::{FontAsset, FontWeight};
+    /// use halcyon::widgets::label::Label;
+    /// use std::{cell::RefCell, rc::Rc, sync::Arc};
+    ///
+    /// struct Greeting;
+    /// impl Screen for Greeting {
+    ///     fn mount(&mut self, cx: &mut ScreenFrameContext<'_>) {
+    ///         cx.mount(widget(Label::new("Hello, world!"))).expect("one Greeting root");
+    ///     }
+    /// }
+    ///
+    /// fn main() {
+    ///     let failure = Rc::new(RefCell::new(None::<AppStartupError>));
+    ///     let receiver = Rc::clone(&failure);
+    ///     let invalid = FontAsset {
+    ///         family_name: "Application font".into(),
+    ///         weight: FontWeight::Regular,
+    ///         italic: false,
+    ///         data: Arc::new(Vec::new()),
+    ///     };
+    ///     let config = AppConfig::new("Greeting").with_font_assets(vec![invalid]);
+    ///     App::new(config).run_with_startup_error_handler(Greeting, move |error| {
+    ///         match &error {
+    ///             AppStartupError::FontAdmission(cause) => eprintln!("Check font assets: {cause}"),
+    ///             AppStartupError::GpuInitialization(cause) => eprintln!("GPU unavailable: {cause}"),
+    ///         }
+    ///         *receiver.borrow_mut() = Some(error);
+    ///     });
+    ///     // On Web, inspect `failure` from the asynchronous callback, not here.
+    /// }
+    /// ```
+    pub fn run_with_startup_error_handler<S: Screen + 'static>(
+        self,
+        screen: S,
+        on_startup_error: impl FnOnce(AppStartupError) + 'static,
+    ) {
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(self.run_async(screen, on_gpu_init_error));
+        wasm_bindgen_futures::spawn_local(self.run_async(screen, on_startup_error));
         #[cfg(not(target_arch = "wasm32"))]
-        pollster::block_on(self.run_async(screen, on_gpu_init_error));
+        pollster::block_on(self.run_async(screen, on_startup_error));
     }
 
     pub(super) async fn run_async<S: Screen + 'static>(
         self,
         screen: S,
-        on_gpu_init_error: impl FnOnce(RendererInitError) + 'static,
+        on_startup_error: impl FnOnce(AppStartupError) + 'static,
     ) {
         use crate::platform::window::{Window, create_app_event_loop};
         use std::sync::Arc;
@@ -58,13 +248,13 @@ impl App {
             use winit::event::{Event, StartCause};
 
             let event_loop_proxy = event_loop.create_proxy();
-            let mut initial = Some((self, screen, on_gpu_init_error));
+            let mut initial = Some((self, screen, on_startup_error));
             let mut event_handler = None;
             #[allow(deprecated)]
             event_loop
                 .run(move |event, active| {
                     if matches!(event, Event::NewEvents(StartCause::Init))
-                        && let Some((app, screen, on_gpu_init_error)) = initial.take()
+                        && let Some((app, screen, on_startup_error)) = initial.take()
                     {
                         // Winit queues creation callbacks while it is dispatching Init.
                         let window = Window::create_hidden_on_active_loop(
@@ -89,7 +279,7 @@ impl App {
                             Ok(handler) => event_handler = Some(handler),
                             Err(error) => {
                                 active.exit();
-                                on_gpu_init_error(error);
+                                on_startup_error(error);
                                 return;
                             }
                         }
@@ -147,11 +337,11 @@ impl App {
                     }
                     #[cfg(not(target_arch = "wasm32"))]
                     drop(event_loop);
-                    on_gpu_init_error(error);
+                    on_startup_error(error);
                     return;
                 }
             };
-            drop(on_gpu_init_error);
+            drop(on_startup_error);
             #[cfg(target_arch = "wasm32")]
             if browser_loop.install(browser_window.as_ref(), choice_overlay, event_handler).is_err() {
                 tracing::error!(target: "halcyon::core::app", "Browser input listener installation failed; App runtime not activated");
@@ -175,7 +365,7 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))] mut platform_density: f32,
         #[cfg(target_os = "macos")]
         mut startup_presentation: Option<crate::platform::native_startup_macos::NativeStartupPresentation>,
-    ) -> Result<impl FnMut(AppLoopEvent, Option<&winit::event_loop::ActiveEventLoop>) + 'static, RendererInitError> {
+    ) -> Result<impl FnMut(AppLoopEvent, Option<&winit::event_loop::ActiveEventLoop>) + 'static, AppStartupError> {
         use crate::core::event::{InteractionDomainId, Modifiers, WindowId};
         use crate::core::math::Point;
         use crate::platform::window::{
@@ -254,13 +444,14 @@ impl App {
             window.clone(),
             physical_size.width,
             physical_size.height,
-        ).await?;
+        ).await.map_err(AppStartupError::GpuInitialization)?;
         renderer
             .admit_font_assets(&self.config.font_assets)
-            .expect("application font admission failed before Screen construction");
+            .map_err(AppStartupError::FontAdmission)?;
 
         // SPEC-HAL-081B: Create wgpu surface for the window and register as render target
-        let wgpu_surface = renderer.try_create_surface_for_window(window.clone())?;
+        let wgpu_surface = renderer.try_create_surface_for_window(window.clone())
+            .map_err(AppStartupError::GpuInitialization)?;
 
         // SPEC-HAL-084: DrawPlanBuilder owns Build phase (consumes SceneGraph, produces DrawPlan)
         let mut draw_plan_builder: DrawPlanBuilder<crate::compositor::MultiSurfaceContract> =

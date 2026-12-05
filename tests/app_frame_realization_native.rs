@@ -40,6 +40,10 @@ mod missing_cluster_native;
 #[path = "app_frame_realization_native/native_quit.rs"]
 mod native_quit;
 
+#[cfg(target_os = "macos")]
+#[path = "app_frame_realization_native/startup_error.rs"]
+mod startup_error;
+
 #[cfg(all(target_os = "macos", feature = "test-harness"))]
 #[path = "app_frame_realization_native/arch_floor.rs"]
 mod arch_floor_native;
@@ -4441,6 +4445,20 @@ mod native_layout_transition_pacer {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "font_startup_errors_child") {
+        #[cfg(target_os = "macos")]
+        startup_error::run_child(args.get(2).expect("font startup case"));
+        #[cfg(not(target_os = "macos"))]
+        panic!("native font startup proof requires macOS");
+        return;
+    }
+    if args.iter().any(|arg| arg == "font_startup_errors") {
+        #[cfg(target_os = "macos")]
+        startup_error::run_parent();
+        #[cfg(not(target_os = "macos"))]
+        panic!("native font startup proof requires macOS");
+        return;
+    }
     if args.get(1).is_some_and(|arg| arg == "native_quit_return_child") {
         #[cfg(target_os = "macos")]
         native_quit::run_child(args.get(2).expect("native Quit child case"));

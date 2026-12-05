@@ -15,6 +15,44 @@ const WIDTH: u32 = 160;
 const HEIGHT: u32 = 90;
 
 #[test]
+fn application_font_admission_is_transactional() {
+    use crate::core::{paragraph::TextStyle, text_engine::{TextEngine, TextInputError}};
+    use crate::platform::font_manager::FontAsset;
+    let mut renderer = pollster::block_on(WgpuRenderer::new_headless())
+        .expect("actual Metal renderer required for admission proof");
+    assert_eq!(renderer.gpu_resources().adapter.get_info().backend, wgpu::Backend::Metal);
+    let before = renderer.font_face_catalog();
+    let installed = renderer.text_engine_mut().font_face_catalog().expect("installed default catalog");
+    let default = renderer.text_engine_mut().shape("default binding", 14.0).binding.unwrap();
+    let ids = |catalog: &crate::platform::font_manager::FontFaceCatalog| {
+        let mut ids: Vec<_> = catalog.faces().map(|face| face.binding.font_id()).collect();
+        ids.sort_unstable();
+        ids
+    };
+    let mut candidate = super::retained_value_updates::ui_typography_font_assets().remove(0);
+    candidate.family_name = "Application admission transaction witness".into();
+    assert!(before.find(&candidate.family_name, candidate.weight, candidate.italic).is_none());
+    let invalid = FontAsset { data: std::sync::Arc::new(Vec::new()), ..candidate.clone() };
+    assert_eq!(renderer.admit_font_assets(&[candidate.clone(), invalid]), Err(TextInputError::FontUnavailable));
+    let after = renderer.font_face_catalog();
+    assert_eq!(ids(&after), ids(&before), "do not compare freshly rebuilt Arc identity");
+    assert!(after.find(&candidate.family_name, candidate.weight, candidate.italic).is_none());
+    assert!(installed.same_generation(&renderer.text_engine_mut().font_face_catalog().unwrap()));
+    assert_eq!(renderer.text_engine_mut().shape("default binding", 14.0).binding.unwrap(), default);
+
+    renderer.admit_font_assets(&[candidate.clone()]).unwrap();
+    let face = renderer.font_face_catalog()
+        .find(&candidate.family_name, candidate.weight, candidate.italic).expect("new alias admitted");
+    assert!(!ids(&before).contains(&face.font_id));
+    let style = TextStyle::default().with_family(candidate.family_name.clone()).with_weight(candidate.weight);
+    let run = renderer.text_engine_mut().shape_styled("Application font", Some(&style), 14.0).unwrap();
+    assert!(!run.glyphs.is_empty());
+    assert!(run.width > 0.0);
+    assert_eq!(run.binding.unwrap().face().font_id(), face.font_id);
+    assert_eq!(renderer.text_engine_mut().shape("default binding", 14.0).binding.unwrap(), default);
+}
+
+#[test]
 fn ui_typography_metrics_match_bound_shaping() {
     use crate::core::paragraph::TextStyle;
     use crate::core::text_engine::TextEngine;

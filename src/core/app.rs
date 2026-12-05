@@ -9812,6 +9812,12 @@ impl AppConfig {
         self
     }
 
+    /// Admit these immutable application fonts before entering or mounting the initial Screen.
+    ///
+    /// The catalog is published only if every asset is admitted. A returned
+    /// admission failure refuses startup; [`App::run_with_startup_error_handler`]
+    /// exposes its original [`crate::core::text_engine::TextInputError`].
+    /// [`App::run`] reports it through the default startup diagnostic.
     pub fn with_font_assets(
         mut self,
         assets: Vec<crate::platform::font_manager::FontAsset>,
@@ -9989,6 +9995,38 @@ fn write_blueprint_shortcut_snapshot(snapshot: &TreeSnapshot) {
     match std::fs::write(&filename, &json) {
         Ok(_) => eprintln!("[F9] Blueprint exported to {}", filename),
         Err(e) => eprintln!("[F9] Export failed: {}", e),
+    }
+}
+
+/// A returned refusal from GPU initialization or application-font admission.
+///
+/// Delivered before framework Screen activation by
+/// [`App::run_with_startup_error_handler`]. The contained error is the original
+/// returned cause and is also available through [`std::error::Error::source`].
+/// This boundary does not include arbitrary later runtime or invariant failures.
+#[derive(Debug)]
+pub enum AppStartupError {
+    /// Renderer creation or initial surface creation was refused.
+    GpuInitialization(crate::renderer::wgpu_renderer::RendererInitError),
+    /// The existing application-font catalog admission was refused.
+    FontAdmission(crate::core::text_engine::TextInputError),
+}
+
+impl std::fmt::Display for AppStartupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::GpuInitialization(error) => write!(f, "GPU initialization failed: {error}"),
+            Self::FontAdmission(error) => write!(f, "application font admission failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for AppStartupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(match self {
+            Self::GpuInitialization(error) => error,
+            Self::FontAdmission(error) => error,
+        })
     }
 }
 

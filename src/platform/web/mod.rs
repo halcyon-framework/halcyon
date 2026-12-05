@@ -251,14 +251,14 @@ impl BrowserAppLoop {
             match (event, active) {
                 (AppLoopEvent::Native(Event::LoopExiting), _) => {
                     web_sys::console::debug_1(
-                        &"Halcyon browser bootstrap exited after GPU initialization refusal".into(),
+                        &"Halcyon browser bootstrap exited after application startup refusal".into(),
                     );
                 }
                 (_, Some(active)) if !active.exiting() => active.exit(),
                 _ => {}
             }
         })));
-        assert!(previous.is_none(), "GPU startup refusal precedes runtime installation");
+        assert!(previous.is_none(), "App startup refusal precedes runtime installation");
         if self.proxy.send_event(()).is_err() {
             self.handler.replace(None);
         }
