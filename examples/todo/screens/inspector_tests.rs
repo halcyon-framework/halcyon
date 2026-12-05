@@ -133,15 +133,18 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
     if !tree.node(notes)?.widget().as_any().is::<TextArea>() {
         return None;
     }
+
     let screen_rect = |node| {
         let (sx, sy) = tree.cumulative_scroll_offset(node);
         Some(tree.get_absolute_paint_rect(node)?.translate(-sx, -sy))
     };
+
     let viewport = tree.get_absolute_paint_rect(scroll)?;
     if viewport.width <= 0.0 || viewport.height <= 0.0 {
         return None;
     }
     let scroll_y = tree.node(scroll)?.widget().as_any().downcast_ref::<ScrollArea>()?.visual_scroll_y();
+
     let mut fields = Vec::new();
     let mut name = None;
     let mut completed = None;
@@ -151,6 +154,7 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
         let node = tree.node(node_id)?;
         let widget = node.widget().as_any();
         let rect = screen_rect(node_id)?;
+
         let matches_value = if let Some(field) = widget.downcast_ref::<TextField>() {
             name = Some(rect);
             field.text() == task.title
@@ -181,10 +185,12 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
             nodes.extend(tree.children(node_id).into_iter().rev());
             continue;
         };
+
         let enabled = node.widget().focusable();
         if !matches_value || rect.width <= 0.0 || rect.height <= 0.0 || enabled == task.completed || node.widget().capture_eligible() == task.completed {
             return None;
         }
+
         fields.push(Field {
             owner: node.id(),
             instance: node.widget().id(),
@@ -192,9 +198,11 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
             enabled,
         });
     }
+
     if fields.len() != 8 || choice_captions != [task.project.name(), task.priority.name()] {
         return None;
     }
+
     let actions = if let Some(row) = action_row {
         let row_children = tree.children(row);
         let &[apply, cancel, indicator] = row_children.as_slice() else {
@@ -204,10 +212,12 @@ fn observe_form(todo: &TodoScreen, tree: &WidgetTree, root: NodeId) -> Option<Fo
         if rects.iter().any(|rect| rect.width <= 0.0 || rect.height <= 0.0) {
             return None;
         }
+
         Some(([apply, cancel], rects))
     } else {
         None
     };
+
     Some(Form {
         owner: tree.widget_id_for_node(root)?,
         draft: task.clone(),
@@ -298,6 +308,7 @@ impl Screen for ObservedTodo {
             }
             let _ = self.entered.send(*time);
         }
+
         self.todo.handle_input(event, cx)
     }
 
@@ -306,7 +317,9 @@ impl Screen for ObservedTodo {
             self.todo
                 .settle_task_command(cx, TaskCommand::SetCompleted(true), TaskTargets::Context(Rc::from([task])));
         }
+
         self.todo.flush_pending_actions(cx);
+
         let (Some(tree), Some(frame), Some(mount)) = (cx.tree.as_deref(), self.scenes.latest(), self.todo.mounted.as_ref()) else {
             return;
         };
@@ -318,6 +331,7 @@ impl Screen for ObservedTodo {
         if tree.node(tree.root().unwrap()).is_none_or(|node| node.dirty_layout) {
             return;
         }
+
         let completed = tree.resolve_widget(&mount.footer.counts[3]).unwrap();
         let trailing = tree.get_absolute_paint_rect(completed).unwrap();
         let stats = tree.parent(completed).expect("mounted passive readout row");
@@ -327,6 +341,7 @@ impl Screen for ObservedTodo {
             (trailing.right() - (band.right() - cx.app.theme.padding.m)).abs() < 0.01,
             "readouts use the trailing band edge through the ordinary spacer: {trailing:?}, {band:?}"
         );
+
         let rows = [caption(&frame.scene.root, FIRST), caption(&frame.scene.root, SECOND)];
         let form = if let Some(inspector) = self.todo.mounted.as_ref().and_then(|m| m.inspector.as_ref()) {
             let root = tree.resolve_widget(&inspector.root).unwrap();
@@ -337,12 +352,14 @@ impl Screen for ObservedTodo {
         } else {
             None
         };
+
         let task_root = tree.resolve_widget(mount.tasks.handle()).unwrap();
         let task_body = mount.tasks.body_node(tree).unwrap();
         let body = tree.get_absolute_paint_rect(task_body).unwrap();
         if rows.iter().flatten().any(|point| point.y < body.y || point.y >= body.bottom()) {
             return;
         }
+
         let mut cells = Vec::new();
         let mut priority = [None, None];
         let mut second_done = None;
@@ -377,9 +394,11 @@ impl Screen for ObservedTodo {
             }
             nodes.extend(tree.children(node));
         }
+
         if !self.initial_sent && (rows.iter().any(Option::is_none) || priority[1].is_none() || cells.len() < 2) {
             return;
         }
+
         let planner = self.todo.model.borrow();
         let readonly_priority_caption = if planner.task(TaskId(1)).is_some_and(|task| task.completed) {
             rows[1].zip(caption(&frame.scene.root, "Priority")).and_then(|(row, header)| {
@@ -400,11 +419,13 @@ impl Screen for ObservedTodo {
                         _ => None,
                     })
                 }
+
                 in_lane(&frame.scene.root, planner.task(TaskId(1)).unwrap().priority.name(), row, header)
             })
         } else {
             None
         };
+
         let (focused, priority_sorted, selection) = tree
             .read_widget(mount.tasks.handle(), |list| {
                 (list.focused_row().map(|id| TaskId(id.raw())), list.applied_sort().is_some_and(|sort| !sort.spec.terms.is_empty()), list.selection_count())
@@ -416,6 +437,7 @@ impl Screen for ObservedTodo {
             .widget()
             .focusable()
             .then(|| center(tree.get_absolute_paint_rect(tree.resolve_widget(&mount.toolbar.actions).unwrap()).unwrap()));
+
         let observation = Observation {
             input,
             rows,
@@ -440,6 +462,7 @@ impl Screen for ObservedTodo {
             actions,
             reopen_action: caption(&frame.scene.root, "Reopen"),
         };
+
         let _ = self.outgoing.send(observation);
         self.pending = None;
         self.initial_sent = true;
@@ -451,6 +474,7 @@ impl Screen for ObservedTodo {
     fn mark_rebuild(&mut self) {
         self.todo.mark_rebuild();
     }
+
     fn take_rebuild_flag(&mut self) -> bool {
         self.todo.take_rebuild_flag()
     }
@@ -467,6 +491,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let mut config =
         UiThreadConfig::new(todo_theme(false), Box::new(FontManagerTextEngine::new_with_system_ui()), Constraints::tight(Size::new(1080.0, 660.0)));
     let observed_scenes = Arc::clone(&scenes);
+
     config.initial_screen = Some(Box::new(move || {
         Box::new(ObservedTodo {
             todo: TodoScreen::new(),
@@ -481,6 +506,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             initial_sent: false,
         })
     }));
+
     let worker = spawn_ui_thread(
         config,
         || {
@@ -495,8 +521,10 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let required = Cell::new(None);
     let clock = Cell::new(Instant::now() - Duration::from_secs(60));
     let pointer = Cell::new(Point::new(16.0, 16.0));
+
     let wait = |label: &str, predicate: &dyn Fn(&Observation) -> bool| {
         let deadline = Instant::now() + Duration::from_secs(5);
+
         loop {
             let state = observed
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -506,19 +534,23 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             }
         }
     };
+
     let wait_form = |label, predicate: &dyn Fn(&Form) -> bool| wait(label, &|state| state.form.as_ref().is_some_and(predicate));
+
     let entered_at = |time| loop {
         let actual = entered_input.recv_timeout(Duration::from_secs(5)).unwrap();
         if actual == time {
             break;
         }
     };
+
     let send = |events: Vec<RawInputEvent>, time, position| {
         required.set(Some(time));
         watch.send(time).unwrap();
         for event in events {
             input.send(event).unwrap();
         }
+
         entered_at(time);
         for offset in 1..=2 {
             let sample = time + Duration::from_millis(offset);
@@ -533,9 +565,11 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
                 .unwrap();
             entered_at(sample);
         }
+
         clock.set(time + Duration::from_millis(2));
         pointer.set(position);
     };
+
     let press = |time, position, state| RawInputEvent::PointerButton {
         window_id: WindowId::PRIMARY,
         time,
@@ -544,6 +578,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         state,
         position,
     };
+
     let click = |position: Point| {
         let time = clock.get() + Duration::from_millis(250);
         send(
@@ -555,6 +590,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             position,
         );
     };
+
     let row = |point: Point| {
         let position = Point::new(point.x + 10.0, point.y + 8.0);
         let time = clock.get() + Duration::from_millis(250);
@@ -563,8 +599,10 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             events.push(press(time + Duration::from_millis(offset), position, RawButtonState::Pressed));
             events.push(press(time + Duration::from_millis(offset + 1), position, RawButtonState::Released));
         }
+
         send(events, time + Duration::from_millis(31), position);
     };
+
     let text = |value: &str| {
         let time = clock.get() + Duration::from_millis(250);
         send(
@@ -578,6 +616,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             pointer.get(),
         );
     };
+
     let raw_key = |time, key_code, physical_key, state, modifiers| RawInputEvent::Key {
         window_id: WindowId::PRIMARY,
         time,
@@ -588,6 +627,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         repeat: false,
         modifiers,
     };
+
     let key = |code, physical| {
         let time = clock.get() + Duration::from_millis(250);
         send(
@@ -603,15 +643,18 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let initial = wait("initial task rows", &|state| state.form.is_none() && state.rows.iter().all(Option::is_some));
     assert_eq!(initial.cells.len(), 2, "only the open row mounts Choice and Date");
     assert!(initial.priority[0].is_none());
+
     let open_priority = center(initial.priority[1].as_ref().unwrap().rect);
     let row_delta = initial.rows[1].unwrap().y - initial.rows[0].unwrap().y;
     click(Point::new(open_priority.x, open_priority.y - row_delta));
     let readonly = wait("routed click on completed Priority", &|state| state.focused == Some(TaskId(9)));
     assert!(readonly.priority[0].is_none() && readonly.priority_popup_option.is_none());
+
     click(Point::new(initial.rows[0].unwrap().x + 10.0, initial.rows[0].unwrap().y + 8.0));
     let selected = wait("single selection without an inspector", &|state| state.form.is_none() && state.focused == Some(TaskId(9)) && state.selection == 1);
     assert_eq!(selected.table, initial.table);
     assert_eq!(selected.cells, initial.cells);
+
     let second_point = Point::new(selected.rows[1].unwrap().x + 10.0, selected.rows[1].unwrap().y + 8.0);
     let time = clock.get() + Duration::from_millis(250);
     send(
@@ -636,6 +679,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let toggled = wait("Ctrl toggle without an inspector", &|state| state.form.is_none() && state.focused == Some(TaskId(1)) && state.selection == 2);
     assert_eq!(toggled.table, initial.table);
     assert_eq!(toggled.cells, initial.cells);
+
     let first_point = Point::new(toggled.rows[0].unwrap().x + 10.0, toggled.rows[0].unwrap().y + 8.0);
     let time = clock.get() + Duration::from_millis(250);
     send(
@@ -658,6 +702,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let armed = wait("Shift press without reveal", &|state| state.form.is_none());
     assert_eq!(armed.table, initial.table);
     assert_eq!(armed.cells, initial.cells);
+
     let time = clock.get() + Duration::from_millis(250);
     send(
         vec![RawInputEvent::PointerMoved {
@@ -673,6 +718,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let dragged = wait("Shift range drag without reveal", &|state| state.form.is_none() && state.selection == 2);
     assert_eq!(dragged.table, initial.table);
     assert_eq!(dragged.cells, initial.cells);
+
     let time = clock.get() + Duration::from_millis(250);
     send(
         vec![
@@ -682,9 +728,11 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         time + Duration::from_millis(1),
         second_point,
     );
+
     key(KeyCode::Home, PhysicalKeyCode::Home);
     let navigated = wait("row navigation without reveal", &|state| state.form.is_none() && state.focused == Some(TaskId(9)));
     assert_eq!(navigated.table, initial.table);
+
     key(KeyCode::Enter, PhysicalKeyCode::Enter);
     let checked = wait_form("initial completed task", &|form| form.draft.title == FIRST && form.draft.completed)
         .form
@@ -700,6 +748,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let open = wait_form("initial open task", &|form| form.draft.title == SECOND && !form.draft.completed);
     let open_form = open.form.as_ref().unwrap();
     assert!(open_form.fields.iter().all(|field| field.enabled));
+
     click(Point::new(open.rows[0].unwrap().x + 10.0, open.rows[0].unwrap().y + 8.0));
     let pinned = wait("focus changes without retargeting the open form", &|state| {
         state.focused == Some(TaskId(9)) && state.form.as_ref().is_some_and(|form| form.draft.title == SECOND)
@@ -710,6 +759,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let switched_form = switched.form.as_ref().unwrap();
     assert_eq!(switched.editor_revision, revision, "explicit retarget also projects with an unchanged editor revision");
     assert_eq!(switched_form.owner, open_form.owner);
+
     click(center(switched_form.name));
     text("stale completed edit");
     click(center(switched_form.completed));
@@ -729,6 +779,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let pending = wait_form("completed draft retaining the pending name", &|form| form.draft.completed && form.draft.title.contains("retained draft"));
     let pending_form = pending.form.as_ref().unwrap();
     assert_eq!(pending_form.committed.title, FIRST);
+
     let after_notes = |form: &Form| {
         let row = form.action_row.unwrap();
         assert!((row.y - form.notes.bottom() - 8.0).abs() < 0.01);
@@ -739,12 +790,15 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
                 .all(|rect| { rect.y >= row.y && rect.bottom() <= row.bottom() + 0.01 && rect.x >= row.x && rect.right() <= row.right() })
         );
     };
+
     after_notes(pending_form);
+
     click(Point::new(pending.rows[1].unwrap().x + 10.0, pending.rows[1].unwrap().y + 8.0));
     let pinned = wait("dirty inspected task survives a new focus", &|state| {
         state.focused == Some(TaskId(1)) && state.form.as_ref().is_some_and(|form| form.draft == pending_form.draft)
     });
     assert_eq!(pinned.form.as_ref().unwrap().owner, pending_form.owner);
+
     key(KeyCode::Escape, PhysicalKeyCode::Escape);
     let dismissed = wait("row Escape dismisses the dirty form and preserves its draft", &|state| state.form.is_none());
     click(Point::new(dismissed.rows[1].unwrap().x + 10.0, dismissed.rows[1].unwrap().y + 8.0));
@@ -752,6 +806,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     row(selected.rows[1].unwrap());
     let second = wait_form("open task while first draft is pending", &|form| form.draft.title == SECOND);
     let second_form = second.form.as_ref().unwrap();
+
     click(center(second_form.name));
     text(" cancel draft");
     click(center(second_form.completed));
@@ -760,6 +815,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     })
     .form
     .unwrap();
+
     click(center(temporarily_checked.actions.unwrap()[1]));
     let cancelled = wait_form("cancelled completion draft", &|form| !form.draft.completed && form.actions.is_none());
     let cancelled_form = cancelled.form.as_ref().unwrap();
@@ -800,6 +856,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     assert!(buttons[2].y > buttons[0].y, "status wraps below the action buttons");
     assert!(buttons[0].y >= narrow.viewport.bottom());
     assert!(!narrow.action_hits);
+
     let time = clock.get() + Duration::from_millis(250);
     let wheel_point = Point::new(narrow.viewport.x + 8.0, narrow.viewport.y + 10.0);
     send(
@@ -821,6 +878,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         assert!((before.y - after.y - (scrolled_form.scroll - narrow.scroll)).abs() < 0.01);
         assert!(after.y >= scrolled_form.viewport.y && after.bottom() <= scrolled_form.viewport.bottom() + 0.01);
     }
+
     click(center(visible[0]));
     let applied = wait_form("applied completed draft", &|form| form.committed == pending_form.draft && form.actions.is_none());
     assert!(applied.form.as_ref().unwrap().action_row.is_none());
@@ -887,6 +945,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         wait("open task Priority popup", &|state| state.priority[1].as_ref().is_some_and(|choice| choice.open) && state.priority_popup_option.is_some());
     let old_option = label_hit(popup.priority_popup_option.unwrap());
     let pending_title = drafted.form.unwrap().draft.title;
+
     // Settle the ordinary app command while Choice owns a live popup. A pointer
     // click on DONE would first exercise ordinary outside-dismissal routing.
     complete.send(TaskId(1)).unwrap();
@@ -908,6 +967,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     assert_eq!(completed.second_task.priority.name(), original_priority);
     assert!(completed.readonly_priority_caption.is_some(), "completed row retains its actual read-only Priority in the header-aligned data lane");
     assert_eq!(completed.form.unwrap().draft.title, pending_title);
+
     click(old_option);
     let stale = wait("routed press at the former option", &|_| true);
     assert_eq!(stale.second_task, completed.second_task);
@@ -920,6 +980,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     assert_eq!(restored.second_task, completed.second_task);
     assert!(restored.priority[1].is_none());
     assert!(restored.readonly_priority_caption.is_some(), "filtered/restored completed row retains its read-only Priority caption");
+
     let time = clock.get() + Duration::from_millis(250);
     send(
         vec![
@@ -944,6 +1005,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     assert_eq!(caption_narrow.second_task, completed.second_task);
     assert!(caption_narrow.priority[1].is_none());
     assert_eq!((caption_narrow.table.0, caption_narrow.table.1), (restored.table.0, restored.table.1));
+
     let time = clock.get() + Duration::from_millis(250);
     send(
         vec![
@@ -966,18 +1028,22 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let restored = wait("read-only Priority after wide reflow", &|state| state.table.2 == restored.table.2 && state.readonly_priority_caption.is_some());
     assert_eq!(restored.second_task, completed.second_task);
     assert!(restored.priority[1].is_none());
+
     click(center(restored.second_done.unwrap()));
     let reopened = wait("DONE reopens the task and restores its actual Choice", &|state| !state.second_task.completed && state.priority[1].is_some());
     let choice = reopened.priority[1].as_ref().unwrap();
     assert_eq!(choice.value, original_priority);
+
     click(center(choice.rect));
     let popup = wait("reopened task admits a Choice option", &|state| state.priority_popup_option.is_some());
     click(label_hit(popup.priority_popup_option.unwrap()));
     let changed = wait("Choice commits an ordinary change after reopen", &|state| state.second_task.priority.name() == "Low");
+
     click(label_hit(changed.priority_header.unwrap()));
     let sorted = wait("ordinary Priority header sort", &|state| state.priority_sorted && state.priority[1].is_some());
     let wheel_point = center(sorted.table.2);
     let mut notes_target = None;
+
     for (delta, visible, label) in [
         (-1400.0, false, "scroll away from the edited task"),
         (1400.0, true, "scroll back to the same edited task"),
@@ -1008,6 +1074,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     row(restored.rows[1].unwrap());
     let notes_form = wait_form("Notes attached to the actual subject", &|form| form.draft.id == TaskId(1));
     let before_notes = notes_form.form.as_ref().unwrap().draft.notes.clone();
+
     let scroll_notes = |form: &Form| {
         let time = clock.get() + Duration::from_millis(250);
         let point = Point::new(form.viewport.x + 8.0, form.viewport.y + 10.0);
@@ -1023,6 +1090,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
             point,
         );
     };
+
     scroll_notes(notes_form.form.as_ref().unwrap());
     let reachable = wait_form("reachable Notes and actions", &|form| {
         center(form.notes).y >= form.viewport.y && center(form.notes).y < form.viewport.bottom() && form.action_hits
@@ -1035,6 +1103,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         .iter()
         .map(|field| (field.owner, field.instance))
         .collect::<Vec<_>>();
+
     click(center(reachable.form.as_ref().unwrap().notes));
     text(" typed first");
     key(KeyCode::Enter, PhysicalKeyCode::Enter);
@@ -1043,8 +1112,10 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
     let edited = edited.form.unwrap();
     assert_eq!(edited.fields.iter().map(|field| (field.owner, field.instance)).collect::<Vec<_>>(), owners, "accepted Notes input preserves current mounts");
     assert_eq!(edited.committed.notes, before_notes);
+
     click(center(edited.actions.unwrap()[1]));
     let cancelled = wait_form("Notes Cancel consumes the batch without replay", &|form| form.draft.notes == before_notes && form.actions.is_none());
+
     click(center(cancelled.form.as_ref().unwrap().notes));
     text(" applied notes");
     let pending_notes = wait_form("new Notes input on the same session", &|form| form.draft.notes.contains("applied notes") && form.action_hits);
@@ -1061,6 +1132,7 @@ fn inspector_mounted_todo_projects_completion_and_scrolls_draft_actions_after_no
         visible,
         scrolled_form.notes
     );
+
     drop(input);
     worker.join().unwrap();
 }
@@ -1123,11 +1195,13 @@ fn mounted_todo_completion_column_reorder_lock() {
                 }
                 let _ = self.entered.send(*time);
             }
+
             self.todo.handle_input(event, cx)
         }
 
         fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
             self.todo.flush_pending_actions(cx);
+
             let (Some(frame), Some(tree), Some(mount)) = (self.scenes.latest(), cx.tree.as_deref(), self.todo.mounted.as_ref()) else {
                 return;
             };
@@ -1146,6 +1220,7 @@ fn mounted_todo_completion_column_reorder_lock() {
             let Some(row_title) = caption(nodes, FIRST) else {
                 return;
             };
+
             let checkbox_at = Point::new(table.x + 12.0, row_title.y + 6.0);
             let checkbox = (|| {
                 let hit = tree.hit_test(checkbox_at.x, checkbox_at.y)?;
@@ -1157,6 +1232,7 @@ fn mounted_todo_completion_column_reorder_lock() {
                 Some((hit.widget_id, widget.id(), rect, checkbox.is_checked()))
             })();
             let leading_edge = draws_rect(nodes, RectF::new(table.x.floor() + 23.0, table.y, 1.0, 24.0));
+
             let _ = self.observed.send((
                 time,
                 Columns {
@@ -1177,6 +1253,7 @@ fn mounted_todo_completion_column_reorder_lock() {
         fn update(&mut self, tree: &mut WidgetTree) {
             self.todo.update(tree);
         }
+
         fn take_rebuild_flag(&mut self) -> bool {
             self.todo.take_rebuild_flag()
         }
@@ -1190,6 +1267,7 @@ fn mounted_todo_completion_column_reorder_lock() {
     let mut config =
         UiThreadConfig::new(todo_theme(false), Box::new(FontManagerTextEngine::new_with_system_ui()), Constraints::tight(Size::new(1280.0, 720.0)));
     let observed_scenes = Arc::clone(&scenes);
+
     config.initial_screen = Some(Box::new(move || {
         Box::new(ReorderWitness {
             todo: TodoScreen::new(),
@@ -1202,6 +1280,7 @@ fn mounted_todo_completion_column_reorder_lock() {
             initial_sent: false,
         })
     }));
+
     let worker = spawn_ui_thread(
         config,
         || {
@@ -1216,6 +1295,7 @@ fn mounted_todo_completion_column_reorder_lock() {
     let initial = observed.recv_timeout(Duration::from_secs(5)).expect("initial TODO frame").1;
     let mut time = Instant::now() - Duration::from_secs(16);
     let mut pointer = initial.row_title;
+
     let mut send = |position: Point, state: Option<RawButtonState>| {
         // Separate distinct press sequences without waiting on wall-clock time.
         time += Duration::from_millis(250);
@@ -1236,13 +1316,16 @@ fn mounted_todo_completion_column_reorder_lock() {
                 delta: (position.x - pointer.x, position.y - pointer.y),
             },
         };
+
         pointer = position;
         watch.send(time).unwrap();
         input.send(event).unwrap();
+
         let entered = entered_input
             .recv_timeout(Duration::from_secs(5))
             .unwrap_or_else(|error| panic!("TODO input {state:?} at {position:?}: {error}"));
         assert_eq!(entered, time);
+
         // A stationary sample supplies a frame that began after admission.
         // The next sample lets the swapchain reader observe that publication.
         for next in 1..=2 {
@@ -1258,12 +1341,15 @@ fn mounted_todo_completion_column_reorder_lock() {
                 .unwrap();
             assert_eq!(entered_input.recv_timeout(Duration::from_secs(5)).unwrap(), sample);
         }
+
         let (ack, frame) = observed
             .recv_timeout(Duration::from_secs(5))
             .unwrap_or_else(|error| panic!("routed TODO frame for {state:?} at {position:?}: {error}"));
         assert_eq!(ack, Some(time));
+
         frame
     };
+
     let press = Some(RawButtonState::Pressed);
     let release = Some(RawButtonState::Released);
     let row = Point::new(initial.row_title.x + 10.0, initial.row_title.y + 6.0);
@@ -1326,11 +1412,13 @@ fn mounted_todo_completion_column_reorder_lock() {
         send(blocked, press);
         assert_eq!(send(blocked, release).headers, reordered.headers);
     }
+
     let task_up = move_point(54.0);
     send(task_up, press);
     let menu_reordered = send(task_up, release);
     assert!(menu_reordered.headers[0].x < menu_reordered.headers[1].x);
     assert!(menu_reordered.leading_edge);
+
     println!(
         "mounted TODO header positions before {:?}, across locked boundary {:?}, legal drop {:?}; checkbox {:?} completed {} -> {}",
         selected.headers, crossing.headers, reordered.headers, original_checkbox.2, selected.completed_count, edited.completed_count

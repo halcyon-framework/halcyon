@@ -175,6 +175,7 @@ fn task_commands(all_completed: bool, title: Option<&str>) -> [(MenuItemId, Stri
         None => verb.into(),
     };
     let completion = if all_completed { "Reopen" } else { "Mark completed" };
+
     [
         (100, label("Duplicate"), TaskCommand::Duplicate),
         (101, label(completion), TaskCommand::SetCompleted(!all_completed)),
@@ -211,8 +212,10 @@ impl TaskContextMenu {
             .map(|(id, _, command)| (*id, ActionExposure::new(command.request(), policy.clone())))
             .collect();
         let items = entries.into_iter().map(|(id, label, _)| action(id, label)).collect();
+
         handle.borrow_mut().show_actions(Anchor::Point(point), items, bindings).ok()?;
         cx.nav_open_modal(Box::new(ContextMenuScreen::new(Rc::clone(&handle))));
+
         Some(Self { anchor, target, handle })
     }
 
@@ -250,6 +253,7 @@ enum MenuFacts {
 impl PlannerMenu {
     pub(super) fn new() -> Self {
         let (handle, selection) = dropdown_menu_handle();
+
         Self {
             commands: Vec::new(),
             handle,
@@ -261,6 +265,7 @@ impl PlannerMenu {
     pub(super) fn trigger(&self, caption: &str, disabled: bool) -> DropdownMenu {
         let mut trigger = DropdownMenu::new(Rc::clone(&self.handle), caption).with_sdf_trigger();
         trigger.set_disabled(disabled);
+
         trigger
     }
 
@@ -268,17 +273,21 @@ impl PlannerMenu {
         if task.is_none() {
             self.handle.borrow_mut().dismiss();
         }
+
         let facts = MenuFacts::Task(task.map(|task| (task.id, task.completed, multiple.then(|| task.title.clone()))));
         if self.handle.borrow().is_open() || self.prepared.as_ref() == Some(&facts) {
             return None;
         }
+
         self.prepared = Some(facts);
         let Some(task) = task else {
             self.commands.clear();
             return Some(Vec::new());
         };
+
         let commands = task_commands(task.completed, multiple.then_some(task.title.as_str()))
             .map(|(id, label, command)| (id, label, MenuCommand::Tasks(command, TaskTargets::Focused(task.id))));
+
         Some(self.prepare(&[&commands]))
     }
 
@@ -289,6 +298,7 @@ impl PlannerMenu {
                 let MenuCommand::Tasks(command, TaskTargets::Focused(task)) = command else {
                     return None;
                 };
+
                 let policy = ActionTarget::explicit(provider.clone(), ActionSubject::new(TaskActionSubject::Focused(*task)));
                 Some((*id, ActionExposure::new(command.request(), policy)))
             })
@@ -300,17 +310,20 @@ impl PlannerMenu {
         if self.handle.borrow().is_open() || self.prepared.as_ref() == Some(&facts) {
             return None;
         }
+
         self.prepared = Some(facts);
         let fields = SortField::ALL
             .into_iter()
             .enumerate()
             .map(|(index, choice)| (200 + index as MenuItemId, choice.name().into(), MenuCommand::Sort(choice, direction)))
             .collect::<Vec<_>>();
+
         let directions = [("Ascending", SortDirection::Ascending), ("Descending", SortDirection::Descending)]
             .into_iter()
             .enumerate()
             .map(|(index, (label, choice))| (210 + index as MenuItemId, label.into(), MenuCommand::Sort(field, choice)))
             .collect::<Vec<_>>();
+
         let mut items = self.prepare(&[&fields, &directions]);
         for item in &mut items {
             if let MenuItem::ActionRow { id, icon, .. } = item {
@@ -323,9 +336,11 @@ impl PlannerMenu {
                 *icon = current.then_some(IconId::CHECK);
             }
         }
+
         let split = fields.len();
         let directions = items.split_off(split + 1);
         items.truncate(split);
+
         let combined = SortField::ALL
             .into_iter()
             .enumerate()
@@ -336,6 +351,7 @@ impl PlannerMenu {
                     .map(|(direction_index, (label, order))| {
                         let id = 240 + (field_index * 2 + direction_index) as MenuItemId;
                         self.commands.push((id, MenuCommand::Sort(choice, order)));
+
                         MenuItem::ActionRow {
                             id,
                             label: label.into(),
@@ -346,6 +362,7 @@ impl PlannerMenu {
                         }
                     })
                     .collect();
+
                 MenuItem::ActionRow {
                     id:       230 + field_index as MenuItemId,
                     label:    choice.name().into(),
@@ -356,6 +373,7 @@ impl PlannerMenu {
                 }
             })
             .collect();
+
         Some(vec![
             MenuItem::ActionRow {
                 id:       220,
@@ -389,12 +407,14 @@ impl PlannerMenu {
         if self.handle.borrow().is_open() || self.prepared.as_ref() == Some(&facts) {
             return None;
         }
+
         self.prepared = Some(facts);
         let choices = [
             (300, "Light".into(), MenuCommand::Theme(ThemeChoice::Light)),
             (301, "Dark".into(), MenuCommand::Theme(ThemeChoice::Dark)),
             (302, "System".into(), MenuCommand::Theme(ThemeChoice::System)),
         ];
+
         let mut items = self.prepare(&[&choices]);
         for item in &mut items {
             if let MenuItem::ActionRow { id, icon, .. } = item {
@@ -406,12 +426,14 @@ impl PlannerMenu {
                 *icon = (*id == current).then_some(IconId::CHECK);
             }
         }
+
         Some(items)
     }
 
     fn prepare(&mut self, groups: &[&[(MenuItemId, String, MenuCommand)]]) -> Vec<MenuItem> {
         let mut items = Vec::new();
         self.commands.clear();
+
         for group in groups {
             if !items.is_empty() {
                 items.push(MenuItem::Separator);
@@ -421,6 +443,7 @@ impl PlannerMenu {
                 self.commands.push((*id, command.clone()));
             }
         }
+
         items
     }
 
@@ -439,6 +462,7 @@ impl PlannerMenu {
 
 pub(super) fn confirm_delete(cx: &mut ScreenContext<'_>, label: String, multiple: bool) -> DialogHandle {
     let handle = DialogHandle::new();
+
     cx.nav_open_modal(Box::new(Dialog::new(
         DialogConfig {
             title:                    if multiple { "Delete tasks?" } else { "Delete task?" }.into(),
@@ -462,6 +486,7 @@ pub(super) fn confirm_delete(cx: &mut ScreenContext<'_>, label: String, multiple
         },
         handle.clone(),
     )));
+
     handle
 }
 
@@ -496,6 +521,7 @@ pub(super) struct NewTask {
 impl NewTask {
     pub(super) fn new(model: Rc<RefCell<Planner>>, on_created: impl Fn(bool) + 'static) -> Self {
         let project = model.borrow().filters().project.default_project();
+
         Self {
             rebuild: true,
             model,
@@ -513,12 +539,15 @@ impl Screen for NewTask {
         // Deliberate reconstruction starts fresh Name text, as before, without
         // re-entering Capture. Project remains application-owned across rebuilds.
         self.name.clear();
+
         let binder = FormBinder::new();
         let name_value: ValueSlot<String> = binder.slot();
         let project_value: ValueSlot<ProjectId> = binder.slot();
+
         let name_writer = name_value.writer();
         let mut name = TextField::new().with_placeholder("Enter a task name").with_text(&self.name);
         name.set_on_change(move |text| name_writer.set(text.to_owned()));
+
         let project_writer = project_value.writer();
         let mut project = ComboBox::simple(ProjectId::ALL.map(|id| id.name().into()).to_vec());
         project.set_text_input_enabled(false);
@@ -538,6 +567,7 @@ impl Screen for NewTask {
                 Flex::column().with_padding(EdgeInsets::all(12.0)),
                 build(|root| {
                     root.mount(widget(FixedSpacer::vertical(0.0)).with_flex(FlexParams::flexible(1.0)))?;
+
                     let ((), panel, ()) = root.mount(flex(
                         Flex::row(),
                         (
@@ -546,7 +576,9 @@ impl Screen for NewTask {
                             widget(FixedSpacer::horizontal(0.0)).with_flex(FlexParams::flexible(1.0)),
                         ),
                     ))?;
+
                     root.mount(widget(FixedSpacer::vertical(0.0)).with_flex(FlexParams::flexible(1.0)))?;
+
                     Ok(panel)
                 }),
             ))
@@ -555,6 +587,7 @@ impl Screen for NewTask {
         let panel = tree.resolve_widget(&panel).expect("new modal panel construction root");
         let error_color = cx.app.theme.colors.semantic.error;
         let action = Rc::clone(&self.action);
+
         let (form, fields) = mount(
             tree,
             panel,
@@ -562,6 +595,7 @@ impl Screen for NewTask {
                 Flex::column().with_align_items(Alignment::Stretch).with_spacing(12.0),
                 build(|form| {
                     form.mount(widget(Label::new("New task").with_size(18.0)))?;
+
                     let fields = form.mount(flex(
                         Flex::column().with_align_items(Alignment::Stretch).with_spacing(8.0),
                         build(|fields| {
@@ -569,29 +603,36 @@ impl Screen for NewTask {
                                 Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
                                 (widget(Label::new("Task name")), widget(name).capture()),
                             ))?;
+
                             fields.mount(flex(
                                 Flex::column().with_align_items(Alignment::Stretch).with_spacing(4.0),
                                 (widget(Label::new("Project")), widget(project)),
                             ))?;
+
                             let error = fields.mount(
                                 widget(Label::new("").with_size(12.0).with_color(error_color))
                                     .with_flex(FlexParams::fixed(18.0))
                                     .capture(),
                             )?;
+
                             Ok(NewTaskFields { name, error })
                         }),
                     ))?;
+
                     form.mount(flex(
                         Flex::row().with_align_items(Alignment::Center).with_spacing(8.0),
                         build(|buttons| {
                             buttons.mount(widget(FixedSpacer::horizontal(0.0)).with_flex(FlexParams::flexible(1.0)))?;
+
                             for (title, next) in [("Cancel", FormAction::Cancel), ("Create", FormAction::Create)] {
                                 let action = Rc::clone(&action);
                                 buttons.mount(widget(Button::with_text(title).on_click(move || action.set(Some(next)))))?;
                             }
+
                             Ok(())
                         }),
                     ))?;
+
                     Ok(fields)
                 }),
             )
@@ -611,10 +652,12 @@ impl Screen for NewTask {
                     .with_border(cx.app.theme.colors.borders.strong, cx.app.theme.borders.b1),
             ),
         );
+
         if self.form.is_none() {
             let name = tree.resolve_widget(&fields.name).expect("new task initial focus");
             tree.defer_focus_sequence([name]);
         }
+
         self.form = Some(NewTaskForm {
             fields,
             binder,
@@ -629,11 +672,15 @@ impl Screen for NewTask {
 
     fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
         let Some(form) = &mut self.form else { return };
+
         let (mut name, mut project) = (None, None);
+
+        // NOTE: Name and Project slots are created by this form's binder and replaced with the modal mount.
         form.binder.bind(cx, |values| {
             name = values.take(&form.name).expect("new-task name slot");
             project = values.take(&form.project).expect("new-task project slot");
         });
+
         if let Some(name) = name {
             self.name = name;
         }
@@ -649,6 +696,7 @@ impl Screen for NewTask {
                     let mut model = self.model.borrow_mut();
                     model.create(self.name.clone(), self.project).map(|id| model.contains_visible(id))
                 };
+
                 match result {
                     Ok(visible) => {
                         (self.on_created)(visible);
@@ -691,6 +739,7 @@ mod tests {
             app::{AppContext, ModalStack, NavCommand, ScreenStack},
             widget_tree::WidgetTree,
         };
+
         let model = Rc::new(RefCell::new(Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap())));
         let initial = model.borrow().counts().total;
         let created = Rc::new(Cell::new(0));
@@ -700,6 +749,7 @@ mod tests {
         let (mut screens, mut modals) = (ScreenStack::new(), ModalStack::new());
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
+
         modal.mount(&mut ScreenFrameContext {
             app:         &mut app,
             tree:        &mut tree,
@@ -718,6 +768,7 @@ mod tests {
                 .read_widget(&modal.form.as_ref().unwrap().fields.error, |error| error.text.is_empty())
                 .unwrap()
         );
+
         let form = modal.form.as_ref().unwrap();
         form.name.writer().set("Settled new task".into());
         form.project.writer().set(ProjectId::Graphics);
@@ -725,6 +776,7 @@ mod tests {
         modal.flush_pending_actions(&mut cx);
         assert_eq!(model.borrow().counts().total, initial + 1);
         assert_eq!(created.get(), 1);
+
         let created_task = {
             let planner = model.borrow();
             planner
@@ -734,6 +786,7 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(created_task.project, ProjectId::Graphics);
+
         modal.flush_pending_actions(&mut cx);
         assert_eq!(model.borrow().counts().total, initial + 1);
         assert_eq!(created.get(), 1);
@@ -753,12 +806,14 @@ mod tests {
             tree,
             parent_node: root,
         });
+
         old_name.set("Retired new task".into());
         old_project.set(ProjectId::Portfolio);
         replacement.flush_pending_actions(&mut cx);
         assert_eq!(replacement.name, "", "retired receiver is refused before domain validation");
         assert_eq!(replacement.project, ProjectId::Home);
         assert!(cx.tree.as_deref().unwrap().resolve_widget(&old_handle).is_err());
+
         replacement.form.as_ref().unwrap().name.writer().set("Canceled new task".into());
         replacement.action.set(Some(FormAction::Cancel));
         replacement.flush_pending_actions(&mut cx);
@@ -771,14 +826,17 @@ mod tests {
     fn theme_menu_marks_selected_policy_independently_of_the_palette() {
         use super::super::super::todo_theme;
         use halcyon::core::app::AppContext;
+
         let mut app = AppContext::new(todo_theme(false));
         let mut menu = PlannerMenu::new();
+
         for (choice, id) in [(ThemeChoice::Light, 300), (ThemeChoice::Dark, 301), (ThemeChoice::System, 302)] {
             match choice {
                 ThemeChoice::Light => app.set_theme(todo_theme(false)),
                 ThemeChoice::Dark => app.set_theme(todo_theme(true)),
                 ThemeChoice::System => app.follow_system_theme(todo_theme(false), todo_theme(true)),
             }
+
             assert!(choice == ThemeChoice::selected(&app));
             let items = menu.prepare_theme(ThemeChoice::selected(&app)).unwrap();
             let labels = items
@@ -786,6 +844,7 @@ mod tests {
                 .filter_map(|item| if let MenuItem::ActionRow { label, .. } = item { Some(label.as_str()) } else { None })
                 .collect::<Vec<_>>();
             assert_eq!(labels, ["Light", "Dark", "System"]);
+
             let marked = items
                 .iter()
                 .filter_map(|item| {
@@ -803,6 +862,7 @@ mod tests {
             if choice == ThemeChoice::System {
                 assert!(app.theme.is_dark(), "unknown host retains the existing class while System alone is marked");
             }
+
             menu.handle.borrow_mut().show(RectF::new(0.0, 0.0, 30.0, 30.0), items);
             menu.handle.borrow_mut().select(id);
             assert!(matches!(menu.result(), Some(MenuCommand::Theme(actual)) if actual == choice));
@@ -863,15 +923,19 @@ mod tests {
             fn action_definitions(&self) -> &[ActionDefinition] {
                 self.todo.action_definitions()
             }
+
             fn default_action_request(&self, id: ActionId) -> Option<ActionRequest> {
                 self.todo.default_action_request(id)
             }
+
             fn evaluate_action(&self, request: &ActionRequest, subject: Option<&ActionSubject>) -> ActionClaim {
                 self.todo.evaluate_action(request, subject)
             }
+
             fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
                 self.todo.execute_action(cx, request, subject)
             }
+
             fn on_enter(&mut self, cx: &mut ScreenContext<'_>) {
                 self.todo.on_enter(cx);
             }
@@ -890,9 +954,11 @@ mod tests {
 
             fn flush_pending_actions(&mut self, cx: &mut ScreenContext<'_>) {
                 self.todo.flush_pending_actions(cx);
+
                 let (Some(watch), Some(frame)) = (self.pending.front(), self.scenes.latest()) else {
                     return;
                 };
+
                 let nodes = &frame.scene.root;
                 // Observe published scenes on the UI thread after ordinary routing.
                 // An open scene was published after its deferred focus was settled.
@@ -902,10 +968,12 @@ mod tests {
                 let Some(point) = caption(nodes, watch.button.unwrap_or(watch.label)) else {
                     return;
                 };
+
                 let watch = self.pending.pop_front().unwrap();
                 if watch.label == FIRST_NAME {
                     cx.request_modal_rebuild();
                 }
+
                 let _ = self.ready.send((watch.label, point));
             }
 
@@ -928,6 +996,7 @@ mod tests {
         let mut config =
             UiThreadConfig::new(todo_theme(false), Box::new(FontManagerTextEngine::new_with_system_ui()), Constraints::tight(Size::new(1080.0, 660.0)));
         let observed_scenes = Arc::clone(&scenes);
+
         config.initial_screen = Some(Box::new(move || {
             let pending = [
                 ("New task", false, None),
@@ -942,6 +1011,7 @@ mod tests {
             .into_iter()
             .map(|(label, modal_open, button)| SceneWatch { label, modal_open, button })
             .collect();
+
             Box::new(ObservedTodo {
                 todo: TodoScreen::new(),
                 scenes: observed_scenes,
@@ -949,6 +1019,7 @@ mod tests {
                 ready,
             })
         }));
+
         let worker = spawn_ui_thread(
             config,
             || {
@@ -959,15 +1030,19 @@ mod tests {
             events,
             scenes,
         );
+
         let wait_for = |label| {
             let (actual, point) = observed
                 .recv_timeout(Duration::from_secs(5))
                 .unwrap_or_else(|error| panic!("expected TODO scene caption {label:?}: {error}"));
             assert_eq!(actual, label);
+
             point
         };
+
         let click = |button: Point| {
             let position = Point::new(button.x + 4.0, button.y + 6.0);
+
             for state in [RawButtonState::Pressed, RawButtonState::Released] {
                 input
                     .send(RawInputEvent::PointerButton {
@@ -981,6 +1056,7 @@ mod tests {
                     .unwrap();
             }
         };
+
         let type_name = |name: &str| {
             input
                 .send(RawInputEvent::TextInput {
@@ -1008,6 +1084,7 @@ mod tests {
         wait_for("Enter a task name");
         type_name(REOPENED_NAME);
         wait_for(REOPENED_NAME);
+
         drop(input);
         worker.join().unwrap();
     }
@@ -1018,14 +1095,17 @@ mod tests {
         let mut menu = PlannerMenu::new();
         let task = planner.task(TaskId(11)).unwrap();
         let items = menu.prepare_task(Some(task), true).unwrap();
+
         assert!(items.iter().all(|item| matches!(item,
             MenuItem::ActionRow { label, .. } if label.contains(&task.title)
         )));
+
         menu.handle.borrow_mut().show(RectF::new(10.0, 10.0, 80.0, 28.0), items);
         assert!(menu.prepare_task(planner.task(TaskId(16)), true).is_none());
         menu.handle.borrow_mut().select(100);
         assert!(matches!(menu.result(), Some(MenuCommand::Tasks(TaskCommand::Duplicate, TaskTargets::Focused(TaskId(11))))));
         assert!(menu.result().is_none());
+
         menu.prepare_task(None, false);
         assert!(!menu.handle.borrow().is_open());
         assert!(menu.commands.is_empty());
@@ -1036,7 +1116,9 @@ mod tests {
         let mut task_menu = PlannerMenu::new();
         let mut sort_menu = PlannerMenu::new();
         let items = sort_menu.prepare_sort(SortField::Due, SortDirection::Ascending).unwrap();
+
         assert_eq!(items.len(), 3);
+
         let current = items
             .iter()
             .flat_map(|item| match item {
@@ -1051,10 +1133,12 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(current, [202, 210]);
+
         sort_menu.handle.borrow_mut().show(RectF::new(10.0, 10.0, 64.0, 28.0), items);
         assert!(sort_menu.prepare_sort(SortField::Priority, SortDirection::Descending).is_none());
         sort_menu.handle.borrow_mut().surface_mut().activate_index(1);
         assert!(sort_menu.result().is_none(), "a navigation branch is not a sort command");
+
         sort_menu.handle.borrow_mut().select(211);
         assert!(matches!(sort_menu.result(), Some(MenuCommand::Sort(SortField::Due, SortDirection::Descending))));
         assert!(task_menu.result().is_none());
@@ -1069,6 +1153,7 @@ mod tests {
             core::widget_tree::WidgetTree,
             widgets::{list_view::ListView, tabular_view::data_adapter::SortOperation},
         };
+
         fn collect(items: &[MenuItem], ids: &mut Vec<MenuItemId>, checked: &mut Vec<MenuItemId>) {
             for item in items {
                 if let MenuItem::ActionRow { id, icon, submenu, .. } = item {
@@ -1082,18 +1167,22 @@ mod tests {
                 }
             }
         }
+
         for (field_index, field) in SortField::ALL.into_iter().enumerate() {
             for (direction_index, direction) in [SortDirection::Ascending, SortDirection::Descending].into_iter().enumerate() {
                 let mut menu = PlannerMenu::new();
                 let items = menu.prepare_sort(SortField::Due, SortDirection::Ascending).unwrap();
                 let mut ids = Vec::new();
                 let mut checked = Vec::new();
+
                 collect(&items, &mut ids, &mut checked);
                 let count = ids.len();
                 ids.sort_unstable();
                 ids.dedup();
+
                 assert_eq!(ids.len(), count, "stable branch/leaf identities are disjoint");
                 assert_eq!(checked, [202, 210, 244]);
+
                 menu.handle.borrow_mut().show(RectF::new(10.0, 10.0, 64.0, 28.0), items);
                 menu.handle.borrow_mut().surface_mut().activate_index(2);
                 assert!(menu.result().is_none());
@@ -1110,6 +1199,7 @@ mod tests {
                     panic!("third-level leaf must emit its typed sort command");
                 };
                 assert_eq!((actual_field, actual_direction), (field, direction));
+
                 let model = Rc::new(RefCell::new(Planner::new(chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap())));
                 let mut tree = WidgetTree::new();
                 let root = tree.create_root(Box::new(Flex::column()), None, 0);
@@ -1123,6 +1213,7 @@ mod tests {
                         })
                     })
                     .unwrap();
+
                 let confirmed = tree
                     .read_widget(list.handle(), ListView::applied_sort)
                     .unwrap()

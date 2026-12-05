@@ -74,6 +74,7 @@ enum Intent {
     RowContext(TaskId, Point, Vec<TaskId>),
 }
 
+// NOTE: The screen recreates this bundle at mount; its views retain the handles captured from that tree.
 struct Mounted {
     toolbar:                ToolbarView,
     footer:                 FooterView,
@@ -142,18 +143,22 @@ impl Mounted {
                 .trailing_min(300.0)
                 .with_interaction_policy(VISIBLE_DIVIDER)
                 .on_ratio_changed(move |value| ratio.set(value));
+
             tree.replace_widget_only(region, Box::new(split));
             self.task_region = tree.widget_handle::<SplitPane>(region).expect("task/inspector split").erase();
             self.inspector = Some(inspector);
         }
+
         let inspector = self.inspector.as_mut().expect("mounted inspector");
         if inspector.project(tree, model, id) {
             self.new_inspector_commands = None;
         }
+
         let has_draft = model.borrow().has_draft(id);
         if !has_draft {
             self.new_inspector_commands = None;
         }
+
         if let Some(nodes) = inspector.project_actions(tree, has_draft, || [Button::with_text("Apply"), Button::with_text("Cancel")]) {
             self.new_inspector_commands = Some(nodes);
         }
@@ -164,6 +169,7 @@ impl Mounted {
         let project_key = tree
             .read_widget(&self.projects, |projects| projects.selection_state().focus_key)
             .expect("current project selection");
+
         if self.project_focus != project_key {
             self.project_focus = project_key;
             if let Some(scope) = project_key.and_then(scope_for_node) {
@@ -189,6 +195,7 @@ impl Mounted {
         let selected = tree
             .read_widget(self.tasks.handle(), ListView::selection_count)
             .expect("current TODO task selection");
+
         let mut planner = model.borrow_mut();
         if planner.current().is_none()
             && let Some(row) = focused_row
@@ -196,6 +203,7 @@ impl Mounted {
             // A filter can clear current while the list keeps its focus. Select only admits visible tasks.
             planner.select(TaskId(row.raw()));
         }
+
         let selection_available = planner.current().is_some();
         let counts = planner.counts();
         let matching = planner.matching_count();
@@ -211,6 +219,7 @@ impl Mounted {
         let revision = tree
             .read_widget(self.tasks.handle(), |list| list.applied_sort().map(|snapshot| snapshot.order_revision))
             .expect("current TODO task sort snapshot");
+
         if self.order_revision != revision {
             self.order_revision = revision;
             let body = self.tasks.body_node(tree).expect("current TODO task body");
@@ -218,6 +227,7 @@ impl Mounted {
         }
 
         self.footer.project(tree, counts, matching, selected, status);
+
         project_changed
     }
 }
@@ -279,13 +289,16 @@ impl TodoScreen {
 
     fn drain_values(&mut self, cx: &ScreenContext<'_>) {
         let Some(mount) = &mut self.mounted else { return };
+
         let query = mount.toolbar.take_query(cx);
         let edits = mount.inspector.as_mut().map(|form| form.drain(cx));
+
         // No form boundary or widget borrow overlaps application mutation.
         let mut model = self.model.borrow_mut();
         if let Some(edits) = edits {
             edits.apply(&mut model);
         }
+
         if let Some(query) = query
             && model.filters().query != query
         {
@@ -299,6 +312,7 @@ impl TodoScreen {
         if let Some(command) = self.sort_menu.result() {
             self.settle_command(cx, command);
         }
+
         if let Some(command) = self.theme_menu.result() {
             self.settle_command(cx, command);
         }
@@ -322,14 +336,17 @@ impl TodoScreen {
         if targets.ids().is_empty() || !targets.admitted(&model) {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         }
+
         let ids = targets.ids();
         let count = ids.len();
+
         match command {
             TaskCommand::Duplicate => {
                 for &id in ids {
                     model.duplicate(id);
                 }
                 drop(model);
+
                 let message = if count == 1 { "Task duplicated.".into() } else { format!("{count} tasks duplicated.") };
                 self.notify(cx, message);
             }
@@ -338,6 +355,7 @@ impl TodoScreen {
                     model.complete(id, value);
                 }
                 drop(model);
+
                 let message = match (count, value) {
                     (1, true) => "Task marked completed.".into(),
                     (1, false) => "Task reopened.".into(),
@@ -350,17 +368,21 @@ impl TodoScreen {
                 if self.delete.is_some() {
                     return ActionOutcome::Rejected(ActionRefusal::Disabled(None));
                 }
+
                 let label =
                     if let [id] = ids { format!("“{}”", model.task(*id).expect("admitted menu target").title) } else { format!("{count} selected tasks") };
                 drop(model);
+
                 let dialog = confirm_delete(cx, label, count > 1);
                 let continuation = cx.defer_current_action();
                 self.delete = Some(PendingDelete { targets, dialog, continuation });
+
                 if let Some(token) = continuation {
                     return ActionOutcome::Deferred(token);
                 }
             }
         }
+
         ActionOutcome::Handled
     }
 
@@ -368,10 +390,12 @@ impl TodoScreen {
         if self.task_context.is_some() || !cx.modals.is_empty() || !targets.contains(&id) {
             return;
         }
+
         let tasks: Option<Vec<_>> = {
             let model = self.model.borrow();
             targets.iter().map(|&id| model.task(id).cloned()).collect()
         };
+
         if let Some(tasks) = tasks {
             self.task_context = TaskContextMenu::open(cx, id, point, &tasks.iter().collect::<Vec<_>>());
         }
@@ -379,11 +403,13 @@ impl TodoScreen {
 
     fn project_context_row(&self, tree: &mut WidgetTree) {
         let Some(mount) = &self.mounted else { return };
+
         let context_row = self
             .task_context
             .as_ref()
             .and_then(TaskContextMenu::open_target)
             .map(|task| RowId::from_raw(task.0));
+
         if tree
             .update_widget(mount.tasks.handle(), |list, _| list.set_context_row(context_row))
             .expect("current TODO task contextual row")
@@ -406,6 +432,7 @@ impl TodoScreen {
 
     fn settle_task_context(&mut self, cx: &mut ScreenContext<'_>) {
         self.retire_stale_context(cx);
+
         let Some(menu) = &self.task_context else { return };
         if !menu.is_open() {
             self.task_context = None;
@@ -419,12 +446,14 @@ impl TodoScreen {
         if pending.dialog.is_open() {
             return;
         }
+
         let pending = self.delete.take().unwrap();
         let accepted = pending.dialog.pressed_key().as_deref() == Some("delete");
         if let Some(token) = pending.continuation {
             cx.settle_action_confirmation(token, accepted);
             return;
         }
+
         if accepted {
             self.delete_tasks(cx, pending.targets);
         }
@@ -435,18 +464,22 @@ impl TodoScreen {
         if targets.ids().is_empty() || !targets.admitted(&model) {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         }
+
         let ids = targets.ids();
         for &id in ids {
             model.delete(id);
         }
         drop(model);
+
         let message = if ids.len() == 1 { "Task deleted.".into() } else { format!("{} tasks deleted.", ids.len()) };
         self.notify(cx, message);
+
         ActionOutcome::Handled
     }
 
     fn settle(&mut self, cx: &mut ScreenContext<'_>, intent: Intent) {
         self.drain_values(cx);
+
         match intent {
             Intent::Status(status) => {
                 self.status.clear();
@@ -499,6 +532,7 @@ impl TodoScreen {
             }
             Intent::Apply(id) => {
                 let result = self.model.borrow_mut().apply(id);
+
                 match result {
                     Ok(true) => {
                         let message = if self.model.borrow().contains_visible(id) {
@@ -524,6 +558,7 @@ impl TodoScreen {
         let Some(mount) = &self.mounted else {
             return;
         };
+
         let multiple = tree
             .read_widget(mount.tasks.handle(), |list| list.selection_count() > 1)
             .expect("current TODO task menu selection");
@@ -533,6 +568,7 @@ impl TodoScreen {
                 self.actions_menu.prepare_task(planner.current().and_then(|id| planner.task(id)), multiple)
             })
             .flatten();
+
         if let Some(items) = items {
             let bindings = self.actions_menu.action_bindings(self.action_provider.as_ref().unwrap());
             let actions = tree.resolve_widget(&mount.toolbar.actions).expect("current task menu");
@@ -541,6 +577,7 @@ impl TodoScreen {
                 .set_action_dropdown_bindings(tree, actions, items, bindings)
                 .expect("unique task command leaves");
         }
+
         let (field, direction) = mount.confirmed_sort(tree);
         if let Some(items) = self.sort_menu.prepare_sort(field, direction) {
             tree.update_widget(&mount.toolbar.sort, |menu, effects| {
@@ -549,6 +586,7 @@ impl TodoScreen {
             })
             .expect("current sort menu");
         }
+
         if let Some(app) = app
             && let Some(items) = self.theme_menu.prepare_theme(ThemeChoice::selected(app))
         {
@@ -571,6 +609,7 @@ impl TodoScreen {
                 delete_pending:  self.delete.is_some(),
             }
         };
+
         if self.published_commands.replace(facts) != Some(facts) {
             cx.invalidate_actions();
         }
@@ -580,6 +619,7 @@ impl TodoScreen {
         if self.inspected.is_some_and(|id| !self.model.borrow().contains_visible(id)) {
             self.inspected = None;
         }
+
         if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
             mount.project_inspector(tree, &self.model, self.inspected);
         }
@@ -597,6 +637,7 @@ impl Screen for TodoScreen {
             let task = planner.task(planner.current()?)?;
             return Some(SET_COMPLETED.request(!task.completed));
         }
+
         TASK_ACTIONS.iter().find(|definition| definition.id == id)?.unit_request()
     }
 
@@ -608,11 +649,13 @@ impl Screen for TodoScreen {
                 ActionClaim::Rejected(ActionRefusal::InvalidRequest)
             };
         }
+
         let inspector = APPLY.arguments(request).is_some() || CANCEL.arguments(request).is_some();
         let command = TaskCommand::from_request(request);
         if !inspector && command.is_none() {
             return ActionClaim::Absent;
         }
+
         let planner = self.model.borrow();
         let subject = if let Some(subject) = exact {
             let Some(target) = subject.value::<TaskActionSubject>() else {
@@ -629,10 +672,12 @@ impl Screen for TodoScreen {
             };
             ActionSubject::new(target)
         };
+
         let target = subject.value::<TaskActionSubject>().unwrap();
         if !target.admitted(&planner, self.inspected) {
             return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
         }
+
         let mut facts = if matches!(target, TaskActionSubject::Inspected(id) if !planner.has_draft(*id))
             || matches!(command, Some(TaskCommand::Delete)) && self.delete.is_some()
         {
@@ -643,11 +688,13 @@ impl Screen for TodoScreen {
         if matches!(command, Some(TaskCommand::SetCompleted(false))) {
             facts = facts.with_label("Reopen");
         }
+
         ActionClaim::present(subject, facts)
     }
 
     fn execute_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
         self.drain_values(cx);
+
         let outcome = if NEW_TASK.arguments(request).is_some() {
             self.settle(cx, Intent::NewTask);
             ActionOutcome::Handled
@@ -677,20 +724,25 @@ impl Screen for TodoScreen {
         } else {
             ActionOutcome::Rejected(ActionRefusal::InvalidRequest)
         };
+
         self.publish_command_facts(cx);
+
         outcome
     }
 
     fn complete_action(&mut self, cx: &mut ScreenContext<'_>, request: &ActionRequest, subject: &ActionSubject) -> ActionOutcome {
         self.drain_values(cx);
+
         if DELETE.arguments(request).is_none() {
             return ActionOutcome::Rejected(ActionRefusal::InvalidRequest);
         }
         let Some(targets) = subject.value::<TaskActionSubject>().and_then(TaskActionSubject::targets) else {
             return ActionOutcome::Rejected(ActionRefusal::ObsoleteLifetime);
         };
+
         let outcome = self.delete_tasks(cx, targets);
         self.publish_command_facts(cx);
+
         outcome
     }
 
@@ -704,6 +756,7 @@ impl Screen for TodoScreen {
         if targets.ids().is_empty() || !targets.admitted(&self.model.borrow()) {
             return ActionClaim::Rejected(ActionRefusal::ObsoleteLifetime);
         }
+
         ActionClaim::present(subject.clone(), ActionFacts::enabled())
     }
 
@@ -711,15 +764,18 @@ impl Screen for TodoScreen {
         if let Some(menu) = self.task_context.take() {
             menu.dismiss();
         }
+
         let (root, ()) = cx.mount(flex(Flex::column(), ()).capture()).expect("TODO root composition");
         let tree = &mut *cx.tree;
         let root = tree.resolve_widget(&root).expect("new TODO root");
+
         let (query, selection_available) = {
             let model = self.model.borrow();
             (model.filters().query.clone(), model.current().is_some())
         };
         let status_intents = Rc::clone(&self.intents);
         let date_intents = Rc::clone(&self.intents);
+
         let toolbar = ToolbarView::mount(
             tree,
             root,
@@ -732,10 +788,12 @@ impl Screen for TodoScreen {
             move |status| status_intents.borrow_mut().push(Intent::Status(status)),
             move |date| date_intents.borrow_mut().push(Intent::Date(date)),
         );
+
         let new_task = tree.resolve_widget(&toolbar.new_task).expect("new task Button");
         cx.app
             .bind_action_button(tree, new_task, ActionExposure::new(NEW_TASK.request(()), ActionTarget::contextual()))
             .expect("ordinary mounted new task Button");
+
         let actions = tree.resolve_widget(&toolbar.actions).expect("new task menu");
         cx.app.enroll_action_dropdown(tree, actions).expect("ordinary mounted task DropdownMenu");
 
@@ -746,6 +804,7 @@ impl Screen for TodoScreen {
         let (project_pane, ()) = mount(tree, split, flex(Flex::column().with_spacing(2.0), ()).capture()).expect("TODO project pane");
         let project_node = tree.resolve_widget(&project_pane).expect("new project pane");
         let projects = mount_projects(tree, project_node);
+
         let (right, ()) = mount(tree, split, flex(Flex::column(), ()).capture()).expect("TODO task region");
         let region = tree.resolve_widget(&right).expect("new task region");
         let (task_pane, ()) =
@@ -755,6 +814,7 @@ impl Screen for TodoScreen {
         let inspect = Rc::clone(&self.intents);
         let complete = Rc::clone(&self.intents);
         let context = Rc::clone(&self.intents);
+
         let tasks = mount_task_list(
             tree,
             task_node,
@@ -769,6 +829,7 @@ impl Screen for TodoScreen {
             move |_, value| complete.borrow_mut().push(Intent::RowCompleted(value)),
             move |id, point, targets| context.borrow_mut().push(Intent::RowContext(id, point, targets)),
         );
+
         tree.replace_widget_only(
             split,
             Box::new(
@@ -782,6 +843,7 @@ impl Screen for TodoScreen {
         );
 
         let footer = FooterView::mount(tree, root, cx.app.theme.padding.m);
+
         let mut mounted = Mounted {
             toolbar,
             footer,
@@ -797,6 +859,7 @@ impl Screen for TodoScreen {
             new_inspector_commands: None,
             selection_available,
         };
+
         mounted.project(tree, &self.model, &self.status);
         mounted.project_inspector(tree, &self.model, self.inspected);
         self.mounted = Some(mounted);
@@ -813,9 +876,11 @@ impl Screen for TodoScreen {
         self.theme_menu.dismiss();
         self.action_provider = None;
         self.published_commands = None;
+
         if let Some(menu) = self.task_context.take() {
             menu.dismiss();
         }
+
         if let Some(tree) = cx.tree.as_deref_mut() {
             self.project_context_row(tree);
         }
@@ -825,18 +890,23 @@ impl Screen for TodoScreen {
         self.action_provider = cx.action_provider();
         self.drain_values(cx);
         self.model.borrow_mut().set_today(Local::now().date_naive());
+
         self.settle_delete(cx);
         self.settle_menu(cx);
+
         let pending = std::mem::take(&mut *self.intents.borrow_mut());
         for intent in pending {
             self.settle(cx, intent);
         }
+
         self.settle_task_context(cx);
         if let (Some(mount), Some(tree)) = (&mut self.mounted, cx.tree.as_deref_mut()) {
             mount.project(tree, &self.model, &self.status);
         }
+
         self.project_settled_inspector(cx);
         self.retire_stale_context(cx);
+
         if let Some(tree) = cx.tree.as_deref_mut() {
             if let Some(nodes) = self.mounted.as_mut().and_then(|mount| mount.new_inspector_commands.take()) {
                 for (handle, key) in nodes.into_iter().zip([APPLY, CANCEL]) {
@@ -846,13 +916,16 @@ impl Screen for TodoScreen {
                         .expect("ordinary mounted inspector action Button");
                 }
             }
+
             self.project_context_row(tree);
             self.project_menus(tree, Some(cx.app));
         }
+
         if let Some(form) = self.mounted.as_mut().and_then(|mount| mount.inspector.as_mut()) {
             form.sync_choices(cx)
                 .expect("live task form choices synchronize at the post-route owner boundary");
         }
+
         self.publish_command_facts(cx);
     }
 
@@ -860,6 +933,7 @@ impl Screen for TodoScreen {
         if let Some(mount) = &mut self.mounted {
             mount.project(tree, &self.model, &self.status);
         }
+
         self.project_menus(tree, None);
     }
 
@@ -892,6 +966,7 @@ mod context_tests {
         let mut app = AppContext::new(todo_theme(false));
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
+
         {
             let mut cx = ScreenFrameContext {
                 app:         &mut app,
@@ -900,10 +975,12 @@ mod context_tests {
             };
             todo.mount(&mut cx);
         }
+
         let mounted = todo.mounted.as_mut().unwrap();
         let host = tree.resolve_widget(mounted.tasks.handle()).unwrap();
         let body = mounted.tasks.body_node(&tree).unwrap();
         let status = mounted.footer.status.clone();
+
         // Normal ListView interaction policy, not a second selection owner.
         let owner = tree.widget_id_for_node(host).unwrap();
         let tree_ptr = &mut tree as *mut WidgetTree;
@@ -916,6 +993,7 @@ mod context_tests {
             modifiers:    Modifiers::default(),
             text:         None,
         });
+
         assert!(
             tree.node_mut(host)
                 .unwrap()
@@ -924,11 +1002,14 @@ mod context_tests {
         );
         assert_eq!(tree.read_widget(mounted.tasks.handle(), ListView::selection_count).unwrap(), 1);
         let selected = tree.read_widget(mounted.tasks.handle(), ListView::focused_row).unwrap().unwrap();
+
         mounted.project(&mut tree, &todo.model, "");
         assert!(tree.read_widget(&status, |l| l.text.starts_with("1 task selected")).unwrap());
+
         assert!(todo.model.borrow_mut().delete(TaskId(selected.raw())));
         // Exactly one call: no layout/second update may conceal a stale count or dead focus.
         mounted.project(&mut tree, &todo.model, "Task deleted.");
+
         assert_eq!(tree.read_widget(mounted.tasks.handle(), ListView::selection_count).unwrap(), 0);
         assert_eq!(tree.read_widget(mounted.tasks.handle(), ListView::focused_row).unwrap(), None);
         assert_eq!(tree.read_widget(&status, |l| l.text.clone()).unwrap(), "0 tasks selected · Task deleted.");
@@ -947,6 +1028,7 @@ mod context_tests {
         let id = TaskId(1);
         todo.inspected = Some(id);
         assert!(todo.model.borrow_mut().edit(id, Edit::Title("Initial draft".into())));
+
         {
             let mut cx = ScreenFrameContext {
                 app:         &mut app,
@@ -955,11 +1037,14 @@ mod context_tests {
             };
             todo.mount(&mut cx);
         }
+
         let retired = todo.mounted.as_ref().unwrap().new_inspector_commands.clone().unwrap();
         let form = todo.mounted.as_ref().unwrap().inspector.as_ref().unwrap().root.clone();
         let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
+
         todo.settle(&mut cx, Intent::Cancel(id));
         todo.flush_pending_actions(&mut cx);
+
         let mounted = todo.mounted.as_ref().unwrap();
         assert!(mounted.new_inspector_commands.is_none());
         assert_eq!(mounted.inspector.as_ref().unwrap().root, form);
@@ -994,10 +1079,12 @@ mod context_tests {
                 }
             }
         }
+
         let mut todo = TodoScreen::new();
         let mut app = AppContext::new(todo_theme(false));
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
+
         {
             let mut cx = ScreenFrameContext {
                 app:         &mut app,
@@ -1006,6 +1093,7 @@ mod context_tests {
             };
             todo.mount(&mut cx);
         }
+
         tree.set_flex(tree.children(root)[0], FlexParams::flexible(1.0));
         let mounted = todo.mounted.as_ref().unwrap();
         let counts = mounted.footer.counts.clone();
@@ -1021,6 +1109,7 @@ mod context_tests {
         let stats = tree.parent(nodes[0]).unwrap();
         let footer = tree.parent(stats).unwrap();
         let band = tree.parent(footer).unwrap();
+
         assert_eq!(tree.children(band).len(), 2);
         let groups = tree.children(footer);
         assert_eq!(groups.len(), 3);
@@ -1037,6 +1126,7 @@ mod context_tests {
         let mut active = ActiveLayoutTransitions::new();
         let mut triggers = Vec::new();
         let mut ticker = halcyon::core::app::EngineTicker::new(std::time::Instant::now());
+
         let mut frame = |tree: &mut WidgetTree, width| -> SceneGraph {
             ticker.begin_frame();
             build_scene(
@@ -1061,18 +1151,24 @@ mod context_tests {
                 KeyboardAuthorityMode::Navigation,
             )
         };
+
         let initial = frame(&mut tree, 1080.0);
         let initial_counts = todo.model.borrow().counts();
         let mut ink = Vec::new();
         captions(&initial.root, &mut ink);
+
         assert!(ink.contains(&format!("{}/{} completed · {:.0}%", initial_counts.completed, initial_counts.total, initial_counts.progress() * 100.0)));
+
         let geometry: Vec<_> = nodes.iter().map(|&node| tree.get_absolute_paint_rect(node).unwrap()).collect();
         todo.update(&mut tree);
+
         for &node in &nodes {
             assert!(!tree.node(node).unwrap().dirty_layout && !tree.node(node).unwrap().dirty_paint, "unchanged footer projection must report no effect");
         }
+
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
+
         {
             let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
             assert!(matches!(
@@ -1081,7 +1177,9 @@ mod context_tests {
             ));
             todo.settle(&mut cx, Intent::Status(StatusFilter::Completed));
         }
+
         todo.update(&mut tree);
+
         assert!(tree.node(nodes[4]).unwrap().dirty_paint);
         assert!(!tree.node(nodes[4]).unwrap().dirty_layout, "progress has only a paint effect");
         for (index, handle) in counts.iter().enumerate() {
@@ -1093,6 +1191,7 @@ mod context_tests {
         assert!(tree.node(nodes[3]).unwrap().dirty_layout, "changed readout is measured");
         assert!(tree.node(nodes[5]).unwrap().dirty_layout, "changed caption is measured");
         assert!(!tree.node(nodes[0]).unwrap().dirty_layout, "unchanged total does no work");
+
         // Recreate only the local observation closure after the App borrow; the
         // application tree and all eight actual concrete mounts stay unchanged.
         let mut frame = |tree: &mut WidgetTree, width| -> SceneGraph {
@@ -1119,11 +1218,13 @@ mod context_tests {
                 KeyboardAuthorityMode::Navigation,
             )
         };
+
         for width in [1080.0, 720.0, 1080.0] {
             let scene = frame(&mut tree, width);
             let mut ink = Vec::new();
             captions(&scene.root, &mut ink);
             let count = todo.model.borrow().matching_count();
+
             assert!(ink.contains(&format!("{count} matching tasks")));
             assert_eq!(nodes.iter().map(|&node| tree.widget_id_for_node(node).unwrap()).collect::<Vec<_>>(), identities);
             assert_eq!(counts, todo.mounted.as_ref().unwrap().footer.counts);
@@ -1134,6 +1235,7 @@ mod context_tests {
             assert!(last.bottom() <= band_rect.bottom());
             assert_eq!(tree.get_absolute_paint_rect(nodes[4]).unwrap().width, geometry[4].width);
         }
+
         todo.update(&mut tree);
         assert!(
             nodes
@@ -1153,11 +1255,13 @@ mod context_tests {
             },
             platform::font_manager_text_engine::FontManagerTextEngine,
         };
+
         let mut todo = TodoScreen::new();
         let mut app = AppContext::new(todo_theme(false));
         let (mut screens, mut modals) = (ScreenStack::new(), ModalStack::new());
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
+
         {
             let mut cx = ScreenFrameContext {
                 app:         &mut app,
@@ -1166,18 +1270,23 @@ mod context_tests {
             };
             todo.mount(&mut cx);
         }
+
         tree.set_flex(tree.children(root)[0], FlexParams::flexible(1.0));
         let task = TaskId(1);
+
         {
             let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
             todo.settle(&mut cx, Intent::Inspect(task));
         }
+
         todo.model.borrow_mut().edit(task, Edit::Title("Retained draft".into()));
         {
             let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, Some(&mut tree));
             todo.flush_pending_actions(&mut cx);
         }
+
         todo.update(&mut tree);
+
         let draft = todo.model.borrow().draft(task).unwrap().clone();
         let mount = todo.mounted.as_ref().unwrap();
         let nodes = [
@@ -1190,6 +1299,7 @@ mod context_tests {
         let mut text = FontManagerTextEngine::new_with_system_ui();
         let start = std::time::Instant::now();
         let mut ticker = EngineTicker::new(start);
+
         for (frame, (choice, width)) in [
             (ThemeChoice::Light, 1080.0),
             (ThemeChoice::Dark, 1080.0),
@@ -1203,16 +1313,19 @@ mod context_tests {
                 let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
                 todo.settle(&mut cx, Intent::Theme(choice));
             }
+
             todo.project_menus(&mut tree, Some(&mut app));
             assert!(choice == ThemeChoice::selected(&app));
             if app.take_theme_changed() {
                 tree.mark_subtree_dirty(root);
             }
+
             ticker.begin_frame_at(start + std::time::Duration::from_millis(frame as u64 * 16));
             {
                 let _layout = LayoutAuthorityGuard::enter();
                 layout_tree(&mut tree, root, Constraints::tight(Size::new(width, 660.0)), &app.theme, &mut text, None);
             }
+
             let mount = todo.mounted.as_ref().unwrap();
             let commands = tree.parent(tree.resolve_widget(&mount.toolbar.sort).unwrap()).unwrap();
             let tip = tree.parent(tree.resolve_widget(&mount.toolbar.theme).unwrap()).unwrap();
@@ -1225,6 +1338,7 @@ mod context_tests {
                 }
                 ancestor = tree.parent(node);
             };
+
             let band = tree.get_absolute_paint_rect(toolbar).unwrap();
             let group = tree.get_absolute_paint_rect(commands).unwrap();
             assert_eq!(band.x, 0.0);
@@ -1255,8 +1369,10 @@ mod context_tests {
         let NavCommand::OpenModal(mut dialog) = queued.remove(0) else {
             panic!("expected the task delete confirmation");
         };
+
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
+
         {
             let mut frame = ScreenFrameContext {
                 app:         cx.app,
@@ -1265,6 +1381,7 @@ mod context_tests {
             };
             dialog.mount(&mut frame);
         }
+
         let children = tree.children(root);
         let [body] = children.as_slice() else {
             panic!("expected the mounted dialog body");
@@ -1272,6 +1389,7 @@ mod context_tests {
         let owner = tree.widget_id_for_node(*body).unwrap();
         let tree_ptr = &mut tree as *mut WidgetTree;
         let mut event_cx = EventContext::new(owner, tree_ptr, 0, std::ptr::null_mut(), None, None, false, false, KeyboardAuthorityMode::Navigation);
+
         for key_code in [KeyCode::Right, KeyCode::Enter] {
             let event = Event::Key(KeyEvent {
                 key_code,
@@ -1288,6 +1406,7 @@ mod context_tests {
                     .handle_event(&mut event_cx, &event, EventPhase::Target)
             );
         }
+
         dialog.flush_pending_actions(cx);
         assert!(matches!(cx.app.take_nav_queue().as_slice(), [NavCommand::CloseModal]));
     }
@@ -1296,6 +1415,7 @@ mod context_tests {
     fn task_context_keeps_filtered_members_and_refuses_a_missing_member() {
         let mut todo = TodoScreen::new();
         let (hidden, anchor) = (TaskId(1), TaskId(9));
+
         {
             let mut model = todo.model.borrow_mut();
             let title = model.task(anchor).unwrap().title.clone();
@@ -1304,6 +1424,7 @@ mod context_tests {
             assert!(!model.contains_visible(hidden));
             assert!(!model.task(hidden).unwrap().completed);
         }
+
         let ids = [hidden, anchor];
         let targets = TaskTargets::Context(Rc::from(ids));
         let mut app = AppContext::new(todo_theme(false));
@@ -1337,6 +1458,7 @@ mod context_tests {
         for remove_member in [false, true] {
             let mut todo = TodoScreen::new();
             let ids = [TaskId(1), TaskId(9)];
+
             {
                 let mut model = todo.model.borrow_mut();
                 let title = model.task(ids[1]).unwrap().title.clone();
@@ -1344,21 +1466,25 @@ mod context_tests {
                 assert!(!model.contains_visible(ids[0]));
                 assert!(model.contains_visible(ids[1]));
             }
+
             let mut app = AppContext::new(todo_theme(false));
             let mut screens = ScreenStack::new();
             let mut modals = ModalStack::new();
             let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
             let targets = TaskTargets::Context(Rc::from(ids));
+
             todo.settle_task_command(&mut cx, TaskCommand::Delete, targets);
             assert_eq!(todo.delete.as_ref().unwrap().targets.ids(), &ids);
             if remove_member {
                 assert!(todo.model.borrow_mut().delete(ids[0]));
             }
+
             let before = todo.model.borrow().counts().total;
             accept_delete_confirmation(&mut cx);
             assert_eq!(todo.delete.as_ref().unwrap().dialog.pressed_key().as_deref(), Some("delete"));
             todo.settle_delete(&mut cx);
             assert!(todo.delete.is_none());
+
             let model = todo.model.borrow();
             assert!(model.task(ids[0]).is_none());
             assert_eq!(model.task(ids[1]).is_some(), remove_member);
@@ -1375,6 +1501,7 @@ mod context_tests {
         let mut modals = ModalStack::new();
         let mut tree = WidgetTree::new();
         let root = tree.create_root(Box::new(Flex::column()), None, 0);
+
         {
             let mut frame = ScreenFrameContext {
                 app:         &mut app,
@@ -1383,39 +1510,49 @@ mod context_tests {
             };
             todo.mount(&mut frame);
         }
+
         let mut cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
         let (inspected, focused) = (TaskId(1), TaskId(9));
+
         todo.settle(&mut cx, Intent::Select(inspected));
         flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
+
         todo.settle(&mut cx, Intent::Inspect(inspected));
         flush(&mut todo, &mut cx, &mut tree);
         let form = todo.mounted.as_ref().unwrap().inspector.as_ref().unwrap().root.clone();
+
         {
             let mut model = todo.model.borrow_mut();
             assert!(model.edit(inspected, Edit::Estimate(17)));
             assert!(model.edit(focused, Edit::Completed(false)));
             assert!(model.edit(focused, Edit::Estimate(23)));
         }
+
         todo.settle(&mut cx, Intent::Select(focused));
         flush(&mut todo, &mut cx, &mut tree);
         assert_eq!(todo.inspected, Some(inspected));
         assert_eq!(todo.mounted.as_ref().unwrap().inspector.as_ref().unwrap().root, form);
+
         let focused_draft = todo.model.borrow().draft(focused).unwrap().clone();
         todo.settle(&mut cx, Intent::Cancel(inspected));
         assert!(!todo.model.borrow().has_draft(inspected));
         assert_eq!(todo.model.borrow().draft(focused), Some(&focused_draft));
+
         assert!(todo.model.borrow_mut().edit(inspected, Edit::Estimate(19)));
         todo.settle(&mut cx, Intent::Apply(inspected));
         assert_eq!(todo.model.borrow().task(inspected).unwrap().estimate, 19);
         assert_eq!(todo.model.borrow().draft(focused), Some(&focused_draft));
+
         let before = todo.model.borrow().counts().total;
         todo.settle_task_command(&mut cx, TaskCommand::Duplicate, TaskTargets::Focused(focused));
         assert_eq!(todo.model.borrow().counts().total, before + 1);
         assert_eq!(todo.inspected, Some(inspected));
+
         let targets = TaskTargets::Context(Rc::from([inspected, focused]));
         todo.settle_task_command(&mut cx, TaskCommand::SetCompleted(true), targets);
         assert!([inspected, focused].into_iter().all(|id| todo.model.borrow().task(id).unwrap().completed));
+
         assert!(todo.model.borrow_mut().edit(inspected, Edit::Completed(false)));
         let draft = todo.model.borrow().draft(inspected).unwrap().clone();
         let title = todo.model.borrow().task(focused).unwrap().title.clone();
@@ -1425,18 +1562,22 @@ mod context_tests {
         assert!(todo.inspected.is_none());
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
         assert_eq!(todo.model.borrow().draft(inspected), Some(&draft));
+
         search.set(String::new());
         flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
+
         todo.settle(&mut cx, Intent::Inspect(inspected));
         flush(&mut todo, &mut cx, &mut tree);
         todo.settle(&mut cx, Intent::ClearCurrent);
         flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.inspected.is_none());
         assert_eq!(todo.model.borrow().draft(inspected), Some(&draft));
+
         todo.settle(&mut cx, Intent::Select(inspected));
         flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.mounted.as_ref().unwrap().inspector.is_none());
+
         todo.settle(&mut cx, Intent::Inspect(inspected));
         flush(&mut todo, &mut cx, &mut tree);
         assert!(todo.model.borrow_mut().delete(inspected));

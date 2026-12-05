@@ -48,13 +48,16 @@ impl FooterView {
                                         )
                                         .with_flex(FlexParams::fixed(320.0)),
                                     )?;
+
                                     let matches = leading.mount(widget(Label::new("").with_size(12.0)).capture())?;
                                     let status = leading.mount(widget(Label::new("").with_size(12.0)).capture())?;
+
                                     Ok((progress, completion, matches, status))
                                 }),
                             ))?;
 
                             footer.mount(widget(FlexSpacer::new()).with_flex(FlexParams::flexible(1.0)))?;
+
                             let (total, today, overdue, completed) = footer.mount(flex(
                                 Flex::row().with_spacing(8.0).with_align_items(Alignment::Center),
                                 (
@@ -83,8 +86,10 @@ impl FooterView {
     }
 
     pub(crate) fn project(&self, tree: &mut WidgetTree, counts: Counts, matching: usize, selected: usize, status: &str) {
+        // NOTE: These handles are captured at mount and replaced together with the screen's mounted view.
         for (handle, value) in self.counts.iter().zip([counts.total, counts.today, counts.overdue, counts.completed]) {
             let value = value.to_string();
+
             tree.update_widget(handle, |readout, effects| {
                 if readout.value() != value {
                     readout.set_value(value);
@@ -95,6 +100,7 @@ impl FooterView {
         }
 
         let fraction = counts.progress();
+
         tree.update_widget(&self.progress, |progress, effects| {
             if progress.value() != fraction {
                 progress.set_value(fraction);

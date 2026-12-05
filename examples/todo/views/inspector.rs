@@ -57,6 +57,7 @@ fn choice(labels: Vec<String>, index: usize) -> ComboBox {
     choice
         .set_display_selection(Some(OptionId::from_raw(index as u64)), caption)
         .expect("selected option belongs to the form");
+
     choice
 }
 
@@ -87,6 +88,7 @@ fn tags(writer: ValueWriter<Vec<TagId>>, task: &Task) -> TagInput {
                     TagEntry::Custom(_) => None,
                 })
                 .collect();
+
             writer.set(ids);
         })
 }
@@ -98,6 +100,7 @@ fn notes(writer: ValueWriter<String>, task: &Task) -> TextArea {
         .with_text(&task.notes)
         .with_enabled(!task.completed);
     notes.set_on_change(move |text| writer.set(text.to_owned()));
+
     notes
 }
 
@@ -120,6 +123,7 @@ struct FormValues {
 impl FormValues {
     fn new(subject: TaskId) -> Self {
         let binder = FormBinder::new();
+
         Self {
             subject,
             name: binder.slot(),
@@ -137,36 +141,47 @@ impl FormValues {
 
     fn drain(&mut self, cx: &ScreenContext<'_>) -> FormEdits {
         let mut edits = Vec::new();
+
+        // NOTE: All slots are allocated by this binder and retained with the same task session.
         self.binder.bind(cx, |values| {
             // Permission-changing completion is deliberately last.
             if let Some(value) = values.take(&self.name).expect("session name slot") {
                 edits.push(Edit::Title(value));
             }
+
             if let Some(value) = values.take(&self.project).expect("session project slot") {
                 edits.push(Edit::Project(value));
             }
+
             if let Some(value) = values.take(&self.priority).expect("session priority slot") {
                 edits.push(Edit::Priority(value));
             }
+
             if let Some(value) = values.take(&self.color).expect("session color slot") {
                 edits.push(Edit::Color(value));
             }
+
             if let Some(value) = values.take(&self.date).expect("session date slot") {
                 edits.push(Edit::Due(value));
             }
+
             if let Some(value) = values.take(&self.estimate).expect("session estimate slot") {
                 edits.push(Edit::Estimate(value));
             }
+
             if let Some(value) = values.take(&self.tags).expect("session tags slot") {
                 edits.push(Edit::Tags(value));
             }
+
             if let Some(value) = values.take(&self.notes).expect("session notes slot") {
                 edits.push(Edit::Notes(value));
             }
+
             if let Some(value) = values.take(&self.completed).expect("session completion slot") {
                 edits.push(Edit::Completed(value));
             }
         });
+
         FormEdits { subject: self.subject, edits }
     }
 }
@@ -212,6 +227,7 @@ impl Fields {
         let viewport = tree.resolve_widget(&scroll).expect("new inspector viewport");
         let (content, ()) = mount(tree, viewport, flex(Flex::row(), ()).capture()).expect("TODO inspector scroll content");
         let content = tree.resolve_widget(&content).expect("new inspector scroll content");
+
         let group = mount(
             tree,
             content,
@@ -229,15 +245,18 @@ impl Fields {
         tree.replace_widget_only(group, Box::new(GroupBox::new(root, "Inspector").with_padding(GROUP_PADDING).with_label_size(13.0)));
         tree.update_widget(&scroll, |scroll, _| scroll.wire_content(content))
             .expect("inspector viewport wiring");
+
         Self::mount_controls(tree, root, task)
     }
 
     fn mount_controls(tree: &mut WidgetTree, root: NodeId, task: Task) -> Self {
         let values = FormValues::new(task.id);
+
         let completed_writer = values.completed.writer();
         let mut completed = Checkbox::new().with_label("Completed");
         completed.set_checked(task.completed);
         let completed = completed.on_toggle_changed(move |value| completed_writer.set(value));
+
         let name_writer = values.name.writer();
         let mut name = TextField::new().with_text(&task.title).with_enabled(!task.completed);
         name.set_on_change(move |text| name_writer.set(text.to_owned()));
@@ -251,6 +270,7 @@ impl Fields {
                 project_writer.set(*project);
             }
         });
+
         let priority_writer = values.priority.writer();
         let mut priority = choice(Priority::ALL.map(|priority| priority.name().into()).to_vec(), task.priority as usize);
         priority.set_on_committed(move |value| {
@@ -271,6 +291,7 @@ impl Fields {
                     date_writer.set(value);
                 }
             });
+
         let estimate_writer = values.estimate.writer();
         let mut estimate = SpinBox::new()
             .with_min(0)
@@ -279,13 +300,16 @@ impl Fields {
             .with_value(i64::from(task.estimate))
             .on_value_changed(move |value| estimate_writer.set(u16::try_from(value).expect("bounded minute estimate")));
         estimate.set_disabled(task.completed);
+
         let color_writer = values.color.writer();
         let mut color = ColorPickerField::new().with_color(task_color(&task)).with_enabled(!task.completed);
         color.set_on_committed(move |color| color_writer.set([color.r, color.g, color.b].map(srgb_byte)));
 
         let completed = mount(tree, root, widget(completed).capture()).expect("TODO completion field");
+
         mount(tree, root, widget(Label::new("Name"))).expect("TODO name caption");
         let name = mount(tree, root, widget(name).capture()).expect("TODO name field");
+
         let (((), project), ((), priority)) = mount(
             tree,
             root,
@@ -306,6 +330,7 @@ impl Fields {
             ),
         )
         .expect("TODO classification fields");
+
         if task.completed {
             for handle in [&project, &priority] {
                 let node = tree.resolve_widget(handle).expect("new inspector Choice");
@@ -328,12 +353,16 @@ impl Fields {
             ),
         )
         .expect("TODO schedule fields");
+
         mount(tree, root, widget(Label::new("Tags"))).expect("TODO tags caption");
         let tags = mount(tree, root, widget(tags(values.tags.writer(), &task)).capture()).expect("TODO tags field");
+
         mount(tree, root, widget(Divider::horizontal())).expect("TODO notes divider");
         mount(tree, root, widget(SectionHeader::new("Notes").with_emphasis(SectionHeaderEmphasis::Subtle))).expect("TODO notes caption");
         let notes = mount(tree, root, widget(notes(values.notes.writer(), &task)).capture()).expect("TODO notes field");
+
         let root = tree.widget_handle(root).expect("inspector's retained GroupBox root");
+
         Self {
             root,
             values,
@@ -353,6 +382,8 @@ impl Fields {
     fn project(&mut self, tree: &mut WidgetTree, task: Task) {
         let old = &self.projected;
         assert_eq!(old.id, task.id, "field session cannot retarget");
+
+        // NOTE: Retargeting creates a new Fields session; projection updates the handles captured for this task.
         if old.title != task.title {
             tree.update_widget(&self.name, |name, effects| {
                 if name.text() != task.title {
@@ -362,6 +393,7 @@ impl Fields {
             })
             .expect("current inspector name");
         }
+
         if old.completed != task.completed {
             tree.update_widget(&self.completed, |completed, effects| {
                 completed.set_checked(task.completed);
@@ -369,6 +401,7 @@ impl Fields {
             })
             .expect("current inspector completion");
         }
+
         if old.color != task.color {
             tree.update_widget(&self.color, |color, effects| {
                 color.set_color(task_color(&task));
@@ -376,6 +409,7 @@ impl Fields {
             })
             .expect("current inspector color");
         }
+
         if old.due != task.due {
             tree.update_widget(&self.date, |date, effects| {
                 date.set_value(date_selection(task.due)).expect("date mode");
@@ -383,6 +417,7 @@ impl Fields {
             })
             .expect("current inspector due date");
         }
+
         if old.estimate != task.estimate {
             tree.update_widget(&self.estimate, |estimate, effects| {
                 if estimate.value() != i64::from(task.estimate) {
@@ -392,6 +427,8 @@ impl Fields {
             })
             .expect("current inspector estimate");
         }
+
+        // WARNING: Widget replacement preserves the node but retires its handle; recapture it before the next access.
         if old.tags != task.tags
             && !tree
                 .read_widget(&self.tags, |tags| tags.committed_ids().into_iter().eq(task.tags.iter().map(|id| *id as u64)))
@@ -401,6 +438,7 @@ impl Fields {
             tree.replace_widget_only(node, Box::new(tags(self.values.tags.writer(), &task)));
             self.tags = tree.widget_handle(node).expect("replacement tags mount");
         }
+
         if old.notes != task.notes
             && tree
                 .read_widget(&self.notes, |notes| notes.text() != task.notes)
@@ -410,6 +448,7 @@ impl Fields {
             tree.replace_widget_only(node, Box::new(notes(self.values.notes.writer(), &task)));
             self.notes = tree.widget_handle(node).expect("replacement notes mount");
         }
+
         if old.completed != task.completed {
             let nodes = [
                 tree.resolve_widget(&self.name).expect("current name availability target"),
@@ -421,11 +460,13 @@ impl Fields {
                 tree.resolve_widget(&self.tags).expect("current tags availability target"),
                 tree.resolve_widget(&self.notes).expect("current notes availability target"),
             ];
+
             for node in nodes {
                 tree.request_widget_enabled(node, !task.completed)
                     .expect("mounted inspector field availability");
             }
         }
+
         self.projected = task;
     }
 }
@@ -446,7 +487,10 @@ impl TaskForm {
             (self.fields.project.clone(), task.project.name(), ProjectId::ALL.map(|value| value.name()).to_vec()),
             (self.fields.priority.clone(), task.priority.name(), Priority::ALL.map(|value| value.name()).to_vec()),
         ];
+
         let mut requests = Vec::new();
+
+        // NOTE: Post-route projection selects the current field session before Choice synchronization.
         for (handle, caption, labels) in choices {
             if tree
                 .read_widget(&handle, |choice| choice.input_text() == caption)
@@ -454,6 +498,7 @@ impl TaskForm {
             {
                 continue;
             }
+
             let node = tree.resolve_widget(&handle).map_err(|_| CompositeEditOutcome::Retired)?;
             let host = tree.widget_id_for_node(node).ok_or(CompositeEditOutcome::Retired)?;
             requests.push((
@@ -464,10 +509,12 @@ impl TaskForm {
                 },
             ));
         }
+
         if requests.is_empty() {
             self.revision = self.pending_revision;
             return Ok(());
         }
+
         cx.with_composite_editors(|owner| {
             for (host, spec) in requests {
                 let id = owner.resolve(host)?;
@@ -476,9 +523,12 @@ impl TaskForm {
                     return Err(reply.outcome);
                 }
             }
+
             Ok(())
         })??;
+
         self.revision = self.pending_revision;
+
         Ok(())
     }
 
@@ -487,9 +537,11 @@ impl TaskForm {
         let task = planner.draft(id).expect("selected task").clone();
         let revision = planner.editor_revision();
         drop(planner);
+
         let (root, ()) = mount(tree, parent, flex(Flex::column().with_padding(EdgeInsets::all(2.0)), ()).capture()).expect("TODO inspector outer form");
         let parent = tree.resolve_widget(&root).expect("new inspector outer form");
         let fields = Fields::mount(tree, parent, task);
+
         Self {
             root,
             actions: None,
@@ -512,11 +564,14 @@ impl TaskForm {
             }
             return None;
         }
+
         if self.actions.is_some() {
             return None;
         }
+
         let root = tree.resolve_widget(&self.fields.root).expect("current inspector fields root");
         let [apply, cancel] = buttons();
+
         let (actions, (apply, cancel, ())) = mount(
             tree,
             root,
@@ -528,6 +583,7 @@ impl TaskForm {
         )
         .expect("TODO inspector actions");
         self.actions = Some(actions);
+
         Some([apply, cancel])
     }
 
@@ -541,8 +597,10 @@ impl TaskForm {
         if self.revision == revision && self.fields.projected.id == id {
             return false;
         }
+
         let task = planner.draft(id).expect("selected task").clone();
         drop(planner);
+
         let retargeted = self.fields.projected.id != task.id;
         if retargeted {
             // Preserve the outer form, sealed scroll content and GroupBox root.
@@ -556,7 +614,9 @@ impl TaskForm {
         } else {
             self.fields.project(tree, task);
         }
+
         self.pending_revision = revision;
+
         retargeted
     }
 }
@@ -568,6 +628,7 @@ mod tests {
     #[test]
     fn typed_form_values_are_subject_local_lossless_and_retire_only_inner_fields() {
         use halcyon::core::app::{AppContext, ModalStack, ScreenStack};
+
         let mut app = AppContext::new(super::super::super::todo_theme(false));
         let mut screens = ScreenStack::new();
         let mut modals = ModalStack::new();
@@ -587,6 +648,7 @@ mod tests {
         let old_name = form.fields.values.name.writer();
         let old_notes = form.fields.values.notes.writer();
         let values = &form.fields.values;
+
         values.name.writer().set("Owned A".into());
         values.notes.writer().set("first\nsecond λ".into());
         values.project.writer().set(ProjectId::ALL[1]);
@@ -598,7 +660,9 @@ mod tests {
         values.tags.writer().set(vec![TagId::ALL[0], TagId::ALL[1]]);
         values.completed.writer().set(true);
         independent.fields.values.name.writer().set("Independent".into());
+
         form.drain(&cx).apply(&mut model.borrow_mut());
+
         let draft = model.borrow().draft(a).unwrap().clone();
         assert_eq!(draft.title, "Owned A");
         assert_eq!(draft.notes, "first\nsecond λ");
@@ -610,26 +674,33 @@ mod tests {
         assert_eq!(draft.tags, vec![TagId::ALL[0], TagId::ALL[1]]);
         assert!(draft.completed, "non-completion fields settle before the lock");
         assert_eq!(independent.drain(&cx).edits.len(), 1, "another receiver is not consumed");
+
         form.project(&mut tree, &model, b);
+
         assert_eq!(form.root, outer);
         assert_eq!(form.fields.root, inner);
         assert_eq!(tree.parent(tree.resolve_widget(&inner).unwrap()), Some(group));
         assert_eq!(tree.parent(group), Some(content));
         assert_eq!(tree.parent(content), Some(scroll));
         assert!(tree.resolve_widget(&name_handle).is_err());
+
         let b_before = model.borrow().draft(b).unwrap().clone();
         old_name.set("late A".into());
         old_notes.set("late notes".into());
         form.drain(&cx).apply(&mut model.borrow_mut());
+
         assert_eq!(model.borrow().draft(b), Some(&b_before));
         assert_eq!(model.borrow().draft(a), Some(&draft));
+
         form.project(&mut tree, &model, a);
         assert_eq!(tree.read_widget(&form.fields.name, |name| name.text().to_owned()).unwrap(), "Owned A");
         assert_eq!(tree.read_widget(&form.fields.notes, |notes| notes.text().to_owned()).unwrap(), "first\nsecond λ");
+
         let fresh = form.fields.name.clone();
         let predecessor_name = form.fields.values.name.writer();
         tree.remove_node(tree.resolve_widget(&form.root).unwrap());
         let mut replacement = TaskForm::mount(&mut tree, root, &model, a);
+
         predecessor_name.set("later retired".into());
         let pending = replacement.drain(&cx);
         assert!(pending.edits.is_empty(), "the immediate predecessor cannot deliver to its remount, before model policy runs");
@@ -653,6 +724,7 @@ mod tests {
         let notes_node = tree.resolve_widget(&old_notes).unwrap();
         let tags_node = tree.resolve_widget(&old_tags).unwrap();
         let replacement_tags = vec![TagId::Finance, TagId::Design];
+
         {
             let mut planner = model.borrow_mut();
             assert!(planner.edit(id, Edit::Notes("Projected notes\nremain editable".into())));
@@ -660,6 +732,7 @@ mod tests {
         }
 
         form.project(&mut tree, &model, id);
+
         assert!(tree.resolve_widget(&old_notes).is_err());
         assert!(tree.resolve_widget(&old_tags).is_err());
         assert_eq!(tree.resolve_widget(&form.fields.notes), Ok(notes_node));
@@ -669,6 +742,7 @@ mod tests {
         assert_eq!(form.root, outer);
         assert_eq!(form.fields.root, fields);
         assert_eq!(form.fields.name, name);
+
         let current = (form.fields.notes.clone(), form.fields.tags.clone());
         form.project(&mut tree, &model, id);
         assert_eq!((form.fields.notes.clone(), form.fields.tags.clone()), current);
@@ -677,6 +751,7 @@ mod tests {
     #[test]
     fn typed_form_apply_cancel_and_failed_apply_keep_the_same_session_without_replay() {
         use halcyon::core::app::{AppContext, ModalStack, ScreenStack};
+
         let mut app = AppContext::new(super::super::super::todo_theme(false));
         let (mut screens, mut modals) = (ScreenStack::new(), ModalStack::new());
         let cx = ScreenContext::new(&mut app, &mut screens, &mut modals, None);
@@ -684,20 +759,24 @@ mod tests {
         let id = TaskId(1);
         let mut values = FormValues::new(id);
         let name = values.name.writer();
+
         name.set(String::new());
         values.drain(&cx).apply(&mut planner);
         assert!(planner.apply(id).is_err());
         assert!(planner.has_draft(id));
+
         name.set("Valid title".into());
         values.drain(&cx).apply(&mut planner);
         assert!(planner.apply(id).unwrap());
         values.drain(&cx).apply(&mut planner);
         assert!(!planner.has_draft(id));
+
         name.set("Discard".into());
         values.drain(&cx).apply(&mut planner);
         planner.cancel(id);
         values.drain(&cx).apply(&mut planner);
         assert!(!planner.has_draft(id));
+
         name.set("Next accepted edit".into());
         values.drain(&cx).apply(&mut planner);
         assert_eq!(planner.draft(id).unwrap().title, "Next accepted edit");
@@ -715,11 +794,13 @@ mod tests {
             },
             platform::font_manager_text_engine::FontManagerTextEngine,
         };
+
         for dark in [false, true] {
             let theme = super::super::super::todo_theme(dark);
             let stock = if dark { halcyon::core::theme::Theme::dark() } else { halcyon::core::theme::Theme::light() };
             assert_eq!(theme.colors.accents.primary, stock.colors.accents.primary);
             assert_eq!(theme.colors.accents.hover, stock.colors.accents.hover);
+
             let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 12, 2).unwrap())));
             let id = TaskId(10);
             let original = model.borrow().task(id).unwrap().clone();
@@ -738,12 +819,15 @@ mod tests {
             let mut text = FontManagerTextEngine::new_with_system_ui();
             let start = std::time::Instant::now();
             let mut ticker = EngineTicker::new(start);
+
             for (frame, width) in [320.0, 220.0, 320.0].into_iter().enumerate() {
                 ticker.begin_frame_at(start + std::time::Duration::from_millis(frame as u64 * 16));
+
                 {
                     let _layout = LayoutAuthorityGuard::enter();
                     layout_tree(&mut tree, root, Constraints::tight(Size::new(width, 620.0)), &theme, &mut text, None);
                 }
+
                 let [completed, name, due, estimate, color] = fields.map(|node| tree.get_absolute_paint_rect(node).unwrap());
                 assert!(completed.bottom() <= name.y);
                 assert_eq!(color.height, name.height);

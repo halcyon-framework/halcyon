@@ -84,6 +84,7 @@ pub(super) fn tasks(today: NaiveDate) -> impl Iterator<Item = Task> {
     .map(move |(index, (project, title, offset, priority, completed, estimate))| {
         let id = TaskId(index as u64 + 1);
         let portfolio = id == TaskId(11);
+
         Task {
             id,
             title: title.to_owned(),

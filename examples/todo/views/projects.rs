@@ -41,6 +41,7 @@ pub(crate) fn mount_projects(tree: &mut WidgetTree, parent: NodeId) -> WidgetHan
                 ProjectScope::Group(group) => (1, group.name(), true),
                 ProjectScope::Leaf(project) => (2, project.name(), false),
             };
+
             NodeMeta {
                 node_id,
                 parent_index,
@@ -50,17 +51,22 @@ pub(crate) fn mount_projects(tree: &mut WidgetTree, parent: NodeId) -> WidgetHan
             }
         })
         .collect();
+
     projects.set_tree_data(nodes);
+
     let mut columns = ColumnModel::new();
     columns.push(Column::with_id(NAME, 142.0).with_min_width(142.0).with_flex(1.0));
+
     projects.set_columns(columns);
     projects.set_tree_column(NAME);
     projects.set_column_title(NAME, "Project");
+
     for (index, (_, _, scope)) in NODES.iter().enumerate() {
         if !matches!(scope, ProjectScope::Leaf(_)) {
             projects.expand(index);
         }
     }
+
     let scroll = ScrollArea::new_unwired()
         .enable_horizontal_scrollbar(true)
         .with_horizontal_scroll_link(projects.horizontal_scroll_link())
@@ -68,15 +74,18 @@ pub(crate) fn mount_projects(tree: &mut WidgetTree, parent: NodeId) -> WidgetHan
         .with_content_owned_vertical_translation();
     let body = projects.create_body_widget();
     let footer = projects.create_footer_widget();
+
     let root = mount(tree, parent, widget(projects).with_flex(FlexParams::flexible(1.0)).capture()).expect("TODO project tree");
     let parent = tree.resolve_widget(&root).expect("new project tree");
     let scroll = mount(tree, parent, widget(scroll).capture()).expect("TODO project viewport");
     let viewport = tree.resolve_widget(&scroll).expect("new project viewport");
     let body = mount(tree, viewport, widget(body).capture()).expect("TODO project body");
     let content = tree.resolve_widget(&body).expect("new project body");
+
     // Complete the existing single-assignment ScrollArea role before first layout.
     tree.update_widget(&scroll, |scroll, _| scroll.wire_content(content))
         .expect("project viewport wiring");
     mount(tree, parent, widget(footer)).expect("TODO project footer");
+
     root
 }

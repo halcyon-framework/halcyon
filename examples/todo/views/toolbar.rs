@@ -49,11 +49,14 @@ impl ToolbarView {
         let toolbar = Toolbar::new().with_overflow(ToolbarOverflow::Wrap).with_group_spacing(4.0).mount(tree, parent);
         tree.set_flex(toolbar.toolbar, FlexParams::new(0.0, 0.0, 0.0));
         let content = toolbar.content;
+
         let search_binder = FormBinder::new();
         let search_value: ValueSlot<String> = search_binder.slot();
         let search_writer = search_value.writer();
+
         let mut search = TextField::new().with_placeholder("Search tasks").with_text(query);
         search.set_on_change(move |text| search_writer.set(text.to_owned()));
+
         let search_mount = mount(tree, content, widget(search).with_flex(FlexParams::fixed(180.0)).capture()).expect("TODO search field");
 
         mount(
@@ -66,6 +69,7 @@ impl ToolbarView {
             ),
         )
         .expect("TODO status filter");
+
         mount(
             tree,
             content,
@@ -97,13 +101,16 @@ impl ToolbarView {
         .expect("TODO action tooltip");
         let tip = tree.resolve_widget(&tip).expect("new TODO action tooltip");
         let actions = mount(tree, tip, widget(menus.actions).capture()).expect("TODO task menu");
+
         let sort = mount(tree, commands, widget(menus.sort).with_flex(FlexParams::fixed(64.0)).capture()).expect("TODO sort menu");
+
         let tip = mount(tree, commands, widget(TooltipHost::new("Theme")).capture()).expect("TODO theme tooltip");
         let tip = tree.resolve_widget(&tip).expect("new TODO theme tooltip");
         let theme = mount(tree, tip, widget(menus.theme.with_icon_trigger(IconId::SUN, IconId::MOON)).capture()).expect("TODO theme menu");
 
         #[cfg(not(test))]
         drop(search_mount);
+
         Self {
             #[cfg(test)]
             search: search_mount,
@@ -118,9 +125,12 @@ impl ToolbarView {
 
     pub(crate) fn take_query(&mut self, cx: &ScreenContext<'_>) -> Option<String> {
         let mut query = None;
+
+        // NOTE: The search slot is allocated by search_binder and retained with it in this view.
         self.search_binder.bind(cx, |values| {
             query = values.take(&self.search_value).expect("mounted search slot");
         });
+
         query
     }
 }

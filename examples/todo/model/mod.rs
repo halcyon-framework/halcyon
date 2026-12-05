@@ -275,6 +275,7 @@ impl Planner {
     pub(crate) fn new(today: NaiveDate) -> Self {
         let tasks: BTreeMap<_, _> = fixtures::tasks(today).map(|task| (task.id, task)).collect();
         let next_id = tasks.keys().next_back().map_or(0, |id| id.0).checked_add(1).expect("task identity exhausted");
+
         Self {
             tasks,
             drafts: BTreeMap::new(),
@@ -307,7 +308,9 @@ impl Planner {
         if self.current.take().is_none() {
             return false;
         }
+
         self.bump_editor();
+
         true
     }
 
@@ -337,6 +340,7 @@ impl Planner {
     pub(crate) fn filter(&mut self, update: impl FnOnce(&mut Filters)) {
         let before = self.filters.clone();
         update(&mut self.filters);
+
         if before != self.filters {
             self.reproject();
         }
@@ -359,6 +363,7 @@ impl Planner {
             counts.today += usize::from(task.due == self.today);
             counts.overdue += usize::from(task.due < self.today && !task.completed);
             counts.completed += usize::from(task.completed);
+
             counts
         })
     }
@@ -369,6 +374,7 @@ impl Planner {
 
     pub(crate) fn ordered_ids(&self, terms: &[(SortField, bool)]) -> Vec<TaskId> {
         let mut tasks: Vec<_> = self.tasks.values().filter(|task| self.filters.matches(task, self.today)).collect();
+
         tasks.sort_by(|a, b| {
             for (field, descending) in terms {
                 let cmp = field.compare(a, b);
@@ -376,8 +382,10 @@ impl Planner {
                     return if *descending { cmp.reverse() } else { cmp };
                 }
             }
+
             (a.due, a.id).cmp(&(b.due, b.id))
         });
+
         tasks.into_iter().map(|task| task.id).collect()
     }
 
@@ -385,11 +393,14 @@ impl Planner {
         let Some(committed) = self.tasks.get(&id) else {
             return false;
         };
+
         let before = self.drafts.get(&id).unwrap_or(committed);
         if before.completed && !matches!(edit, Edit::Completed(_)) {
             return false;
         }
+
         let mut after = before.clone();
+
         match edit {
             Edit::Title(value) => after.title = value,
             Edit::Project(value) => after.project = value,
@@ -402,6 +413,7 @@ impl Planner {
             Edit::Tags(value) => after.tags = value,
             Edit::Notes(value) => after.notes = value,
         }
+
         if after != *before {
             if after == *committed {
                 self.drafts.remove(&id);
@@ -410,6 +422,7 @@ impl Planner {
             }
             self.bump_editor();
         }
+
         true
     }
 
@@ -417,11 +430,14 @@ impl Planner {
         let Some(draft) = self.drafts.get(&id) else {
             return Ok(false);
         };
+
         Self::validate_title(&draft.title)?;
+
         let task = self.drafts.remove(&id).expect("validated draft");
         self.tasks.insert(id, task);
         self.reproject();
         self.bump_editor();
+
         Ok(true)
     }
 
@@ -430,6 +446,7 @@ impl Planner {
         if changed {
             self.bump_editor();
         }
+
         changed
     }
 
@@ -437,8 +454,10 @@ impl Planner {
         let Some(task) = self.tasks.get_mut(&id) else {
             return false;
         };
+
         let committed_changed = task.completed != value;
         task.completed = value;
+
         let mut draft_changed = false;
         if let Some(draft) = self.drafts.get_mut(&id) {
             draft_changed = draft.completed != value;
@@ -447,12 +466,14 @@ impl Planner {
                 self.drafts.remove(&id);
             }
         }
+
         if committed_changed {
             self.reproject();
         }
         if committed_changed || draft_changed {
             self.bump_editor();
         }
+
         true
     }
 
@@ -463,8 +484,10 @@ impl Planner {
         if task.completed {
             return false;
         }
+
         let committed_changed = task.priority != value;
         task.priority = value;
+
         let mut draft_changed = false;
         if let Some(draft) = self.drafts.get_mut(&id) {
             draft_changed = draft.priority != value;
@@ -473,12 +496,14 @@ impl Planner {
                 self.drafts.remove(&id);
             }
         }
+
         if committed_changed {
             self.reproject();
         }
         if committed_changed || draft_changed {
             self.bump_editor();
         }
+
         true
     }
 
@@ -488,6 +513,7 @@ impl Planner {
         };
         let committed_changed = task.due != value;
         task.due = value;
+
         let mut draft_changed = false;
         if let Some(draft) = self.drafts.get_mut(&id) {
             draft_changed = draft.due != value;
@@ -496,17 +522,20 @@ impl Planner {
                 self.drafts.remove(&id);
             }
         }
+
         if committed_changed {
             self.reproject();
         }
         if committed_changed || draft_changed {
             self.bump_editor();
         }
+
         true
     }
 
     pub(crate) fn create(&mut self, title: String, project: ProjectId) -> Result<TaskId, &'static str> {
         Self::validate_title(&title)?;
+
         let id = self.allocate();
         self.tasks.insert(
             id,
@@ -525,17 +554,21 @@ impl Planner {
         );
         self.reproject();
         self.select(id);
+
         Ok(id)
     }
 
     pub(crate) fn duplicate(&mut self, id: TaskId) -> Option<TaskId> {
         let mut task = self.task(id)?.clone();
         let copy = self.allocate();
+
         task.id = copy;
         task.title.push_str(" (copy)");
         task.completed = false;
+
         self.tasks.insert(copy, task);
         self.reproject();
+
         Some(copy)
     }
 
@@ -543,9 +576,11 @@ impl Planner {
         if self.tasks.remove(&id).is_none() {
             return false;
         }
+
         self.drafts.remove(&id);
         self.reproject();
         self.bump_editor();
+
         true
     }
 
@@ -561,6 +596,7 @@ impl Planner {
 
     fn reproject(&mut self) {
         self.order_input_revision = self.order_input_revision.checked_add(1).expect("data revision exhausted");
+
         if self.current.is_some_and(|id| !self.contains_visible(id)) {
             self.current = None;
             self.bump_editor();
@@ -599,17 +635,22 @@ mod tests {
                 Edit::Notes("Pending notes".into()),
             ]
         };
+
         assert!(original.completed);
         let revision = model.editor_revision();
+
         for edit in edits() {
             assert!(!model.edit(id, edit));
         }
+
         assert_eq!(model.editor_revision(), revision);
         assert!(!model.has_draft(id));
+
         assert!(model.edit(id, Edit::Completed(false)));
         for edit in edits() {
             assert!(model.edit(id, edit));
         }
+
         let mut expected = model.draft(id).unwrap().clone();
         assert_eq!(expected.title, "Pending task");
         assert_eq!(expected.project, ProjectId::ALL[0]);
@@ -619,18 +660,22 @@ mod tests {
         assert_eq!(expected.estimate, 120);
         assert_eq!(expected.tags, [TagId::Work]);
         assert_eq!(expected.notes, "Pending notes");
+
         assert!(model.edit(id, Edit::Completed(true)));
         expected.completed = true;
         assert_eq!(model.draft(id), Some(&expected));
+
         for edit in edits() {
             assert!(!model.edit(id, edit));
         }
         assert!(!model.edit(id, Edit::Notes("Stale notes".into())));
         assert_eq!(model.draft(id), Some(&expected));
         assert_eq!(model.task(id), Some(&original));
+
         model.cancel(id);
         assert_eq!(model.draft(id), Some(&original));
         assert!(!model.has_draft(id));
+
         assert!(model.complete(id, false));
         assert!(model.edit(id, Edit::Due(due)));
     }
@@ -639,19 +684,23 @@ mod tests {
     fn priority_cell_reconciles_only_priority_and_removes_only_equal_draft() {
         let mut model = planner();
         let id = TaskId(11);
+
         model.edit(id, Edit::Priority(Priority::Low));
         assert!(model.set_priority(id, Priority::Normal));
         assert!(!model.has_draft(id));
         assert_eq!(model.task(id).unwrap().priority, Priority::Normal);
+
         model.edit(id, Edit::Title("Pending title".into()));
         model.edit(id, Edit::Priority(Priority::Low));
         model.edit(id, Edit::Notes("Pending notes".into()));
         model.set_priority(id, Priority::High);
+
         let draft = model.draft(id).unwrap();
         assert_eq!(draft.priority, Priority::High);
         assert_eq!(draft.title, "Pending title");
         assert_eq!(draft.notes, "Pending notes");
         assert_ne!(model.task(id).unwrap().title, draft.title);
+
         model.cancel(id);
         assert_eq!(model.task(id).unwrap().priority, Priority::High);
         assert!(!model.set_priority(TaskId(999), Priority::Low));
@@ -661,6 +710,7 @@ mod tests {
     fn completed_task_refuses_direct_priority_with_pending_reopen() {
         let mut model = planner();
         let id = TaskId(11);
+
         assert!(model.edit(id, Edit::Notes("Pending notes".into())));
         assert!(model.complete(id, true));
         assert!(model.edit(id, Edit::Completed(false)));
@@ -685,18 +735,22 @@ mod tests {
         let mut model = planner();
         let id = TaskId(11);
         let due = model.today() + Duration::days(2);
+
         model.edit(id, Edit::Due(due));
         assert!(model.set_due(id, due));
         assert!(!model.has_draft(id));
+
         model.edit(id, Edit::Title("Pending title".into()));
         model.edit(id, Edit::Notes("Pending notes".into()));
         model.edit(id, Edit::Due(due + Duration::days(1)));
         assert!(model.set_due(id, due + Duration::days(3)));
+
         let draft = model.draft(id).unwrap();
         assert_eq!(draft.due, due + Duration::days(3));
         assert_eq!(draft.title, "Pending title");
         assert_eq!(draft.notes, "Pending notes");
         assert_eq!(model.task(id).unwrap().title, "Update portfolio");
+
         model.cancel(id);
         assert_eq!(model.task(id).unwrap().due, due + Duration::days(3));
         assert!(!model.set_due(TaskId(999), due));
@@ -706,18 +760,22 @@ mod tests {
     fn clearing_current_preserves_pending_draft_and_same_identity_reopens() {
         let mut model = planner();
         let id = TaskId(11);
+
         model.select(id);
         model.edit(id, Edit::Notes("Pending notes".into()));
         let committed = model.task(id).unwrap().clone();
         let before = model.editor_revision();
+
         assert!(model.clear_current());
         assert_eq!(model.current(), None);
         assert!(model.editor_revision() > before);
         assert_eq!(model.task(id).unwrap(), &committed);
         assert_eq!(model.draft(id).unwrap().notes, "Pending notes");
+
         let unchanged = model.editor_revision();
         assert!(!model.clear_current());
         assert_eq!(model.editor_revision(), unchanged);
+
         model.select(id);
         assert_eq!(model.current(), Some(id));
         assert_eq!(model.draft(id).unwrap().notes, "Pending notes");
@@ -726,6 +784,7 @@ mod tests {
     #[test]
     fn counts_and_independent_filters() {
         let mut planner = planner();
+
         assert_eq!(
             planner.counts(),
             Counts {
@@ -737,17 +796,21 @@ mod tests {
         );
         assert_eq!(planner.ordered_ids(&[]).len(), 72);
         assert_eq!(planner.current(), None);
+
         planner.filter(|f| f.project = ProjectScope::Group(ProjectGroup::Work));
         planner.filter(|f| f.status = StatusFilter::Open);
         planner.filter(|f| f.date = DateFilter::Today);
         assert_eq!(planner.ordered_ids(&[]), [TaskId(11)]);
+
         planner.filter(|f| f.project = ProjectScope::Leaf(ProjectId::Website));
         assert!(planner.ordered_ids(&[]).is_empty());
         assert_eq!(planner.current(), None);
+
         planner.filter(|f| f.project = ProjectScope::All);
         planner.filter(|f| f.status = StatusFilter::Completed);
         assert_eq!(planner.ordered_ids(&[]), [TaskId(3), TaskId(5), TaskId(19)]);
         assert_eq!(planner.current(), None);
+
         planner.filter(|f| f.status = StatusFilter::All);
         planner.filter(|f| f.date = DateFilter::Overdue);
         assert_eq!(planner.ordered_ids(&[]), [TaskId(1), TaskId(16)]);
@@ -757,14 +820,17 @@ mod tests {
     fn upcoming_includes_days_one_through_seven_and_search_is_case_insensitive() {
         let mut planner = planner();
         let due = planner.today() + Duration::days(8);
+
         let id = planner.create("Eighth day".to_owned(), ProjectId::Home).unwrap();
         planner.edit(id, Edit::Due(due));
         planner.apply(id).unwrap();
         planner.filter(|f| f.date = DateFilter::Upcoming);
+
         assert!(!planner.contains_visible(TaskId(11)));
         assert!(planner.contains_visible(TaskId(7)));
         assert!(planner.contains_visible(TaskId(18)));
         assert!(!planner.contains_visible(id));
+
         planner.filter(|f| f.date = DateFilter::Any);
         planner.filter(|f| f.query = "RuSt".into());
         assert_eq!(planner.ordered_ids(&[]), [TaskId(19), TaskId(21)]);
@@ -773,13 +839,17 @@ mod tests {
     #[test]
     fn order_uses_typed_fields_and_keeps_current_identity() {
         let mut planner = planner();
+
         planner.select(TaskId(11));
         assert_eq!(&planner.ordered_ids(&[])[..3], [TaskId(9), TaskId(1), TaskId(22)]);
+
         let title = planner.ordered_ids(&[(SortField::Title, false)]);
         assert_eq!(title[0], TaskId(7));
+
         let high_first = planner.ordered_ids(&[(SortField::Priority, true)]);
         assert_eq!(&high_first[..3], [TaskId(1), TaskId(16), TaskId(11)]);
         assert_eq!(planner.current(), Some(TaskId(11)));
+
         let a = planner.create("Equal".into(), ProjectId::Home).unwrap();
         let b = planner.create("equal".into(), ProjectId::Website).unwrap();
         let sorted = planner.ordered_ids(&[(SortField::Title, false)]);
@@ -790,12 +860,15 @@ mod tests {
     fn draft_validation_cancel_and_apply_are_separate_from_committed_values() {
         let mut planner = planner();
         let id = TaskId(11);
+
         planner.edit(id, Edit::Title(" ".into()));
         assert_eq!(planner.apply(id), Err("Enter a task name."));
         assert_eq!(planner.draft(id).unwrap().title, " ");
         assert_eq!(planner.task(id).unwrap().title, "Update portfolio");
+
         assert!(planner.cancel(id));
         assert!(!planner.has_draft(id));
+
         planner.edit(id, Edit::Title("Portfolio refresh".into()));
         planner.edit(id, Edit::Project(ProjectId::Home));
         planner.filter(|f| f.project = ProjectScope::Group(ProjectGroup::Work));
@@ -808,19 +881,23 @@ mod tests {
     fn drafts_survive_filter_and_row_completion_synchronizes_only_completion() {
         let mut planner = planner();
         let id = TaskId(11);
+
         planner.edit(id, Edit::Notes("Draft notes".into()));
         planner.edit(id, Edit::Completed(true));
         planner.filter(|f| f.status = StatusFilter::Completed);
         assert_eq!(planner.current(), None);
         assert!(planner.has_draft(id));
         assert_eq!(planner.counts().completed, 28);
+
         planner.complete(id, true);
         assert_eq!(planner.draft(id).unwrap().notes, "Draft notes");
         assert!(planner.draft(id).unwrap().completed);
         assert_eq!(planner.counts().completed, 29);
+
         planner.filter(|f| f.status = StatusFilter::All);
         planner.select(id);
         assert_eq!(planner.current(), Some(id));
+
         planner.complete(id, false);
         assert!(!planner.draft(id).unwrap().completed);
         assert_eq!(planner.draft(id).unwrap().notes, "Draft notes");
@@ -829,13 +906,16 @@ mod tests {
     #[test]
     fn creation_duplication_deletion_and_progress() {
         let mut planner = planner();
+
         assert!(planner.create(" ".into(), ProjectId::Home).is_err());
+
         let first = planner.create("New reading".into(), ProjectId::Rust).unwrap();
         assert_eq!(first, TaskId(73));
         assert_eq!(planner.current(), Some(first));
         let task = planner.task(first).unwrap();
         assert_eq!((task.due, task.priority, task.estimate, task.color), (planner.today(), Priority::Normal, 60, ProjectId::Rust.color()));
         assert!(!task.completed && task.tags.is_empty() && task.notes.is_empty());
+
         planner.complete(first, true);
         let copy = planner.duplicate(first).unwrap();
         assert_eq!(copy, TaskId(74));
@@ -843,6 +923,7 @@ mod tests {
         assert_eq!(planner.task(copy).unwrap().title, "New reading (copy)");
         assert!(!planner.task(copy).unwrap().completed);
         assert_eq!(planner.counts().progress(), 29.0 / 74.0);
+
         planner.edit(copy, Edit::Notes("Only this draft".into()));
         assert!(planner.delete(copy));
         assert!(!planner.has_draft(copy));

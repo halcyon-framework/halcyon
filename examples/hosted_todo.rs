@@ -26,6 +26,7 @@ fn main() {
 pub fn run() {
     let mut config = AppConfig::new("Halcyon - Hosted TODO").with_size(1080.0, 720.0);
     config.theme = todo::todo_theme(false);
+
     App::new(config).run(HostedTodo::new());
 }
 
@@ -53,6 +54,7 @@ impl Screen for HostedTodo {
                 ),
             ))
             .expect("hosted TODO header and content frame");
+
         // This ordinary allocation widget passes the final tight frame to TODO;
         // it adds no App registration and does not inspect the child's root.
         let content = cx.tree.resolve_widget(&content).expect("new hosted TODO content frame");

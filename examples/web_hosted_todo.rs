@@ -16,7 +16,9 @@ pub fn browser_start() {
     {
         report_error(&error.to_string());
     }
+
     std::panic::set_hook(Box::new(|info| report_error(&info.to_string())));
+
     hosted_todo::run();
 }
 
@@ -47,6 +49,7 @@ impl Drop for BrowserErrors {
 #[cfg(target_arch = "wasm32")]
 fn report_error(message: &str) {
     web_sys::console::error_1(&message.into());
+
     if let Some(output) = web_sys::window()
         .and_then(|window| window.document())
         .and_then(|document| document.get_element_by_id("boot-error"))
@@ -54,6 +57,7 @@ fn report_error(message: &str) {
         if output.text_content().is_none_or(|text| text.is_empty()) {
             output.set_text_content(Some(message));
         }
+
         if let Err(error) = output.remove_attribute("hidden") {
             web_sys::console::error_1(&error);
         }

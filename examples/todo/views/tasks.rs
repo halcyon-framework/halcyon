@@ -101,6 +101,7 @@ impl CellPainter for TaskCellPainter {
         if column == DONE {
             return; // CMS owns the real Checkbox presentation and input.
         }
+
         let snapshot = Rc::clone(&self.presentation.borrow());
         let Some(facts) = snapshot.rows.get(&TaskId(row.raw())) else {
             return;
@@ -108,6 +109,7 @@ impl CellPainter for TaskCellPainter {
         if column == PRIORITY && !facts.completed {
             return; // An open task uses the resident Choice for this value.
         }
+
         let text = match value {
             ValueState::Ready(CellValue::String(text)) => text,
             ValueState::Ready(CellValue::DateTime(_)) if column == DUE => facts.due_caption.clone(),
@@ -116,6 +118,7 @@ impl CellPainter for TaskCellPainter {
                 return;
             }
         };
+
         let secondary = cx.theme.colors.typography.secondary;
         let normal = if selected { cx.theme.colors.list.text_selected } else { cx.theme.colors.list.text };
         let text_color = if !selected && facts.completed { secondary } else { normal };
@@ -128,6 +131,7 @@ impl CellPainter for TaskCellPainter {
         } else {
             text_color
         };
+
         let mut text_x = rect.x + if OPEN_TASK_EDITORS.contains(&column) { cx.theme.geometry.text_field.padding_x } else { text_padding };
         if let Some(icon) = facts.icon(column) {
             if let Some(definition) = cx.icon_registry.get(icon) {
@@ -136,6 +140,7 @@ impl CellPainter for TaskCellPainter {
                 text_x += size + 5.0;
             }
         }
+
         // Display text was resolved by the provider. Use the ordinary text
         // lowering once when this public custom-painter path supplies no run.
         let font_size = if OPEN_TASK_EDITORS.contains(&column) { cx.theme.typography.font_size } else { font_size };
@@ -146,6 +151,7 @@ impl CellPainter for TaskCellPainter {
             fallback = cx.text_engine.shape(&text, font_size);
             &fallback
         };
+
         let (ascent, descent) = if column == PRIORITY {
             let metrics = cx.text_engine.font_metrics(font_size);
             (metrics.ascent, metrics.descent)
@@ -154,6 +160,7 @@ impl CellPainter for TaskCellPainter {
         };
         let text_y =
             rect.y + halcyon::core::text_engine::compute_control_text_baseline_y(rect.height, ascent, descent, cx.theme.typography.baseline_offset) - ascent;
+
         cx.scene.push_text_with_backgrounds(run, text_x, text_y, text_color, Vec::new(), 3, None);
     }
 }
@@ -206,8 +213,10 @@ impl TaskSource {
             invalidations: Vec::new(),
             on_completion: Box::new(on_completion),
         };
+
         source.project(None);
         source.invalidations.clear();
+
         source
     }
 
@@ -215,12 +224,15 @@ impl TaskSource {
         let model = self.model.borrow();
         let version = model.order_input_revision();
         let spec = requested.unwrap_or_else(|| self.applied.spec.clone());
+
         if version == self.projected_input && spec == self.applied.spec {
             return;
         }
+
         let previous_presentation = Rc::clone(&self.presentation.borrow());
         debug_assert_eq!(previous_presentation.input_revision, self.projected_input);
         debug_assert_eq!(previous_presentation.order_revision, self.applied.order_revision);
+
         let terms: Vec<_> = spec
             .terms
             .iter()
@@ -231,6 +243,7 @@ impl TaskSource {
             .collect();
         let ids = model.ordered_ids(&terms);
         let order: Vec<_> = ids.iter().map(|id| RowId::from_raw(id.0)).collect();
+
         // Keep the last published completion of known tasks while they are filtered out.
         let mut completion_changes = Vec::new();
         let mut removed_rows = Vec::new();
@@ -239,17 +252,22 @@ impl TaskSource {
                 removed_rows.push(RowId::from_raw(id.0));
                 return false;
             };
+
             if *previous != task.completed {
                 *previous = task.completed;
                 completion_changes.push(RowId::from_raw(id.0));
             }
+
             true
         });
+
         let mut next = BTreeMap::new();
         let mut presentation_rows = BTreeMap::new();
+
         for id in ids {
             let task = model.task(id).expect("order references live task");
             self.completion_by_task.insert(id, task.completed);
+
             let due = if task.completed {
                 DueUrgency::Other
             } else if task.due < model.today() {
@@ -270,6 +288,7 @@ impl TaskSource {
             } else {
                 task.due.format("%b %e").to_string()
             };
+
             presentation_rows.insert(
                 id,
                 TaskPresentation {
@@ -298,6 +317,7 @@ impl TaskSource {
                     },
                 },
             );
+
             next.insert(
                 id,
                 [
@@ -310,6 +330,7 @@ impl TaskSource {
                 ],
             );
         }
+
         drop(model);
 
         if !removed_rows.is_empty() {
@@ -324,6 +345,7 @@ impl TaskSource {
             };
             self.invalidations.push(DataInvalidationEvent::BaseOrderReplaced);
         }
+
         for (row, values) in &next {
             if let Some(previous) = self.cells.get(row) {
                 let old = previous_presentation.rows.get(row);
@@ -341,9 +363,11 @@ impl TaskSource {
                             DUE => completion_changed || urgency_changed,
                             _ => false,
                         };
+
                         (a != b || appearance_changed || row_presentation_changed).then_some(column)
                     })
                     .collect();
+
                 if !columns.is_empty() {
                     self.invalidations.push(DataInvalidationEvent::CellsInvalidated {
                         rows:    vec![RowId::from_raw(row.0)],
@@ -352,6 +376,7 @@ impl TaskSource {
                 }
             }
         }
+
         if !completion_changes.is_empty() {
             let outside_visible_window: Vec<_> = completion_changes
                 .iter()
@@ -361,12 +386,14 @@ impl TaskSource {
                     !self.cells.contains_key(&id) || !next.contains_key(&id)
                 })
                 .collect();
+
             if !outside_visible_window.is_empty() {
                 self.invalidations.push(DataInvalidationEvent::CellsInvalidated {
                     rows:    outside_visible_window,
                     columns: ColumnInvalidationScope::Specific(OPEN_TASK_EDITORS.to_vec()),
                 });
             }
+
             self.invalidations.push(DataInvalidationEvent::PolicyInvalidated {
                 scope: PolicyInvalidationScope::Cells(
                     completion_changes
@@ -376,6 +403,7 @@ impl TaskSource {
                 ),
             });
         }
+
         self.order = order;
         self.cells = next;
         *self.presentation.borrow_mut() = Rc::new(TaskPresentationSnapshot {
@@ -388,10 +416,12 @@ impl TaskSource {
 
     fn resolve(&self, operation: SortOperation) -> Result<SortSpec, &'static str> {
         let mut spec = self.applied.spec.clone();
+
         match operation {
             SortOperation::CycleReplace(key) => {
                 let prior = spec.terms.iter().find(|term| term.key == key).map(|term| term.direction);
                 spec.terms.clear();
+
                 match prior {
                     None => spec.terms.push(SortTerm::new(key, SortDirection::Ascending)),
                     Some(SortDirection::Ascending) => spec.terms.push(SortTerm::new(key, SortDirection::Descending)),
@@ -412,6 +442,7 @@ impl TaskSource {
                 if !additive {
                     spec.terms.clear();
                 }
+
                 if let Some(term) = spec.terms.iter_mut().find(|term| term.key == key) {
                     term.direction = direction;
                 } else {
@@ -423,6 +454,7 @@ impl TaskSource {
             SortOperation::ApplySpec(value) => spec = value,
             SortOperation::CancelPending(_) => return Err("Task sorting is synchronous."),
         }
+
         if spec.baseline.as_str() != BASELINE {
             return Err("Unknown task baseline.");
         }
@@ -431,6 +463,7 @@ impl TaskSource {
                 return Err("Unsupported or duplicate task sort field.");
             }
         }
+
         Ok(spec)
     }
 }
@@ -450,8 +483,10 @@ impl DataSource for TaskSource {
                 error: Some("Stale task order revision.".into()),
             };
         }
+
         let start = request.start.min(self.order.len());
         let end = start.saturating_add(request.length).min(self.order.len());
+
         ValueState::Ready(OrderWindow {
             revision: request.revision,
             start,
@@ -465,6 +500,7 @@ impl DataSource for TaskSource {
                 error: Some("Stale task order revision.".into()),
             };
         }
+
         ValueState::Ready(self.order.iter().position(|id| *id == row))
     }
 
@@ -485,6 +521,7 @@ impl DataSource for TaskSource {
         match self.resolve(request.operation) {
             Ok(spec) => {
                 self.project(Some(spec));
+
                 SortRequestOutcome::Applied {
                     request_id: request.request_id,
                     snapshot:   self.applied.clone(),
@@ -519,6 +556,7 @@ impl DataSource for TaskSource {
         let editable = live
             && (column == DONE
                 || (OPEN_TASK_EDITORS.contains(&column) && self.presentation.borrow().rows.get(&TaskId(row.raw())).is_some_and(|facts| !facts.completed)));
+
         CellCapabilities {
             editable,
             committable: editable,
@@ -530,8 +568,10 @@ impl DataSource for TaskSource {
         if column != DUE {
             return None;
         }
+
         let snapshot = self.presentation.borrow();
         let facts = snapshot.rows.get(&TaskId(row.raw()))?;
+
         Some(DateTimeCellPresentation {
             caption:  facts.due_caption.clone(),
             severity: match facts.due {
@@ -552,23 +592,29 @@ impl DataSource for TaskSource {
         if !self.cells.contains_key(&id) || !self.model.borrow().contains_visible(id) {
             return false;
         }
+
         match (column, value) {
             (DONE, CellValue::Bool(done)) => {
                 if !self.model.borrow_mut().complete(id, done) {
                     return false;
                 }
+
                 self.project(None);
                 (self.on_completion)(id, done);
+
                 true
             }
             (PRIORITY, CellValue::String(label)) => {
                 let Some(priority) = Priority::ALL.into_iter().find(|p| p.name() == label) else {
                     return false;
                 };
+
                 if !self.model.borrow_mut().set_priority(id, priority) {
                     return false;
                 }
+
                 self.project(None);
+
                 true
             }
             (DUE, CellValue::DateTime(DateTimeSelection::Date(date))) => {
@@ -578,10 +624,13 @@ impl DataSource for TaskSource {
                 let Some(date) = NaiveDate::from_ymd_opt(date.year, date.month.into(), date.day.into()) else {
                     return false;
                 };
+
                 if !self.model.borrow_mut().set_due(id, date) {
                     return false;
                 }
+
                 self.project(None);
+
                 true
             }
             _ => false,
@@ -590,6 +639,7 @@ impl DataSource for TaskSource {
 
     fn drain_invalidation_events(&mut self) -> Vec<DataInvalidationEvent> {
         self.project(None);
+
         std::mem::take(&mut self.invalidations)
     }
 }
@@ -607,16 +657,21 @@ pub(crate) fn mount_task_list(
     let painter = TaskCellPainter {
         presentation: Rc::clone(&source.presentation),
     };
+
     let mut list = ListView::new(source).with_exterior_edges(true);
     list.set_cell_painter(Box::new(painter));
     list.set_intent_policy(TabularIntentPolicy::multi());
+
     list.set_focused_row_callback(move |row| {
         on_focus(row.map(|row| TaskId(row.raw())));
     });
+
     list.set_activation_callback(move |row| on_inspect(TaskId(row.raw())));
+
     list.set_row_context_callback(move |row, point, targets| {
         on_context(TaskId(row.raw()), point, targets.iter().map(|id| TaskId(id.raw())).collect());
     });
+
     list.add_column_raw(
         "",
         Column::with_id(DONE, 24.0)
@@ -629,6 +684,7 @@ pub(crate) fn mount_task_list(
     list.add_column_raw("Priority", Column::with_id(PRIORITY, 96.0));
     list.set_column_combo_options(PRIORITY, Priority::ALL.into_iter().map(|p| (p.name().into(), p.name().into())).collect());
     list.add_column_raw("Due date", Column::with_id(DUE, 120.0));
+
     list.finalize_config();
 
     mount(tree, parent, list_view(list).with_horizontal_scrollbar(true).with_flex(FlexParams::flexible(1.0)).capture()).expect("TODO task ListView assembly")
@@ -645,14 +701,18 @@ mod tests {
         let model = Rc::new(RefCell::new(Planner::new(NaiveDate::from_ymd_opt(2026, 12, 4).unwrap())));
         let mut source = TaskSource::new(model.clone(), |_, _| {});
         let row = RowId::from_raw(1);
+
         model.borrow_mut().filter(|filters| filters.query = "No such task".into());
         let hidden = source.drain_invalidation_events();
+
         assert!(source.row_ids().is_empty());
         assert!(hidden.iter().any(|e| matches!(e, DataInvalidationEvent::BaseOrderReplaced)));
         assert!(!hidden.iter().any(|e| matches!(e, DataInvalidationEvent::RowsRemoved { .. })));
         assert!(source.completion_by_task.contains_key(&TaskId(1)));
+
         assert!(model.borrow_mut().delete(TaskId(1)));
         let deleted = source.drain_invalidation_events();
+
         assert!(
             deleted
                 .iter()
@@ -667,6 +727,7 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
         let model = Rc::new(RefCell::new(Planner::new(today)));
         let mut source = TaskSource::new(model.clone(), |_, _| {});
+
         assert_eq!(
             source.row_presentation(RowId::from_raw(1)),
             Some(ListViewRowPresentation::Tint {
@@ -690,9 +751,11 @@ mod tests {
             })
         );
         assert_eq!(source.row_presentation(RowId::from_raw(4)), None);
+
         let revision = source.order_revision();
         model.borrow_mut().set_today(today.succ_opt().unwrap());
         let changes = source.drain_invalidation_events();
+
         assert_eq!(source.order_revision(), revision);
         assert_eq!(
             source.row_presentation(RowId::from_raw(17)),
@@ -704,8 +767,10 @@ mod tests {
         assert!(changes.iter().any(|change| matches!(change,
             DataInvalidationEvent::CellsInvalidated { rows, columns: ColumnInvalidationScope::Specific(columns) }
             if rows == &[RowId::from_raw(17)] && columns == &COLUMNS)));
+
         assert!(source.commit_cell(RowId::from_raw(17), DONE, CellValue::Bool(true)));
         assert_eq!(source.row_presentation(RowId::from_raw(17)), Some(ListViewRowPresentation::Subdued { strength: 0.08 }));
+
         assert!(source.commit_cell(RowId::from_raw(17), DONE, CellValue::Bool(false)));
         assert_eq!(
             source.row_presentation(RowId::from_raw(17)),
@@ -719,6 +784,7 @@ mod tests {
     #[test]
     fn presentation_icons_use_registered_existing_definitions() {
         let registry = halcyon::core::icons::builtin_registry();
+
         for icon in [IconId::WARNING, IconId::CALENDAR] {
             let definition = registry.get(icon).expect("task presentation uses a registered icon");
             assert!(!definition.layers.is_empty());
@@ -735,6 +801,7 @@ mod tests {
         let initial = Rc::clone(&source.presentation.borrow());
         let order_revision = source.order_revision();
         let due_text = source.read_cell(row, DUE);
+
         assert_eq!(initial.rows[&id].due, DueUrgency::Today);
         assert_eq!(source.read_cell(row, PRIORITY), ValueState::Ready(CellValue::String("High".into())));
         assert_eq!(initial.rows[&id].icon(DUE), Some(IconId::CALENDAR));
@@ -754,6 +821,7 @@ mod tests {
                 }
             ]
         );
+
         let completed = Rc::clone(&source.presentation.borrow());
         assert!(completed.rows[&id].completed);
         assert_eq!(completed.rows[&id].due, DueUrgency::Other);
@@ -774,8 +842,10 @@ mod tests {
             }]
         );
         assert_eq!(source.read_cell(row, PRIORITY), ValueState::Ready(CellValue::String("Low".into())));
+
         model.borrow_mut().set_today(today + chrono::Duration::days(1));
         let changes = source.drain_invalidation_events();
+
         assert!(changes.iter().any(|event| matches!(
             event,
             DataInvalidationEvent::CellsInvalidated {
@@ -783,6 +853,7 @@ mod tests {
                 columns: ColumnInvalidationScope::Specific(columns),
             } if rows.contains(&row) && columns.contains(&DUE)
         )));
+
         let current = Rc::clone(&source.presentation.borrow());
         assert_eq!(current.rows[&id].due, DueUrgency::Overdue);
         assert_eq!(current.rows[&id].icon(DUE), Some(IconId::WARNING));
@@ -795,8 +866,10 @@ mod tests {
         let initial_count = model.borrow().counts().total;
         let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
         let initial = Rc::clone(&source.presentation.borrow());
+
         source.project(None);
         assert!(Rc::ptr_eq(&initial, &source.presentation.borrow()));
+
         model.borrow_mut().filter(|filters| filters.query = "asdasd".into());
         assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
         assert!(source.presentation.borrow().rows.is_empty());
@@ -813,16 +886,19 @@ mod tests {
                 additive:  false,
             },
         });
+
         assert!(matches!(outcome, SortRequestOutcome::Applied { .. }));
         let snapshot = Rc::clone(&source.presentation.borrow());
         assert_eq!(snapshot.order_revision, source.order_revision());
         assert_eq!(snapshot.input_revision, model.borrow().order_input_revision());
         assert_eq!(snapshot.rows.keys().copied().collect::<Vec<_>>(), [TaskId(19), TaskId(21)]);
+
         for row in &source.order {
             let facts = &snapshot.rows[&TaskId(row.raw())];
             assert_eq!(source.read_cell(*row, DONE), ValueState::Ready(CellValue::Bool(facts.completed)));
             assert_eq!(source.read_cell(*row, PRIORITY), ValueState::Ready(CellValue::String("Normal".into())));
         }
+
         assert!(!snapshot.rows.contains_key(&TaskId(11)));
     }
 
@@ -833,6 +909,7 @@ mod tests {
         let mut source = TaskSource::new(Rc::clone(&model), |_, _| {});
         let first = RowId::from_raw(9);
         let initial_revision = source.order_revision();
+
         assert!(matches!(source.extent(), Extent::Exact(count) if count == initial_counts.total));
         assert!(source.capabilities(first, DONE).editable);
 
@@ -863,6 +940,7 @@ mod tests {
                 length:   2,
             })
             .unwrap();
+
         assert_eq!(subset.row_ids, [RowId::from_raw(19), RowId::from_raw(21)]);
         assert!(!source.capabilities(first, DONE).editable);
         assert!(subset.row_ids.iter().all(|&row| source.capabilities(row, DONE).editable));
@@ -880,7 +958,9 @@ mod tests {
                 length:   2,
             })
             .unwrap();
+
         assert_eq!(first.row_ids, [RowId::from_raw(9), RowId::from_raw(1)]);
+
         let outcome = source.request_sort(SortRequest {
             request_id: SortRequestId(1),
             operation:  SortOperation::SetDirection {
@@ -892,6 +972,7 @@ mod tests {
         let SortRequestOutcome::Applied { snapshot, .. } = outcome else {
             panic!("Sort was not confirmed");
         };
+
         assert_ne!(snapshot.order_revision, baseline);
         assert!(matches!(
             source.order_window(OrderWindowRequest {
@@ -903,6 +984,7 @@ mod tests {
         ));
         assert_eq!(source.locate_row(snapshot.order_revision, RowId::from_raw(1)), ValueState::Ready(Some(0)));
         assert_eq!(source.drain_invalidation_events(), [DataInvalidationEvent::BaseOrderReplaced]);
+
         let row = RowId::from_raw(11);
         model.borrow_mut().edit(TaskId(11), Edit::Notes("Keep this draft".into()));
         assert!(source.commit_cell(row, DONE, CellValue::Bool(true)));
@@ -928,6 +1010,7 @@ mod tests {
         let mut source = TaskSource::new(model.clone(), |_, _| {});
         let id = TaskId(11);
         let row = RowId::from_raw(id.0);
+
         model.borrow_mut().edit(id, Edit::Notes("Keep pending notes".into()));
         model.borrow_mut().edit(id, Edit::Priority(Priority::Low));
         assert!(source.capabilities(row, PRIORITY).editable);
@@ -940,10 +1023,12 @@ mod tests {
         assert_eq!(model.borrow().draft(id).unwrap().notes, "Keep pending notes");
         assert!(model.borrow().has_draft(id));
         assert_eq!(source.read_cell(row, PRIORITY), ValueState::Ready(CellValue::String("Normal".into())));
+
         model.borrow_mut().filter(|f| f.query = "asdasd".into());
         source.drain_invalidation_events();
         assert!(!source.capabilities(row, PRIORITY).editable);
         assert!(!source.commit_cell(row, PRIORITY, CellValue::String("High".into())));
+
         model.borrow_mut().filter(|f| f.query.clear());
         source.drain_invalidation_events();
         assert!(source.capabilities(row, PRIORITY).editable);
@@ -956,11 +1041,14 @@ mod tests {
         let model = Rc::new(RefCell::new(Planner::new(today)));
         let row = RowId::from_raw(19);
         let id = TaskId(19);
+
         assert!(model.borrow_mut().complete(id, false));
         assert!(model.borrow_mut().edit(id, Edit::Notes("Keep pending notes".into())));
         assert!(model.borrow_mut().complete(id, true));
+
         let mut source = TaskSource::new(model.clone(), |_, _| {});
         let original = source.read_cell(row, DUE).unwrap();
+
         assert!(!source.capabilities(row, DUE).editable);
         assert!(!source.capabilities(row, DUE).committable);
         let display = source.date_time_cell_presentation(row, DUE).unwrap();
@@ -968,6 +1056,7 @@ mod tests {
         assert!(display.subdued);
         assert!(!source.commit_cell(row, DUE, CellValue::DateTime(DateTimeSelection::Date(DateValue::new(2026, 11, 30).unwrap(),))));
         assert_eq!(source.read_cell(row, DUE).unwrap(), original);
+
         assert!(source.commit_cell(row, DONE, CellValue::Bool(false)));
         assert!(source.capabilities(row, DUE).editable);
         assert!(source.capabilities(row, DUE).committable);
@@ -975,6 +1064,7 @@ mod tests {
         assert_eq!(source.read_cell(row, DUE).unwrap(), original);
         assert_eq!(model.borrow().draft(id).unwrap().notes, "Keep pending notes");
         assert_eq!(model.borrow().draft(id).unwrap().due, today);
+
         let events = source.drain_invalidation_events();
         assert!(events.contains(&DataInvalidationEvent::PolicyInvalidated {
             scope: PolicyInvalidationScope::Cells(vec![(row, PRIORITY), (row, DUE)]),
@@ -1033,6 +1123,7 @@ mod tests {
         let id = TaskId(11);
         let row = RowId::from_raw(11);
         let before = source.order_revision();
+
         model.borrow_mut().edit(id, Edit::Notes("Retain notes".into()));
         let typed = DateTimeSelection::Date(DateValue::new(2026, 11, 25).unwrap());
         assert!(!source.commit_cell(row, DUE, CellValue::String("Nov 25".into())));
@@ -1056,10 +1147,12 @@ mod tests {
         assert_eq!(model.borrow().draft(id).unwrap().notes, "Retain notes");
         assert_eq!(model.borrow().draft(id).unwrap().due, NaiveDate::from_ymd_opt(2026, 11, 25).unwrap());
         assert_eq!(model.borrow().counts().overdue, 3);
+
         model.borrow_mut().filter(|filter| filter.query = "asdasd".into());
         source.drain_invalidation_events();
         assert!(!source.commit_cell(row, DUE, CellValue::DateTime(typed)));
         assert!(source.date_time_cell_presentation(row, DUE).is_none());
+
         model.borrow_mut().filter(|filter| filter.query.clear());
         source.drain_invalidation_events();
         assert_eq!(source.read_cell(row, DUE), ValueState::Ready(CellValue::DateTime(typed)));
