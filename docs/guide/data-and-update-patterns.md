@@ -22,6 +22,32 @@ admitted and which layout, scene, and renderer work that frame performs"
 (INV-354-AUTH-1) [authority: binding — SPEC-HAL-354:54-55]. No async
 mutation of UI state, ever [authority: binding — SPEC-HAL-002 §3.3].
 
+## Current source: native asynchronous analysis
+
+**Availability: unreleased native source example, added on 2026-12-05.** The
+complete [Async Analysis application](../../examples/async_analysis/README.md)
+runs with `cargo run --locked --example async_analysis`. It uses the current
+native `UiWakeHandle` and retained-window APIs, which are not claimed for the
+published `0.274.0-beta` package or for a browser entry. The revision-pinned
+historical sections below keep their original evidence scope.
+
+The primary Screen owns the committed document and two independent job results;
+each native view owns its replaceable preview lifetime. TextArea emits owned
+text through FormBinder. Two fixed workers analyze immutable snapshots, publish
+fixed-size completions through a bounded private ingress, then request the
+ordinary wake-only notification. Post-route settlement checks request, owner,
+revision, cancellation and retirement before retained typed projection. A wake
+or SignalBus enqueue is not result admission. Closing/reopening a view retires
+its preview without discarding document-owned jobs. The README documents the
+eight-request/sixteen-envelope/four-drain bounds and the exact UTF-8/counting
+semantics; the example-local tests exercise refusals, races and actual public
+lifecycle-checked signal delivery.
+
+A request lease remains occupied until both model admission and worker terminal
+publication have completed. Model registration is command acceptance; later
+dispatch failure belongs to that accepted ticket, rather than a false rejected
+command or a rollback of an independently submitted job.
+
 ## Current source: update a mounted widget
 
 **Availability: unreleased source API, added under HAL-407 on 2026-12-04.**

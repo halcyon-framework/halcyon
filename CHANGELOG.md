@@ -4,6 +4,7 @@ All notable changes to the Halcyon UI framework.
 
 ## [Unreleased]
 
+- **Native async analysis example** — Edit a document, replace or cancel view-local previews, retain independent document jobs across native view close/reopen, and admit bounded worker results before typed retained projection through the current public APIs.
 - **Shared modal presentation** — Share compact Theme-resolved modal surfaces and headings between Dialog and ordinary form modals, with real action Buttons inheriting the application's UI material. Add checked destructive-key emphasis, a TRASH registry icon and consumed `modal_frame` construction while retaining TODO's real form controls and command behavior; align action-trigger heights and captions with ordinary Buttons.
 - **TODO consumer API** — Use mount-only Screens, consumed construction recipes, checked typed view handles and component-owned toolbar/footer projection throughout the reference application. NewTask settles typed form values before commands; standalone and Hosted entries share the same implementation.
 - **Application font startup errors** — Return original typed GPU/font admission causes through `App::run_with_startup_error_handler`; default and GPU-only entries report rejected fonts without a startup panic or Screen activation, retiring partial native/Web resources.
